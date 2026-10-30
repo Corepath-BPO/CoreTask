@@ -13,6 +13,8 @@ import {
   AdminConsolePage,
   AdminIndex,
 } from '@/features/admin/pages/admin-console-page';
+import { AdminAuditLogPage } from '@/features/admin/pages/admin-audit-log-page';
+import { AdminInsightsPage } from '@/features/admin/pages/admin-insights-page';
 import { AdminMembersPage } from '@/features/admin/pages/admin-members-page';
 import { AdminOverviewPage } from '@/features/admin/pages/admin-overview-page';
 import { AdminTeamsPage } from '@/features/admin/pages/admin-teams-page';
@@ -485,6 +487,18 @@ const adminTeamsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/teams',
   component: AdminTeamsPage,
+});
+
+const adminInsightsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/insights',
+  component: AdminInsightsPage,
+});
+
+const adminAuditLogRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/audit-log',
+  component: AdminAuditLogPage,
 });
 
 /** One route per unbuilt tab, each saying what it will hold. */
@@ -995,6 +1009,8 @@ const routeTree = rootRoute.addChildren([
       adminMembersRoute,
       adminGuestsRoute,
       adminTeamsRoute,
+      adminInsightsRoute,
+      adminAuditLogRoute,
       ...adminComingSoonRoutes,
     ]),
     goalsRoute,

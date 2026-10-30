@@ -1,9 +1,12 @@
 import { WorkspaceRole } from '@coretask/contracts';
 import type {
+  AdminAuditPage,
   AdminDeactivateResult,
+  AdminInsights,
   AdminInvitationLink,
   AdminMember,
   AdminOverview,
+  AdminSignIn,
   AdminTeam,
   RemoveMemberResult,
 } from '@coretask/types';
@@ -16,9 +19,12 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiProduces, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 
 import { ApiErrorResponseDoc } from '../../common/decorators/api-envelope.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -28,8 +34,11 @@ import { InvitationsService } from '../invitations/invitations.service';
 import { MembersService } from '../members/members.service';
 import { WorkspaceMemberGuard } from '../workspace-members/workspace-member.guard';
 
+import { AdminAuditService } from './admin-audit.service';
+import { AdminInsightsService } from './admin-insights.service';
 import { AdminService } from './admin.service';
 import { HandOverDto } from './dto/admin.dto';
+import { AuditFilterDto, AuditPageQueryDto } from './dto/audit-query.dto';
 
 /**
  * The admin console, modelled on Asana's: a workspace as a whole, for its
@@ -52,6 +61,8 @@ import { HandOverDto } from './dto/admin.dto';
 export class AdminController {
   constructor(
     private readonly admin: AdminService,
+    private readonly audit: AdminAuditService,
+    private readonly insightsService: AdminInsightsService,
     private readonly members: MembersService,
     private readonly invitations: InvitationsService,
   ) {}
@@ -156,5 +167,64 @@ export class AdminController {
     @CurrentUser('id') userId: string,
   ): Promise<AdminInvitationLink> {
     return this.invitations.issueLink(workspaceId, userId, invitationId);
+  }
+
+  @Get('audit-log')
+  @ApiOperation({
+    summary: 'The audit log',
+    description:
+      'Newest first, paged by cursor. ADMIN (the default) keeps to people, teams, keys, webhooks, workspace settings and project membership; ALL is the whole activity trail, private projects included.',
+  })
+  @ApiErrorResponseDoc(422, 'Validation failed')
+  auditLog(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Query() query: AuditPageQueryDto,
+  ): Promise<AdminAuditPage> {
+    return this.audit.page(workspaceId, query);
+  }
+
+  @Get('audit-log/csv')
+  @ApiOperation({
+    summary: 'The audit log as a CSV file',
+    description:
+      'The same filters as the log, newest first, up to 10,000 lines. `X-Export-Truncated: true` says the file stopped there.',
+  })
+  @ApiProduces('text/csv')
+  @ApiErrorResponseDoc(422, 'Validation failed')
+  async auditLogCsv(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Query() filter: AuditFilterDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { filename, body, truncated } = await this.audit.csv(workspaceId, filter);
+    res
+      .status(HttpStatus.OK)
+      .set({
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store',
+        'X-Export-Truncated': String(truncated),
+      })
+      .send(body);
+  }
+
+  @Get('sign-ins')
+  @ApiOperation({
+    summary: 'Recent sign-ins by the workspace’s people',
+    description:
+      'One row per session, newest first, up to 200: how it began, when it was last refreshed, and whether it is still active. Sessions belong to the account, so these are sign-ins anywhere in CoreTask.',
+  })
+  signIns(@Param('workspaceId', ParseUUIDPipe) workspaceId: string): Promise<AdminSignIn[]> {
+    return this.audit.signIns(workspaceId);
+  }
+
+  @Get('insights')
+  @ApiOperation({
+    summary: 'How the workspace is being used',
+    description:
+      'Twelve weeks of tasks created and completed, active people and automation runs, with the busiest projects and the most active people of the last 30 days.',
+  })
+  insights(@Param('workspaceId', ParseUUIDPipe) workspaceId: string): Promise<AdminInsights> {
+    return this.insightsService.insights(workspaceId);
   }
 }

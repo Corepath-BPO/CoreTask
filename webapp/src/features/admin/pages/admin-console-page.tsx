@@ -127,13 +127,6 @@ const COMING: Record<string, { description: string; link?: { to: string; label: 
       'Every integration in one place, with its health: API keys, webhooks, OAuth apps, Slack and the Asana sync. Each has its own tab under Integrations today.',
     link: { to: '/integrations', label: 'Open Integrations' },
   },
-  insights: {
-    description: 'Active people, work created and finished each week, storage and automation runs.',
-  },
-  'audit-log': {
-    description:
-      'Every administrative change and sign-in, filterable by person, kind and date, with a CSV export. Changes are already being recorded.',
-  },
   export: {
     description: 'A download of the whole workspace as JSON and CSV files.',
   },

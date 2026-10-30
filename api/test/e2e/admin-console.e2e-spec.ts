@@ -134,6 +134,10 @@ describe('Admin console (e2e)', () => {
         method: 'post' as const,
         path: adminUrl(scope, `/invitations/${memberId}/link`),
       },
+      { method: 'get' as const, path: adminUrl(scope, '/audit-log') },
+      { method: 'get' as const, path: adminUrl(scope, '/audit-log/csv') },
+      { method: 'get' as const, path: adminUrl(scope, '/sign-ins') },
+      { method: 'get' as const, path: adminUrl(scope, '/insights') },
     ];
 
     it.each([
@@ -550,6 +554,146 @@ describe('Admin console (e2e)', () => {
       await request(server())
         .get(url(`/invitations/${tokenOf(first.body.data.url)}`))
         .expect(404);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe('the audit log', () => {
+    /** One administrative line (a deactivation) and one line about work. */
+    const seed = async () => {
+      const scope = await setupScope();
+      const member = await registerUser('Member');
+      const memberId = await join(scope, member, WorkspaceRole.MEMBER);
+      await as(scope.owner)
+        .post(adminUrl(scope, `/members/${memberId}/deactivate`))
+        .expect(200);
+      await as(scope.owner)
+        .post(url(`/workspaces/${scope.workspaceId}/tasks`), {
+          title: 'Ordinary work',
+          sectionId: scope.sectionId,
+        })
+        .expect(201);
+      return { scope, member };
+    };
+
+    it('keeps to administration by default, and shows everything when asked', async () => {
+      const { scope } = await seed();
+
+      const admin = await as(scope.owner).get(adminUrl(scope, '/audit-log')).expect(200);
+      const adminActions = admin.body.data.items.map((item: { action: string }) => item.action);
+      expect(adminActions).toContain('MEMBER_DEACTIVATED');
+      expect(admin.body.data.items.some((item: { entity: string }) => item.entity === 'TASK')).toBe(
+        false,
+      );
+
+      const all = await as(scope.owner)
+        .get(`${adminUrl(scope, '/audit-log')}?category=ALL`)
+        .expect(200);
+      expect(all.body.data.items.some((item: { entity: string }) => item.entity === 'TASK')).toBe(
+        true,
+      );
+    });
+
+    it('filters by person, kind and date', async () => {
+      const { scope, member } = await seed();
+      const log = (query: string) =>
+        as(scope.owner)
+          .get(`${adminUrl(scope, '/audit-log')}?category=ALL&${query}`)
+          .expect(200);
+
+      const byAction = await log('action=MEMBER_DEACTIVATED');
+      expect(byAction.body.data.items).toHaveLength(1);
+      expect(byAction.body.data.items[0]).toMatchObject({
+        actor: { id: scope.owner.userId },
+        entityId: member.userId,
+      });
+
+      const byNobody = await log(`actorId=${member.userId}`);
+      expect(byNobody.body.data.items).toHaveLength(0);
+
+      const before = await log(`to=${new Date(Date.now() - 86_400_000).toISOString()}`);
+      expect(before.body.data.items).toHaveLength(0);
+    });
+
+    it('pages newest first by cursor', async () => {
+      const { scope } = await seed();
+      const pageUrl = `${adminUrl(scope, '/audit-log')}?category=ALL&limit=1`;
+
+      const first = await as(scope.owner).get(pageUrl).expect(200);
+      expect(first.body.data.items).toHaveLength(1);
+      expect(first.body.data.nextCursor).toBe(first.body.data.items[0].id);
+
+      const second = await as(scope.owner)
+        .get(`${pageUrl}&before=${first.body.data.nextCursor}`)
+        .expect(200);
+      expect(second.body.data.items[0].id < first.body.data.items[0].id).toBe(true);
+    });
+
+    it('exports the same lines as a CSV file', async () => {
+      const { scope } = await seed();
+
+      const response = await as(scope.owner)
+        .get(`${adminUrl(scope, '/audit-log/csv')}?action=MEMBER_DEACTIVATED`)
+        .expect(200);
+      expect(response.headers['content-type']).toContain('text/csv');
+      expect(response.headers['x-export-truncated']).toBe('false');
+      // Excel needs the byte-order mark to read the file as UTF-8.
+      expect(response.text.charCodeAt(0)).toBe(0xfeff);
+      const lines = response.text.slice(1).trim().split('\r\n');
+      expect(lines[0]).toMatch(/^Time,Actor,/);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toContain('Deactivated a member');
+    });
+
+    it('rejects a malformed filter', async () => {
+      const scope = await setupScope();
+      await as(scope.owner)
+        .get(`${adminUrl(scope, '/audit-log')}?category=SOME`)
+        .expect(422);
+      await as(scope.owner)
+        .get(`${adminUrl(scope, '/audit-log')}?limit=500`)
+        .expect(422);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe('sign-ins and insights', () => {
+    it('lists the members’ sessions, and no one else’s', async () => {
+      const scope = await setupScope();
+      const member = await registerUser('Member');
+      await join(scope, member, WorkspaceRole.MEMBER);
+      const stranger = await registerUser('Stranger');
+
+      const response = await as(scope.owner).get(adminUrl(scope, '/sign-ins')).expect(200);
+      const users = response.body.data.map((row: { user: { id: string } }) => row.user.id);
+      expect(users).toEqual(expect.arrayContaining([scope.owner.userId, member.userId]));
+      expect(users).not.toContain(stranger.userId);
+      expect(response.body.data[0]).toMatchObject({ method: 'PASSWORD', active: true });
+    });
+
+    it('counts twelve weeks of work and names the busiest project', async () => {
+      const scope = await setupScope();
+      await as(scope.owner)
+        .post(url(`/workspaces/${scope.workspaceId}/tasks`), {
+          title: 'Done already',
+          sectionId: scope.sectionId,
+          status: 'DONE',
+        })
+        .expect(201);
+      await as(scope.owner)
+        .post(url(`/workspaces/${scope.workspaceId}/tasks`), {
+          title: 'Still open',
+          sectionId: scope.sectionId,
+        })
+        .expect(201);
+
+      const response = await as(scope.owner).get(adminUrl(scope, '/insights')).expect(200);
+      const { weeks, projects, people } = response.body.data;
+      expect(weeks).toHaveLength(12);
+      expect(weeks.at(-1)).toMatchObject({ tasksCreated: 2, tasksCompleted: 1 });
+      expect(weeks.at(-1).activePeople).toBeGreaterThanOrEqual(1);
+      expect(projects[0]).toMatchObject({ id: scope.projectId, completed: 1, open: 1 });
+      expect(people[0]).toMatchObject({ id: scope.owner.userId, completed: 0 });
     });
   });
 });
