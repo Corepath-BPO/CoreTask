@@ -125,6 +125,8 @@ export class AsanaLiveSyncService {
       return 0;
     }
 
+    // The run is kept between full runs; who has been removed since is not.
+    await run.readMembers();
     const work = emptyWork();
     for (const [projectGid, events] of streams.events) addWork(work, projectGid, events);
     await this.findStoryTasks(work.stories, work.tasks, work.history, work.deletedStories);

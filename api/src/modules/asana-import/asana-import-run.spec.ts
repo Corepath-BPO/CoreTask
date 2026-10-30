@@ -451,6 +451,30 @@ async function runImport(
 const rows = (context: Awaited<ReturnType<typeof setUp>>, name: string) =>
   context.db.table(name).rows;
 
+const bobOf = (context: Awaited<ReturnType<typeof setUp>>) =>
+  rows(context, 'user').find((user) => user['email'] === 'bob@example.com') as Row;
+
+/** Someone's rows in a table that names people by `userId`. */
+const rowsOf = (context: Awaited<ReturnType<typeof setUp>>, name: string, person: Row) =>
+  rows(context, name).filter((row) => row['userId'] === person['id']);
+
+/** What removing someone from the workspace leaves, as `MembersService.endMembership` does it. */
+async function removeFromWorkspace(context: Awaited<ReturnType<typeof setUp>>, person: Row) {
+  const { db, workspaceId } = context;
+  const userId = person['id'];
+  await db.table('task').updateMany({
+    where: { workspaceId, assigneeId: userId, status: 'TODO' },
+    data: { assigneeId: null },
+  });
+  for (const name of ['teamMember', 'projectMember', 'follower']) {
+    await db.table(name).deleteMany({ where: { userId } });
+  }
+  await db
+    .table('project')
+    .updateMany({ where: { workspaceId, leadId: userId }, data: { leadId: null } });
+  await db.table('workspaceMember').deleteMany({ where: { workspaceId, userId } });
+}
+
 // ---------------------------------------------------------------------------
 
 describe('AsanaImportRun', () => {
@@ -583,6 +607,113 @@ describe('AsanaImportRun', () => {
       ]),
     );
     expect(job.snapshot().counts['assigneesAddedToProjects']).toEqual({ done: 1 });
+  });
+
+  /** The organisation with Bob leading Maintenance and having done "Order parts". */
+  function bobLeads() {
+    const org = organisation();
+    (org.tasks['T2'] as Row)['assignee'] = { gid: 'U2' };
+    const routes = org.routes;
+    return {
+      ...org,
+      routes: (path: string, params: AsanaParams) => {
+        const result = routes(path, params);
+        if (path !== '/projects') return result;
+        return result.map((project) =>
+          (project as Row)['gid'] === 'P1'
+            ? { ...(project as Row), owner: { gid: 'U2' } }
+            : project,
+        );
+      },
+    };
+  }
+
+  const titledTask = (context: Awaited<ReturnType<typeof setUp>>, title: string) =>
+    rows(context, 'task').find((row) => row['title'] === title) as Row;
+
+  it('does not add back someone removed here while Asana still lists them', async () => {
+    const context = await setUp();
+    await runImport(context, bobLeads());
+    const bob = bobOf(context);
+    const ada = rows(context, 'user').find((user) => user['id'] === context.starterId) as Row;
+    const maintenance = rows(context, 'project').find(
+      (project) => project['name'] === 'Maintenance',
+    ) as Row;
+    expect(maintenance['leadId']).toBe(bob['id']);
+    const adaBefore = ['workspaceMember', 'teamMember', 'projectMember', 'follower'].map(
+      (name) => rowsOf(context, name, ada).length,
+    );
+    await removeFromWorkspace(context, bob);
+
+    const { status, job } = await runImport(context, bobLeads());
+
+    expect(status).toBe('SUCCEEDED');
+    expect(rowsOf(context, 'workspaceMember', bob)).toEqual([]);
+    expect(rowsOf(context, 'teamMember', bob)).toEqual([]);
+    expect(rowsOf(context, 'projectMember', bob)).toEqual([]);
+    expect(rowsOf(context, 'follower', bob)).toEqual([]);
+    expect(maintenance['leadId']).toBeNull();
+    // Open work stays unassigned; finished work still says who did it.
+    expect(titledTask(context, 'Fix the boiler')['assigneeId']).toBeNull();
+    expect(titledTask(context, 'Check pressure')['assigneeId']).toBeNull();
+    expect(titledTask(context, 'Order parts')['assigneeId']).toBe(bob['id']);
+    // Still Bob to the run: no second account, and the task's text still names him.
+    expect(rows(context, 'user')).toHaveLength(2);
+    expect(String(titledTask(context, 'Fix the boiler')['description'])).toContain(
+      `data-mention="${String(bob['id'])}"`,
+    );
+    expect(job.snapshot().counts['keptOut']).toEqual({ done: 1 });
+
+    // Ada, still here, keeps everything she had.
+    expect(
+      ['workspaceMember', 'teamMember', 'projectMember', 'follower'].map(
+        (name) => rowsOf(context, name, ada).length,
+      ),
+    ).toEqual(adaBefore);
+    expect(rowsOf(context, 'workspaceMember', ada)).toEqual([
+      expect.objectContaining({ role: 'OWNER' }),
+    ]);
+    expect(adaBefore.every((count) => count > 0)).toBe(true);
+  });
+
+  it('brings someone back with everything Asana gives them once they are invited again', async () => {
+    const context = await setUp();
+    await runImport(context);
+    const bob = bobOf(context);
+    await removeFromWorkspace(context, bob);
+    await runImport(context);
+    expect(rowsOf(context, 'workspaceMember', bob)).toEqual([]);
+
+    // Accepting an invitation makes the membership; there is nothing else to undo.
+    await context.db.table('workspaceMember').create({
+      data: { workspaceId: context.workspaceId, userId: bob['id'], role: 'MEMBER' },
+    });
+    const { job } = await runImport(context);
+
+    expect(titledTask(context, 'Fix the boiler')['assigneeId']).toBe(bob['id']);
+    expect(rowsOf(context, 'teamMember', bob)).toHaveLength(1);
+    expect(rowsOf(context, 'follower', bob)).toHaveLength(1);
+    expect(rowsOf(context, 'projectMember', bob)).not.toEqual([]);
+    expect(job.snapshot().counts['keptOut']).toBeUndefined();
+  });
+
+  it('keeps a deleted account’s work on it, rather than a new account in their name', async () => {
+    const context = await setUp();
+    await runImport(context, bobLeads());
+    const bob = bobOf(context);
+    await removeFromWorkspace(context, bob);
+    // As `AccountDeletionService.scrub` leaves the account.
+    Object.assign(bob, {
+      email: `deleted+${String(bob['id'])}@deleted.coretask.invalid`,
+      name: 'Deleted user',
+    });
+
+    await runImport(context, bobLeads());
+
+    expect(rows(context, 'user')).toHaveLength(2);
+    expect(rows(context, 'user').map((user) => user['email'])).not.toContain('bob@example.com');
+    expect(titledTask(context, 'Order parts')['assigneeId']).toBe(bob['id']);
+    expect(rowsOf(context, 'workspaceMember', bob)).toEqual([]);
   });
 
   it('nests subtasks as Asana does, a subtask’s own under it', async () => {
@@ -1999,6 +2130,37 @@ describe('AsanaLiveSyncService', () => {
     expect(liveSync(context)['lastChangeAt']).toBeInstanceOf(Date);
     const p1 = rows(context, 'asanaEventStream').find((row) => row['projectGid'] === 'P1') as Row;
     expect(p1['syncToken']).toBe('P1-token+1');
+  });
+
+  it('gives nothing back to someone removed since the run was prepared', async () => {
+    const context = await setUpLive({ needsFullSync: false, tokens: true });
+    const org = organisation();
+    let named: string[] = [];
+    const { live } = service(
+      context,
+      (resource, sync) => ({
+        events:
+          resource === 'P1'
+            ? named.map((gid) => ({ action: 'changed', resource: { gid, resource_type: 'task' } }))
+            : [],
+        sync: `${sync}+1`,
+        hasMore: false,
+        lapsed: false,
+      }),
+      { T1: () => ({ ...org.tasks['T1'], name: 'Fix the boiler today' }) },
+    );
+    // The first round prepares the run, and keeps it, while Bob is still here.
+    await live.tick();
+    const bob = bobOf(context);
+    await removeFromWorkspace(context, bob);
+    named = ['T1'];
+
+    await live.tick();
+
+    const task = rows(context, 'task').find((row) => row['title'] === 'Fix the boiler today');
+    expect(task?.['assigneeId']).toBeNull();
+    expect(rowsOf(context, 'follower', bob)).toEqual([]);
+    expect(rowsOf(context, 'projectMember', bob)).toEqual([]);
   });
 
   it('brings a new project across and tells whoever may see it', async () => {

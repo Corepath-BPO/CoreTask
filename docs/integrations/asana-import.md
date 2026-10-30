@@ -261,3 +261,22 @@ Its owner takes it over in either of two ways:
 
 Nobody is told they were imported. Once the account has a password or a
 connected sign-in, the exception no longer applies to it.
+
+## People removed here
+
+A sync makes someone a member of the workspace the first time it meets them
+in Asana, and never again. From then on, who belongs here is decided here: a
+person an admin removed, who left, or who deleted their account stays out,
+though Asana still lists them. Inviting them again is how they come back, and
+the next sync gives them what Asana gives them from there.
+
+The sync still knows who they are, through their mapping row
+(`external_refs`, `entityType` `user`), so their comments, the tasks they
+created and the work they finished stay theirs, and a deleted account's work
+stays on the account its deletion scrubbed rather than on a new placeholder in
+their name. What only a member can hold is not given back: a team or project
+place, a project to lead, a task to follow, open work (left unassigned) and the
+project places assignees and rules bring. Each run counts them (`keptOut`).
+Live sync reads who is still a member before each round, so a removal holds
+within a tick. A run already going when someone is removed may still have
+written some of those for them; the next one does not add more.

@@ -271,6 +271,11 @@ interface DetailItem {
 export class AsanaImportRun {
   private readonly refs = new Map<string, string>();
   private readonly people = new Map<string, Person>();
+  /**
+   * People this run knows who are no longer in the workspace: Asana brought
+   * them in once, and someone here has since removed them, or they left.
+   */
+  private readonly removed = new Set<string>();
   private readonly pendingPeople = new Map<string, Promise<Person | undefined>>();
   private readonly fields = new Map<string, FieldRef>();
   private readonly pendingFields = new Map<string, Promise<FieldRef | undefined>>();
@@ -529,6 +534,7 @@ export class AsanaImportRun {
         const person = await this.ensurePerson(user, workspaceRole(membership));
         if (person) counter.done += 1;
         else counter.skipped = (counter.skipped ?? 0) + 1;
+        if (person && this.removed.has(person.id)) this.counter('keptOut').done += 1;
       } catch (error) {
         this.fail('person', user, error);
       }
@@ -536,21 +542,40 @@ export class AsanaImportRun {
     }
   }
 
+  /**
+   * The CoreTask account behind an Asana person, made a member of the
+   * workspace the first time a run meets them.
+   *
+   * Only the first time. After that, whether they belong here is decided
+   * here: someone an admin removed, who left, or who deleted their account is
+   * not quietly added back by the next sync while Asana still lists them.
+   * Inviting them again is how they return. The run still knows who they are,
+   * so the work they did and the comments they wrote stay theirs.
+   */
   private async ensurePerson(user: AsanaUser, role: WorkspaceRole): Promise<Person | undefined> {
     const email = user.email?.trim().toLowerCase();
     if (!email) return undefined;
 
     const name = clip(user.name, LIMITS.userName, email);
+    // Someone met before stays the account they were mapped to, though its
+    // address has changed since — or was scrubbed when they deleted it, which
+    // the address alone would answer with a new placeholder in their name.
+    const known = await this.knownAccount(user.gid);
     const account =
+      known ??
       (await this.prisma.user.findUnique({ where: { email }, select: { id: true, name: true } })) ??
       (await this.createPlaceholder(email, name));
 
-    await this.prisma.workspaceMember.createMany({
-      data: [
-        { workspaceId: this.workspaceId, userId: account.id, role, invitedById: this.starterId },
-      ],
-      skipDuplicates: true,
-    });
+    if (!known) {
+      await this.prisma.workspaceMember.createMany({
+        data: [
+          { workspaceId: this.workspaceId, userId: account.id, role, invitedById: this.starterId },
+        ],
+        skipDuplicates: true,
+      });
+    } else if (!(await this.isMember(account.id))) {
+      this.removed.add(account.id);
+    }
 
     const person = { id: account.id, name: account.name };
     this.people.set(user.gid, person);
@@ -589,6 +614,47 @@ export class AsanaImportRun {
       }
       throw error;
     }
+  }
+
+  /** The account an earlier run mapped this Asana person to, while it exists. */
+  private async knownAccount(gid: string): Promise<{ id: string; name: string } | null> {
+    const id = this.ref('user', gid);
+    if (!id) return null;
+    return this.prisma.user.findUnique({ where: { id }, select: { id: true, name: true } });
+  }
+
+  private async isMember(userId: string): Promise<boolean> {
+    const member = await this.prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: this.workspaceId, userId } },
+      select: { id: true },
+    });
+    return member !== null;
+  }
+
+  /**
+   * The person, unless they are no longer in the workspace. What only a
+   * member can hold — a team or project place, a project to lead, a task to
+   * follow or to do — is not given to someone who was removed; removing them
+   * took those away, and the sync does not hand them back.
+   */
+  private member(person: Person | undefined): Person | undefined {
+    return person && !this.removed.has(person.id) ? person : undefined;
+  }
+
+  /**
+   * Reads again which of the people this run knows are still in the
+   * workspace. Live sync keeps one run between full runs, so it asks before
+   * each round of changes: someone removed a minute ago gets nothing back.
+   */
+  async readMembers(): Promise<void> {
+    const ids = [...new Set([...this.people.values()].map((person) => person.id))];
+    const members = await this.prisma.workspaceMember.findMany({
+      where: { workspaceId: this.workspaceId, userId: { in: ids } },
+      select: { userId: true },
+    });
+    const present = new Set(members.map((member) => member.userId));
+    this.removed.clear();
+    for (const id of ids) if (!present.has(id)) this.removed.add(id);
   }
 
   /**
@@ -660,7 +726,7 @@ export class AsanaImportRun {
         });
         const members: string[] = [];
         for (const user of users) {
-          const person = await this.personOf(user);
+          const person = this.member(await this.personOf(user));
           if (person) members.push(person.id);
         }
         await this.prisma.teamMember.createMany({
@@ -945,7 +1011,7 @@ export class AsanaImportRun {
   }
 
   private async importProject(project: AsanaProject, keys: Set<string>): Promise<void> {
-    const lead = await this.personOf(project.owner);
+    const lead = this.member(await this.personOf(project.owner));
     const teamId = project.team ? (this.ref('team', project.team.gid) ?? null) : null;
     const visibility = projectVisibility(project.privacy_setting);
     const archivedAt = project.archived ? new Date() : null;
@@ -1096,7 +1162,7 @@ export class AsanaImportRun {
       // A team can be a member of an Asana project; its people are covered by
       // the team, and CoreTask's projects hold people only.
       if (membership.member?.resource_type !== 'user') continue;
-      const person = await this.personOf(membership.member);
+      const person = this.member(await this.personOf(membership.member));
       if (person) roles.set(person.id, projectRole(membership.access_level));
     }
     if (lead) roles.set(lead.id, ProjectMemberRole.ADMIN);
@@ -1488,7 +1554,9 @@ export class AsanaImportRun {
       description: description(task.html_notes, this.person, this.image),
       status: done ? TaskStatus.DONE : TaskStatus.TODO,
       completedAt: done ? (instant(task.completed_at) ?? new Date()) : null,
-      assigneeId: assignee?.id ?? null,
+      // Open work is not handed back to someone removed, who cannot open it;
+      // finished work still records who did it, as removing them left it.
+      assigneeId: (done ? assignee : this.member(assignee))?.id ?? null,
       startDate: start.date,
       startAt: start.at,
       dueDate: due.date,
@@ -1717,7 +1785,7 @@ export class AsanaImportRun {
   ): Promise<void> {
     const followers: string[] = [];
     for (const follower of task.followers ?? []) {
-      const person = await this.personOf(follower);
+      const person = this.member(await this.personOf(follower));
       if (person) followers.push(person.id);
     }
     if (followers.length) {
@@ -2531,6 +2599,7 @@ export class AsanaImportRun {
       const user = byId.get(id);
       if (user) this.people.set(key.slice('user:'.length), user);
     }
+    await this.readMembers();
     for (const key of this.refs.keys()) {
       if (key.startsWith('project:')) this.projectGids.add(key.slice('project:'.length));
     }
@@ -2673,7 +2742,11 @@ export class AsanaImportRun {
         await this.layoutListView(project, projectId);
       }
       if (parts.has('members')) {
-        await this.importProjectMembers(project, projectId, await this.personOf(project.owner));
+        await this.importProjectMembers(
+          project,
+          projectId,
+          this.member(await this.personOf(project.owner)),
+        );
       }
       return parts.has('fields') || parts.has('members') ? projectId : null;
     } catch (error) {
