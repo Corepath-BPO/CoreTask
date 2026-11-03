@@ -25,7 +25,24 @@ export const COLUMNS_OF_FIELD: Record<string, readonly string[]> = {
   due: ['dueDate', 'dueAt'],
   start: ['startDate', 'startAt'],
   section: ['sectionId', 'position'],
+  // Not columns of the task: held, the import leaves the task's tags alone.
+  tags: ['tags'],
 };
+
+/** A change to a task's tags, as a change's field. */
+export const TAGS = 'tags';
+
+const CUSTOM = 'custom:';
+
+/** A custom field's value, as a change's field: by the CoreTask field's id. */
+export function customField(fieldId: string): string {
+  return `${CUSTOM}${fieldId}`;
+}
+
+/** The CoreTask field a change's field names, when it names one. */
+export function customFieldId(field: string): string | null {
+  return field.startsWith(CUSTOM) ? field.slice(CUSTOM.length) : null;
+}
 
 export interface WriteBackSettings {
   enabled: boolean;
@@ -123,7 +140,9 @@ export class AsanaWriteBackLedger {
       for (const field of change.kind === AsanaWriteBackKind.MOVE_TASK
         ? ['section']
         : change.fields) {
-        for (const column of COLUMNS_OF_FIELD[field] ?? []) held.add(column);
+        // A custom field is held by its own name: the import checks each one.
+        const columns = COLUMNS_OF_FIELD[field] ?? (customFieldId(field) ? [field] : []);
+        for (const column of columns) held.add(column);
       }
     }
     return held;

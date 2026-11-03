@@ -245,6 +245,16 @@ export class StorageService implements OnModuleDestroy {
     }
   }
 
+  /** A stored file's bytes, for the server to send on: an upload to Asana. */
+  async getObject(objectKey: string): Promise<Buffer> {
+    const object = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: objectKey }),
+    );
+    const bytes = await object.Body?.transformToByteArray();
+    if (!bytes) throw new Error('The stored file came back empty.');
+    return Buffer.from(bytes);
+  }
+
   /**
    * Writes bytes the server already holds — a file that arrived attached to
    * an email. Uploads from people go straight to the bucket instead.

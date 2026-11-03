@@ -154,9 +154,10 @@ function AsanaSyncCard({ workspaceId, status }: { workspaceId: string; status: A
               </label>
               <p className="text-sm text-muted-foreground">
                 Tasks and subtasks made, renamed, described, completed, assigned, dated or moved in
-                the projects below, and comments, go to Asana within seconds. Asana shows them as
-                made by the account its token belongs to. While a project sends, CoreTask’s rules
-                there stand down and Asana’s run instead. Deleting here leaves Asana alone.
+                the projects below, their custom fields and tags, comments and files, go to Asana
+                within seconds. Asana shows them as made by the account its token belongs to. While
+                a project sends, CoreTask’s rules there stand down and Asana’s run instead. Deleting
+                here leaves Asana alone.
               </p>
             </div>
             <Switch
@@ -409,7 +410,13 @@ const FIELD: Record<string, string> = {
   due: 'due date',
   start: 'start date',
   section: 'section',
+  tags: 'tags',
 };
+
+/** A change's field in words; custom fields go by `custom:<field id>`. */
+function fieldLabel(field: string): string {
+  return field.startsWith('custom:') ? 'custom fields' : (FIELD[field] ?? field);
+}
 
 function describeChange(change: AsanaSyncChange): string {
   switch (change.kind) {
@@ -419,8 +426,10 @@ function describeChange(change: AsanaSyncChange): string {
       return 'Moved it';
     case 'ADD_COMMENT':
       return 'Commented';
+    case 'ADD_ATTACHMENT':
+      return 'Attached a file';
     default:
-      return `Changed the ${change.fields.map((field) => FIELD[field] ?? field).join(', ')}`;
+      return `Changed the ${[...new Set(change.fields.map(fieldLabel))].join(', ')}`;
   }
 }
 

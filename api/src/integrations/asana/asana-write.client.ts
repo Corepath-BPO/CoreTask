@@ -40,7 +40,15 @@ export interface AsanaTaskWrite {
   /** Create-only: the project and the section a new task goes straight into. */
   memberships?: { project: string; section: string }[];
   workspace?: string;
+  /**
+   * By field gid: text, a number, an option gid, option gids, `{ date }`,
+   * user gids, or null to clear.
+   */
+  custom_fields?: Record<string, AsanaFieldWrite>;
 }
+
+/** One custom field's value, the way Asana takes it on a task. */
+export type AsanaFieldWrite = string | number | string[] | { date: string } | null;
 
 /** Where `addTask` puts a task: before or after another, or at the top. */
 export interface AsanaSectionPlace {
@@ -135,10 +143,43 @@ export class AsanaWriteClient {
     );
   }
 
+  /** Adds a tag the task does not have yet. Safe to repeat. */
+  async addTag(taskGid: string, tagGid: string): Promise<void> {
+    await this.send('POST', `/tasks/${taskGid}/addTag`, { tag: tagGid }, {}, true);
+  }
+
+  /** Takes a tag off a task. Safe to repeat. */
+  async removeTag(taskGid: string, tagGid: string): Promise<void> {
+    await this.send('POST', `/tasks/${taskGid}/removeTag`, { tag: tagGid }, {}, true);
+  }
+
+  /** A tag of this name in the workspace. Not repeated on an uncertain answer. */
+  createTag(workspaceGid: string, name: string): Promise<{ gid: string; name?: string }> {
+    return this.send(
+      'POST',
+      '/tags',
+      { workspace: workspaceGid, name },
+      { opt_fields: 'name' },
+      false,
+    );
+  }
+
+  /** A file uploaded to a task. Not repeated on an uncertain answer. */
+  uploadAttachment(
+    taskGid: string,
+    file: { name: string; mimeType: string; bytes: Buffer },
+  ): Promise<{ gid: string; name?: string }> {
+    const form = new FormData();
+    form.set('parent', taskGid);
+    form.set('resource_subtype', 'asana');
+    form.set('file', new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.name);
+    return this.send('POST', '/attachments', form, { opt_fields: 'name,size' }, false);
+  }
+
   private async send<T>(
     method: 'POST' | 'PUT',
     path: string,
-    data: object,
+    data: object | FormData,
     params: AsanaParams,
     repeatable: boolean,
   ): Promise<T> {
@@ -162,12 +203,13 @@ export class AsanaWriteClient {
             url.toString(),
             {
               method,
+              // A form sets its own content type, with its boundary.
               headers: {
                 Authorization: `Bearer ${accessToken}`,
                 Accept: 'application/json',
-                'Content-Type': 'application/json',
+                ...(data instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
               },
-              body: JSON.stringify({ data }),
+              body: data instanceof FormData ? data : JSON.stringify({ data }),
             },
             timeoutMs,
             'Asana',

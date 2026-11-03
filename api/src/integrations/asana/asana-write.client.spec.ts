@@ -109,4 +109,50 @@ describe('AsanaWriteClient', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('uploads a file as a form, and never sends it twice blind', async () => {
+    const { writer } = makeClients();
+    fetchMock.mockResolvedValueOnce(json({ data: { gid: 'file-1', name: 'lease.pdf' } }));
+
+    await expect(
+      writer.uploadAttachment('9', {
+        name: 'lease.pdf',
+        mimeType: 'application/pdf',
+        bytes: Buffer.from('hello'),
+      }),
+    ).resolves.toMatchObject({ gid: 'file-1' });
+    const [address, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(address).toBe('https://asana.test/api/1.0/attachments?opt_fields=name%2Csize');
+    const form = init.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.get('parent')).toBe('9');
+    expect((form.get('file') as File).name).toBe('lease.pdf');
+    // The form says its own content type, with its boundary.
+    expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(json({ errors: [{ message: 'Busy' }] }, 503));
+    await expect(
+      writer.uploadAttachment('9', {
+        name: 'a.txt',
+        mimeType: 'text/plain',
+        bytes: Buffer.from('a'),
+      }),
+    ).rejects.toBeInstanceOf(AsanaWriteUncertainError);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds and takes off a tag by gid', async () => {
+    const { writer } = makeClients();
+    fetchMock.mockImplementation(async () => json({ data: {} }));
+
+    await writer.addTag('9', 'tag-1');
+    await writer.removeTag('9', 'tag-1');
+
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls.map(([address]) => address)).toEqual([
+      'https://asana.test/api/1.0/tasks/9/addTag',
+      'https://asana.test/api/1.0/tasks/9/removeTag',
+    ]);
+    expect(JSON.parse(calls[0]![1].body as string)).toEqual({ data: { tag: 'tag-1' } });
+  });
 });

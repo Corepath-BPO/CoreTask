@@ -8,19 +8,21 @@ It is **off by default**. A super admin switches it on in **Admin console › Ap
 
 Only projects that came from Asana can send. Within them:
 
-| Change in CoreTask                            | Sent to Asana as                                                                            |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| A new task, or a new subtask                  | `POST /tasks` straight into its section (`memberships`), or `POST /tasks/{parent}/subtasks` |
-| Name, description                             | `PUT /tasks/{gid}` `name`, `html_notes`                                                     |
-| Completed or reopened                         | `completed`                                                                                 |
-| Assignee                                      | `assignee`. This only works for people who have an Asana account.                           |
-| Start and due dates and times                 | `start_on` / `start_at`, `due_on` / `due_at`                                                |
-| Moved to another section, or reordered in one | `POST /sections/{gid}/addTask`, after the task above it                                     |
-| A comment                                     | `POST /tasks/{gid}/stories`, starting "Name (in CoreTask):"                                 |
+| Change in CoreTask                            | Sent to Asana as                                                                                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A new task, or a new subtask                  | `POST /tasks` straight into its section (`memberships`), or `POST /tasks/{parent}/subtasks`                                                                  |
+| Name, description                             | `PUT /tasks/{gid}` `name`, `html_notes`                                                                                                                      |
+| Completed or reopened                         | `completed`                                                                                                                                                  |
+| Assignee                                      | `assignee`. This only works for people who have an Asana account.                                                                                            |
+| Start and due dates and times                 | `start_on` / `start_at`, `due_on` / `due_at`                                                                                                                 |
+| Moved to another section, or reordered in one | `POST /sections/{gid}/addTask`, after the task above it                                                                                                      |
+| A comment                                     | `POST /tasks/{gid}/stories`, starting "Name (in CoreTask):"                                                                                                  |
+| A custom field value                          | `PUT /tasks/{gid}` `custom_fields`: text, number, date, an option, options, people. A formula, ID or reference field is Asana's to work out, and is not sent |
+| A tag added or taken off                      | `POST /tasks/{gid}/addTag`, `removeTag`. A tag made in CoreTask is found in Asana by name, or made there first                                               |
+| A file attached to a task                     | `POST /attachments`, uploaded from storage. Up to Asana's 100 MB                                                                                             |
 
 **Not sent yet:**
 
-- custom field values, tags and attachments (the next PR);
 - projects made in CoreTask, project and section edits;
 - followers, dependencies and likes;
 - links to further projects.
@@ -37,6 +39,8 @@ Asana shows every change as made by the account `ASANA_ACCESS_TOKEN` belongs to.
 - **A change on its way is not undone.** While a field's change is waiting or being sent, the import keeps CoreTask's value for it. A copy of the task read before CoreTask's write is older than the one that write kept (`modified_at`), so the import does not write it at all.
 - **Asana's history lines for our writes are not imported.** CoreTask already has its own line for the change, naming whoever made it.
 - **A comment posted from CoreTask stays CoreTask's.** Its Asana copy is mapped to it, and is never imported over it.
+- **A file uploaded from CoreTask is not imported back as a second file.** Its Asana copy is mapped to it as soon as Asana answers.
+- **Tags and custom fields on their way are held too.** While a task's tags are being sent, the import leaves its tags alone; while a custom field's value is, it leaves that field alone.
 - **A new task goes straight into its section.** Made at the top of the project and moved after, it would pass through the first section, and that section's rules would run on it. If Asana leaves it out of the project, it is added with `addProject`, into that section.
 - **A task made from CoreTask is not imported a second time.** Its ref is written as soon as Asana answers. If the import meets a task of the same name while that send is under way, it waits for the ref.
 
@@ -47,7 +51,12 @@ Before writing, the sender reads the task in Asana and compares each field with 
 - **Asana still has the value from the last sync:** CoreTask's value is written.
 - **Someone changed that field in Asana since:** Asana's value stays. The change is marked **Changed in Asana first**, with both values, and live sync brings Asana's value in.
 
-Conflicts are per field, so other fields of the same change still go.
+Conflicts are per field, so other fields of the same change still go. Each custom field is a field of its own.
+
+Tags go one at a time, compared with the tags the last sync saw:
+
+- **A tag added in CoreTask** is added in Asana, unless someone took that same tag off in Asana since. Then Asana wins.
+- **A tag taken off in CoreTask** comes off in Asana, but only one the last sync saw. A tag someone added in Asana since stays.
 
 ## Rate limits
 

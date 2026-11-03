@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { AutomationTrigger } from '@coretask/contracts';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
@@ -8,7 +10,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { AsanaWriteBackJob, QueueName, type AsanaWriteBackJobData } from '../../jobs/queue-names';
 import type { AutomationEvent } from '../automations/automation-event.publisher';
 
-import { AsanaWriteBackLedger } from './asana-write-back.ledger';
+import { AsanaWriteBackLedger, customField, TAGS } from './asana-write-back.ledger';
 
 /** A moment for more of the same edit to arrive, so typing is one write. */
 const SEND_DELAY_MS = 2_000;
@@ -58,18 +60,43 @@ export class AsanaWriteBackCapture {
     }
 
     const change = await this.changeFor(event);
-    if (!change) return true;
+    if (change) await this.record(change);
+    return true;
+  }
 
+  /**
+   * A person changed a task's tags. No rule watches tags, so they raise no
+   * event to read this from: the tags service says so here instead.
+   */
+  async tagsChanged(workspaceId: string, taskId: string, actorId: string): Promise<void> {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { projectId: true },
+    });
+    if (!task?.projectId || !(await this.ledger.covers(workspaceId, task.projectId))) return;
+    await this.record({
+      workspaceId,
+      projectId: task.projectId,
+      taskId,
+      actorId,
+      eventId: randomUUID(),
+      kind: AsanaWriteBackKind.UPDATE_TASK,
+      fields: [TAGS],
+    });
+  }
+
+  /** The change kept, and its send queued a moment from now. */
+  private async record(change: Prisma.AsanaWriteBackChangeCreateManyInput): Promise<void> {
     try {
       const { count } = await this.prisma.asanaWriteBackChange.createMany({
         data: [change],
         skipDuplicates: true,
       });
       if (count > 0) {
-        this.ledger.forget(event.workspaceId);
+        this.ledger.forget(change.workspaceId);
         const data: AsanaWriteBackJobData = { taskId: change.taskId };
         await this.queue.add(AsanaWriteBackJob.SEND, data, {
-          jobId: `send-${change.taskId}-${event.eventId}`,
+          jobId: `send-${change.taskId}-${change.eventId}`,
           delay: SEND_DELAY_MS,
           attempts: 1,
           removeOnComplete: { age: 3_600, count: 500 },
@@ -80,11 +107,10 @@ export class AsanaWriteBackCapture {
       // The sweep finds a change whose job was lost; one that was never
       // written is logged, and the person's edit stands in CoreTask.
       this.logger.error(
-        { err: error, eventId: event.eventId, taskId: change.taskId },
+        { err: error, eventId: change.eventId, taskId: change.taskId },
         'Could not record a change for Asana',
       );
     }
-    return true;
   }
 
   private async changeFor(
@@ -129,6 +155,26 @@ export class AsanaWriteBackCapture {
         const taskId = event.after?.taskId;
         if (typeof taskId !== 'string') return null;
         return { ...base, taskId, commentId: event.entityId, kind: AsanaWriteBackKind.ADD_COMMENT };
+      }
+      case AutomationTrigger.CUSTOM_FIELD_CHANGED: {
+        const fieldId = event.after?.fieldId;
+        if (typeof fieldId !== 'string') return null;
+        return {
+          ...base,
+          taskId: event.entityId,
+          kind: AsanaWriteBackKind.UPDATE_TASK,
+          fields: [customField(fieldId)],
+        };
+      }
+      case AutomationTrigger.ATTACHMENT_ADDED: {
+        const attachmentId = event.after?.attachmentId;
+        if (typeof attachmentId !== 'string') return null;
+        return {
+          ...base,
+          taskId: event.entityId,
+          attachmentId,
+          kind: AsanaWriteBackKind.ADD_ATTACHMENT,
+        };
       }
       default:
         return null;

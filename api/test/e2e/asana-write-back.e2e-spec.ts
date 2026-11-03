@@ -192,6 +192,8 @@ describe('Asana write-back (e2e)', () => {
     const reader = {
       get: jest.fn(async (path: string): Promise<unknown> => {
         if (path === '/users/me') return { gid: 'u-token' };
+        // No tag of that name in Asana yet.
+        if (path.endsWith('/typeahead')) return [];
         return asanaCopy();
       }),
     };
@@ -217,16 +219,23 @@ describe('Asana write-back (e2e)', () => {
       addToSection: jest.fn(async () => undefined),
       addToProject: jest.fn(async () => undefined),
       addComment: jest.fn(async () => ({ gid: 'story-1', created_at: '2026-11-03T12:00:00.000Z' })),
+      addTag: jest.fn(async () => undefined),
+      removeTag: jest.fn(async () => undefined),
+      createTag: jest.fn(async (_workspace: string, name: string) => ({ gid: 'tag-new', name })),
+      uploadAttachment: jest.fn(async () => ({ gid: 'file-1', name: 'lease.pdf' })),
     };
     const config = context.app.get(AppConfigService);
+    // The bucket holds a file's bytes; here it is the same five every time.
+    const storage = { getObject: jest.fn(async () => Buffer.from('hello')) };
     const sender = new AsanaWriteBackSender(
       prisma,
       ledger,
       reader as never,
       writer as never,
       config,
+      storage as never,
     );
-    return { ledger, capture, reader, writer, sender };
+    return { ledger, capture, reader, writer, sender, storage };
   };
 
   const changesOf = (taskId: string) =>
@@ -610,6 +619,155 @@ describe('Asana write-back (e2e)', () => {
         failed: 0,
         conflict: 0,
         skipped: 0,
+      });
+    });
+  });
+
+  describe('custom fields, tags and files', () => {
+    /** Every send due now, as the sweep would find them. */
+    const sendNow = async (sender: AsanaWriteBackSender, taskId: string) => {
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+      return sender.send(taskId);
+    };
+
+    it('sends a select field’s value as Asana’s option, and holds it from the import', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      const field = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/custom-fields`, {
+          name: 'Stage',
+          type: 'SINGLE_SELECT',
+          options: [{ label: 'Draft' }, { label: 'Signed' }],
+        })
+        .expect(201);
+      const fieldId = field.body.data.id as string;
+      const [draft, signed] = field.body.data.options as { id: string }[];
+      await ref(scope.workspaceId, 'custom_field', 'cf-1', fieldId, {
+        gid: 'cf-1',
+        resource_subtype: 'enum',
+      });
+      await ref(scope.workspaceId, 'enum_option', 'opt-draft', draft!.id);
+      await ref(scope.workspaceId, 'enum_option', 'opt-signed', signed!.id);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer, ledger } = worker();
+
+      await request(server())
+        .put(url(`/workspaces/${scope.workspaceId}/tasks/${taskId}/custom-fields/${fieldId}`))
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .send({ optionIds: [signed!.id] })
+        .expect(200);
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.CUSTOM_FIELD_CHANGED))[0]!);
+      expect([...(await ledger.heldColumns(scope.workspaceId, taskId))]).toEqual([
+        `custom:${fieldId}`,
+      ]);
+
+      await sendNow(sender, taskId);
+      expect(writer.updateTask).toHaveBeenCalledWith(
+        't-1',
+        { custom_fields: { 'cf-1': 'opt-signed' } },
+        expect.any(String),
+      );
+      expect((await changesOf(taskId))[0]).toMatchObject({ status: AsanaWriteBackStatus.SENT });
+    });
+
+    it('adds a tag made here, takes off one removed here, and leaves one Asana added', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      // The last sync saw "Old"; since then someone added "Fresh" in Asana.
+      await context.prisma.externalRef.update({
+        where: {
+          workspaceId_source_entityType_externalId: {
+            workspaceId: scope.workspaceId,
+            source: ImportSource.ASANA,
+            entityType: 'task',
+            externalId: 't-1',
+          },
+        },
+        data: { snapshot: asanaCopy({ tags: [{ gid: 'tag-old', name: 'Old' }] }) as object },
+      });
+      await switchOn(scope).expect(200);
+      const { sender, writer, reader, ledger } = worker();
+      reader.get.mockImplementation(async (path: string) => {
+        if (path === '/users/me') return { gid: 'u-token' };
+        if (path.endsWith('/typeahead')) return [];
+        return asanaCopy({
+          tags: [
+            { gid: 'tag-old', name: 'Old' },
+            { gid: 'tag-fresh', name: 'Fresh' },
+          ],
+        });
+      });
+
+      await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks/${taskId}/tags`, { name: 'Urgent' })
+        .expect(201);
+      const [change] = await changesOf(taskId);
+      expect(change).toMatchObject({ kind: 'UPDATE_TASK', fields: ['tags'] });
+      ledger.forget(scope.workspaceId);
+      expect([...(await ledger.heldColumns(scope.workspaceId, taskId))]).toEqual(['tags']);
+
+      await sendNow(sender, taskId);
+      expect(writer.createTag).toHaveBeenCalledWith('1000', 'Urgent');
+      expect(writer.addTag).toHaveBeenCalledWith('t-1', 'tag-new');
+      expect(writer.removeTag).toHaveBeenCalledWith('t-1', 'tag-old');
+      expect(writer.removeTag).not.toHaveBeenCalledWith('t-1', 'tag-fresh');
+      const tagRef = await context.prisma.externalRef.findFirst({
+        where: { workspaceId: scope.workspaceId, entityType: 'tag', externalId: 'tag-new' },
+      });
+      expect(tagRef).not.toBeNull();
+      expect((await changesOf(taskId))[0]).toMatchObject({ status: AsanaWriteBackStatus.SENT });
+    });
+
+    it('uploads a file attached here, and remembers Asana’s copy', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer, storage } = worker();
+      const file = await context.prisma.attachment.create({
+        data: {
+          workspaceId: scope.workspaceId,
+          taskId,
+          uploaderId: scope.owner.userId,
+          filename: 'lease.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 5,
+          objectKey: `e2e/${taskId}/lease.pdf`,
+          status: 'READY',
+        },
+      });
+
+      await capture.capture({
+        eventId: '00000000-0000-4000-8000-0000000000f1',
+        workspaceId: scope.workspaceId,
+        projectId: scope.projectId,
+        trigger: AutomationTrigger.ATTACHMENT_ADDED,
+        entityType: 'TASK',
+        entityId: taskId,
+        actorId: scope.owner.userId,
+        after: { attachmentId: file.id, filename: file.filename, mimeType: file.mimeType },
+        correlationId: 'c',
+        depth: 0,
+      });
+      await sendNow(sender, taskId);
+
+      expect(storage.getObject).toHaveBeenCalledWith(file.objectKey);
+      expect(writer.uploadAttachment).toHaveBeenCalledWith('t-1', {
+        name: 'lease.pdf',
+        mimeType: 'application/pdf',
+        bytes: Buffer.from('hello'),
+      });
+      const copy = await context.prisma.externalRef.findFirstOrThrow({
+        where: { workspaceId: scope.workspaceId, entityType: 'attachment', externalId: 'file-1' },
+      });
+      expect(copy).toMatchObject({
+        entityId: file.id,
+        snapshot: expect.objectContaining({ origin: 'coretask' }),
+      });
+      expect((await changesOf(taskId))[0]).toMatchObject({
+        kind: 'ADD_ATTACHMENT',
+        status: AsanaWriteBackStatus.SENT,
       });
     });
   });

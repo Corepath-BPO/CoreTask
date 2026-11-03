@@ -15,6 +15,7 @@ import { AppException } from '../../common/exceptions/app.exception';
 import type { ActorContext } from '../../common/types/api.types';
 import { PrismaService } from '../../database/prisma.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
+import { AsanaWriteBackCapture } from '../asana-write-back/asana-write-back.capture';
 import { TasksService } from '../tasks/tasks.service';
 
 import { taskTagsInclude, toTagRefs } from './tag.mapper';
@@ -51,6 +52,7 @@ export class TagsService {
     private readonly prisma: PrismaService,
     private readonly tasks: TasksService,
     private readonly activity: ActivityLogsService,
+    private readonly writeBack: AsanaWriteBackCapture,
   ) {}
 
   async list(workspaceId: string): Promise<Tag[]> {
@@ -164,6 +166,8 @@ export class TagsService {
         metadata: { tagId: tag.id },
       });
       await this.tasks.announceUpdated(workspaceId, taskId);
+      // Asana gets it too, when the task's project sends there.
+      await this.writeBack.tagsChanged(workspaceId, taskId, actor.userId);
     }
     return this.tagsOf(taskId);
   }
@@ -192,6 +196,8 @@ export class TagsService {
         metadata: { tagId },
       });
       await this.tasks.announceUpdated(workspaceId, taskId);
+      // Asana gets it too, when the task's project sends there.
+      await this.writeBack.tagsChanged(workspaceId, taskId, actor.userId);
     }
     return this.tagsOf(taskId);
   }
