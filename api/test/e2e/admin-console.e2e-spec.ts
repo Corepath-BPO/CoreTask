@@ -94,7 +94,7 @@ describe('Admin console (e2e)', () => {
       request(server()).get(path).set('Authorization', `Bearer ${actor.token}`),
     post: (path: string, body: object = {}) =>
       request(server()).post(path).set('Authorization', `Bearer ${actor.token}`).send(body),
-    patch: (path: string, body: object) =>
+    patch: (path: string, body: object = {}) =>
       request(server()).patch(path).set('Authorization', `Bearer ${actor.token}`).send(body),
   });
 
@@ -138,6 +138,12 @@ describe('Admin console (e2e)', () => {
       { method: 'get' as const, path: adminUrl(scope, '/audit-log/csv') },
       { method: 'get' as const, path: adminUrl(scope, '/sign-ins') },
       { method: 'get' as const, path: adminUrl(scope, '/insights') },
+      { method: 'get' as const, path: adminUrl(scope, '/asana-sync') },
+      { method: 'patch' as const, path: adminUrl(scope, '/asana-sync') },
+      { method: 'get' as const, path: adminUrl(scope, '/asana-sync/changes') },
+      { method: 'post' as const, path: adminUrl(scope, '/asana-sync/changes/discard-pending') },
+      { method: 'post' as const, path: adminUrl(scope, `/asana-sync/changes/${memberId}/retry`) },
+      { method: 'post' as const, path: adminUrl(scope, `/asana-sync/changes/${memberId}/dismiss`) },
     ];
 
     it.each([

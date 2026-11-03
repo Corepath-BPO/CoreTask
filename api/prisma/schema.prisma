@@ -272,6 +272,8 @@ model User {
   slackLinks                 SlackUserLink[]
   importRunsStarted          ImportRun[]              @relation("ImportRunStartedBy")
   asanaLiveSyncsEnabled      AsanaLiveSync[]          @relation("AsanaLiveSyncEnabledBy")
+  asanaWriteBacksEnabled     AsanaWriteBack[]         @relation("AsanaWriteBackEnabledBy")
+  asanaWriteBackChanges      AsanaWriteBackChange[]   @relation("AsanaWriteBackActor")
   memberships                WorkspaceMember[]
   workspaceDepartures        WorkspaceDeparture[]
   invitedMembers             WorkspaceMember[]        @relation("MemberInvitedBy")
@@ -755,6 +757,8 @@ model Workspace {
   externalRefs            ExternalRef[]
   asanaLiveSync           AsanaLiveSync?
   asanaEventStreams       AsanaEventStream[]
+  asanaWriteBack          AsanaWriteBack?
+  asanaWriteBackChanges   AsanaWriteBackChange[]
 
   @@index([createdById])
   @@index([archivedAt])
@@ -1828,6 +1832,7 @@ model Task {
   duplicateOf        Task?                   @relation("TaskDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
   duplicates         Task[]                  @relation("TaskDuplicates")
   inboundEmails      InboundEmail[]
+  asanaWriteBacks    AsanaWriteBackChange[]
 
   @@index([statusDefinitionId])
   @@index([priorityDefinitionId])
@@ -3302,4 +3307,107 @@ model AsanaEventStream {
 
   @@unique([workspaceId, projectGid])
   @@map("asana_event_streams")
+}
+
+/// Sending what people change in CoreTask back to Asana, in the workspace that
+/// holds its import. Off until a super admin switches it on, and then only for
+/// the projects chosen (or every project that came from Asana).
+///
+/// While a project sends, CoreTask's own rules there stand down: Asana's rules
+/// and anything else watching Asana react to the change instead, and what they
+/// do comes back by live sync, so nothing happens twice.
+model AsanaWriteBack {
+  workspaceId String    @id @db.Uuid
+  enabled     Boolean   @default(false)
+  /// Every project that came from Asana, rather than `projectIds`.
+  allProjects Boolean   @default(false)
+  projectIds  String[]  @default([]) @db.Uuid
+  /// Who last switched it on: the admin console says so.
+  enabledById String?   @db.Uuid
+  enabledAt   DateTime?
+  /// The Asana account the token belongs to, which Asana credits every write
+  /// to. The import leaves out the history lines those writes make, since
+  /// CoreTask has its own line for each change, naming whoever made it.
+  actorGid    String?   @db.VarChar(64)
+  lastSentAt  DateTime?
+  /// Changes sent today, and the day they were counted on (UTC).
+  sentToday   Int       @default(0)
+  countedOn   DateTime? @db.Date
+  /// The last thing Asana refused, in a sentence; cleared by the next success.
+  lastError   String?   @db.VarChar(500)
+  lastErrorAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  enabledBy User?     @relation("AsanaWriteBackEnabledBy", fields: [enabledById], references: [id], onDelete: SetNull)
+
+  @@map("asana_write_back_settings")
+}
+
+enum AsanaWriteBackKind {
+  /// A task or subtask made in CoreTask, made in Asana too.
+  CREATE_TASK
+  /// Fields of a task Asana has: `fields` says which.
+  UPDATE_TASK
+  /// To another section of its project, or to another place in it.
+  MOVE_TASK
+  ADD_COMMENT
+}
+
+enum AsanaWriteBackStatus {
+  PENDING
+  /// Being sent now. A create that is sending holds the import off a task of
+  /// the same name in the project, so Asana's copy is never imported twice.
+  SENDING
+  SENT
+  /// Nothing Asana can take: the task never came from Asana, or the person is
+  /// not in Asana.
+  SKIPPED
+  /// Someone changed the same field in Asana first. Asana's value stays.
+  CONFLICT
+  FAILED
+  /// Put aside by a super admin, or discarded while sending was off.
+  DISMISSED
+}
+
+/// One change on its way to Asana, or what became of it.
+model AsanaWriteBackChange {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  workspaceId     String               @db.Uuid
+  projectId       String               @db.Uuid
+  taskId          String               @db.Uuid
+  commentId       String?              @db.Uuid
+  kind            AsanaWriteBackKind
+  /// Asana's names for what changed: name, notes, completed, assignee, due,
+  /// start. A field pending here is one the import keeps CoreTask's value for.
+  fields          String[]             @default([])
+  /// The person who made the change.
+  actorId         String?              @db.Uuid
+  /// The event it was read from, so a retried job records it once.
+  eventId         String               @unique @db.Uuid
+  status          AsanaWriteBackStatus @default(PENDING)
+  attempts        Int                  @default(0)
+  nextAttemptAt   DateTime             @default(now())
+  /// Why it was skipped, held back or refused, in a sentence.
+  reason          String?              @db.VarChar(500)
+  /// A conflict's two values, by field.
+  detail          Json?
+  /// The Asana task or story it made or changed.
+  asanaGid        String?              @db.VarChar(64)
+  /// Asana's `modified_at` after the write: a copy of the task read before
+  /// it is older, and the import keeps CoreTask's values over it.
+  asanaModifiedAt DateTime?
+  sendStartedAt   DateTime?
+  sentAt          DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor     User?     @relation("AsanaWriteBackActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, nextAttemptAt])
+  @@index([taskId, status])
+  @@map("asana_write_backs")
 }

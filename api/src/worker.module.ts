@@ -11,8 +11,10 @@ import { AutomationProcessor } from './jobs/automation/automation.processor';
 import { MaintenanceProcessor } from './jobs/maintenance/maintenance.processor';
 import { JobsModule } from './jobs/jobs.module';
 import { ImportProcessor } from './jobs/import/import.processor';
+import { AsanaWriteBackProcessor } from './jobs/asana-write-back/asana-write-back.processor';
 import { WebhookProcessor } from './jobs/webhook/webhook.processor';
 import { AsanaImporterModule } from './modules/asana-import/asana-importer.module';
+import { AsanaWriteBackWorkerModule } from './modules/asana-write-back/asana-write-back-worker.module';
 import { AttachmentSweeperModule } from './modules/attachments/attachment-sweeper.module';
 import { AutomationClockModule } from './modules/automations/automation-clock.module';
 import { AutomationEventsModule } from './modules/automations/automation-events.module';
@@ -48,6 +50,8 @@ import { RedisModule } from './redis/redis.module';
     WebhookDeliveryModule,
     // Imports from other tools; Asana only, so far.
     AsanaImporterModule,
+    // And back to Asana, from the projects a super admin chose.
+    AsanaWriteBackWorkerModule,
   ],
   providers: [
     EmailProcessor,
@@ -55,6 +59,7 @@ import { RedisModule } from './redis/redis.module';
     AutomationProcessor,
     WebhookProcessor,
     ImportProcessor,
+    AsanaWriteBackProcessor,
   ],
 })
 export class WorkerModule {}

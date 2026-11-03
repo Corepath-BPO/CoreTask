@@ -561,6 +561,17 @@ export const ApiRoutes = {
       `/workspaces/${workspaceId}/integrations/asana/imports/${runId}`,
     liveSync: (workspaceId: string) => `/workspaces/${workspaceId}/integrations/asana/live-sync`,
   },
+  /** Admin console › Apps › Asana sync: super admins only. */
+  asanaSync: {
+    status: (workspaceId: string) => `/workspaces/${workspaceId}/admin/asana-sync`,
+    changes: (workspaceId: string) => `/workspaces/${workspaceId}/admin/asana-sync/changes`,
+    retry: (workspaceId: string, changeId: string) =>
+      `/workspaces/${workspaceId}/admin/asana-sync/changes/${changeId}/retry`,
+    dismiss: (workspaceId: string, changeId: string) =>
+      `/workspaces/${workspaceId}/admin/asana-sync/changes/${changeId}/dismiss`,
+    discardPending: (workspaceId: string) =>
+      `/workspaces/${workspaceId}/admin/asana-sync/changes/discard-pending`,
+  },
   webhookSubscriptions: {
     list: (workspaceId: string) => `/workspaces/${workspaceId}/webhook-subscriptions`,
     one: (workspaceId: string, subscriptionId: string) =>

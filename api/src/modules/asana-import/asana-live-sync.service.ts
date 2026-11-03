@@ -1,6 +1,6 @@
 import { ServerEvent, WorkItemType } from '@coretask/contracts';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ImportRunStatus, ImportSource, type AsanaLiveSync } from '@prisma/client';
 import type { Queue } from 'bullmq';
 
@@ -11,6 +11,7 @@ import type { AsanaEvent } from '../../integrations/asana/asana.types';
 import { StorageService } from '../../integrations/storage/storage.service';
 import { ImportJob, QueueName, type ImportJobData } from '../../jobs/queue-names';
 import { RealtimeRelayPublisher } from '../../websocket/realtime-relay.publisher';
+import { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
 
 import {
   AsanaImportRun,
@@ -65,6 +66,7 @@ export class AsanaLiveSyncService {
     private readonly storage: StorageService,
     private readonly relay: RealtimeRelayPublisher,
     @InjectQueue(QueueName.IMPORT) private readonly queue: Queue,
+    @Optional() private readonly writeBack?: AsanaWriteBackLedger,
   ) {}
 
   async tick(): Promise<{ workspaces: number; changes: number }> {
@@ -197,6 +199,7 @@ export class AsanaLiveSyncService {
         storage: this.storage,
         logger: this.logger,
         concurrency: this.config.asana.concurrency,
+        writeBack: this.writeBack,
       },
       null,
       sync.workspaceId,

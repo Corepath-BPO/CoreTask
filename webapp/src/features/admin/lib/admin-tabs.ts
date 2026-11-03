@@ -12,7 +12,7 @@ export const ADMIN_TABS: AdminTab[] = [
   { label: 'Guests', segment: 'guests' },
   { label: 'Teams', segment: 'teams' },
   { label: 'Security', segment: 'security', comingSoon: true },
-  { label: 'Apps', segment: 'apps', comingSoon: true },
+  { label: 'Apps', segment: 'apps' },
   { label: 'Insights', segment: 'insights' },
   { label: 'Audit log', segment: 'audit-log' },
   { label: 'Export', segment: 'export', comingSoon: true },

@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ImportRunStatus, type Prisma } from '@prisma/client';
 
 import { AppConfigService } from '../../config/app-config.service';
 import { PrismaService } from '../../database/prisma.service';
 import { AsanaApiClient } from '../../integrations/asana/asana-api.client';
 import { StorageService } from '../../integrations/storage/storage.service';
+import { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
 
 import { AsanaImportRun, MAX_RECORDED_ERRORS } from './asana-import-run';
 
@@ -28,6 +29,7 @@ export class AsanaImporter {
     private readonly config: AppConfigService,
     private readonly asana: AsanaApiClient,
     private readonly storage: StorageService,
+    @Optional() private readonly writeBack?: AsanaWriteBackLedger,
   ) {}
 
   async run(runId: string): Promise<ImportRunStatus | null> {
@@ -58,6 +60,7 @@ export class AsanaImporter {
         storage: this.storage,
         logger: this.logger,
         concurrency: this.config.asana.concurrency,
+        writeBack: this.writeBack,
       },
       run.id,
       run.workspaceId,
