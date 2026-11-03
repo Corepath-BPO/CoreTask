@@ -434,6 +434,7 @@ export class ProjectWorkItemService {
         entityType: updated.type === WorkItemType.TICKET ? 'TICKET' : 'TASK',
         entityId: updated.id,
         actorId: userId,
+        ...(trigger === AutomationTrigger.TASK_UPDATED ? { changedFields } : {}),
         before: {
           status: before.status?.id,
           priority: before.priority?.id,

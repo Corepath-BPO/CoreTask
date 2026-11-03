@@ -173,6 +173,7 @@ export interface AsanaTask extends AsanaRef {
   custom_fields?: AsanaCustomFieldValue[];
   custom_type?: AsanaRef | null;
   actual_time_minutes?: number | null;
+  modified_at?: string;
 }
 
 export interface AsanaStory {

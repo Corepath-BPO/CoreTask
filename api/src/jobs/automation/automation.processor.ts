@@ -6,6 +6,7 @@ import {
   AutomationEventPublisher,
   type AutomationEvent,
 } from '../../modules/automations/automation-event.publisher';
+import { AsanaWriteBackCapture } from '../../modules/asana-write-back/asana-write-back.capture';
 import { AutomationRunnerService } from '../../modules/automations/automation-runner.service';
 import { AppConfigService } from '../../config/app-config.service';
 import { EmailQueue } from '../email/email.queue';
@@ -32,12 +33,21 @@ export class AutomationProcessor extends WorkerHost {
     private readonly webhooks: WebhookQueue,
     private readonly emails: EmailQueue,
     private readonly config: AppConfigService,
+    private readonly writeBack: AsanaWriteBackCapture,
   ) {
     super();
   }
 
   async process(job: Job<AutomationEvent>): Promise<unknown> {
     const event = job.data;
+
+    // A project that sends its changes to Asana: the change goes there, and
+    // Asana's rules react to it instead of CoreTask's, so nothing is done
+    // twice. What they do comes back by live sync.
+    if (await this.writeBack.capture(event)) {
+      return { executed: 0, skipped: 0, published: 0, webhooks: 0, emails: 0, sentToAsana: true };
+    }
+
     const result = await this.runner.handle(event);
 
     /*

@@ -739,7 +739,19 @@ export class TasksService {
       }
       // The fields a rule can watch on their own — the same derivation the
       // list view's edits and a rule's own writes use.
-      triggers.push(...fieldChangeTriggers(changedTaskFields(existing, updated)));
+      const watched = changedTaskFields(existing, updated);
+      triggers.push(...fieldChangeTriggers(watched));
+      // Every field the write changed, by the list view's names, for what
+      // needs the fields rather than the triggers: Asana write-back.
+      const changedFields = [
+        ...watched,
+        ...(existing.status !== updated.status ||
+        (existing.completedAt === null) !== (updated.completedAt === null)
+          ? ['status']
+          : []),
+        ...(existing.priority !== updated.priority ? ['priority'] : []),
+        ...(existing.assigneeId !== updated.assigneeId ? ['assignees'] : []),
+      ];
 
       for (const trigger of [...new Set(triggers)]) {
         await this.automation.publish({
@@ -749,6 +761,7 @@ export class TasksService {
           entityType: 'TASK',
           entityId: updated.id,
           actorId: userId,
+          ...(trigger === AutomationTrigger.TASK_UPDATED ? { changedFields } : {}),
           before: {
             status: existing.status,
             priority: existing.priority,

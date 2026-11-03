@@ -14,6 +14,8 @@ import {
   GOAL_PROGRESS_SOURCES,
   GOAL_STATUSES,
   IMPORT_RUN_STATUSES,
+  ASANA_WRITE_BACK_KINDS,
+  ASANA_WRITE_BACK_STATUSES,
   IMPORT_SOURCES,
   IDENTITY_PROVIDERS,
   MY_TASKS_BUCKETS,
@@ -84,6 +86,8 @@ describe('shared enums match the Prisma schema', () => {
     ['SignInMethod', SIGN_IN_METHODS],
     ['ImportSource', IMPORT_SOURCES],
     ['ImportRunStatus', IMPORT_RUN_STATUSES],
+    ['AsanaWriteBackKind', ASANA_WRITE_BACK_KINDS],
+    ['AsanaWriteBackStatus', ASANA_WRITE_BACK_STATUSES],
   ];
 
   it.each(cases)('%s has identical members on both sides', (name, shared) => {

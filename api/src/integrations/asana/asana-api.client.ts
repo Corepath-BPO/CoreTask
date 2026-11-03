@@ -110,7 +110,12 @@ export class RequestGate {
 @Injectable()
 export class AsanaApiClient {
   private readonly logger = new Logger(AsanaApiClient.name);
-  private readonly gate: RequestGate;
+  /**
+   * Shared with `AsanaWriteClient`, so reads and writes spend one token's
+   * budget and a 429 holds both. Sharing it gives that client no way to send
+   * anything through this one.
+   */
+  readonly gate: RequestGate;
   /** Calls made since the process started — the import's progress shows it. */
   requestCount = 0;
   /** Replaced in tests so a retry does not really wait. */

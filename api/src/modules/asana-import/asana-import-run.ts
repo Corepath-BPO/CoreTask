@@ -51,6 +51,7 @@ import type {
 import type { StorageService } from '../../integrations/storage/storage.service';
 import { normalizeRichText } from '../../common/utils/rich-text.util';
 import { readSnapshot, ruleAssignees } from '../automations/versions/rule-snapshot';
+import type { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
 import { descendantIds } from '../tasks/task-tree';
 
 import {
@@ -112,6 +113,9 @@ export const TASK_FIELDS = [
   'custom_fields.date_value',
   'custom_fields.people_value',
   'custom_fields.display_value',
+  // A copy read before CoreTask's own write to Asana is older than the one
+  // that write kept, and is not imported over it.
+  'modified_at',
 ].join(',');
 
 const FIELD_FIELDS =
@@ -128,6 +132,9 @@ const ATTACHMENT_FIELDS = 'name,host,size,download_url,view_url,permanent_url,cr
 const SEARCH_PAGE_SIZE = 100;
 /** A bound on one search's pages: 100,000 tasks. */
 const MAX_SEARCH_PAGES = 1_000;
+/** How long to wait for CoreTask's own send of a new task to write its ref: ten seconds. */
+const CREATE_WAIT_MS = 500;
+const CREATE_WAIT_TRIES = 20;
 /** A List view column as its settings store it. */
 interface ViewColumn {
   field: string;
@@ -173,6 +180,11 @@ export interface AsanaImportDeps {
   storage: StorageService;
   logger: Logger;
   concurrency: number;
+  /**
+   * What is on its way from CoreTask to Asana, so the import leaves it alone
+   * until it lands. Absent in tests that have no write-back.
+   */
+  writeBack?: AsanaWriteBackLedger;
 }
 
 interface Person {
@@ -287,6 +299,8 @@ export class AsanaImportRun {
   private readonly unlistedProjects = new Set<string>();
   /** Refs (`type:gid`) of records an earlier run found deleted in Asana. */
   private readonly sourceDeleted = new Set<string>();
+  /** Comments CoreTask posted to Asana: CoreTask's own copy is the one kept. */
+  private readonly postedStories = new Set<string>();
   private readonly tags = new Map<string, string>();
   /** Tags asked for by gid, once each. */
   private readonly pendingTagGids = new Map<string, Promise<string | undefined>>();
@@ -433,10 +447,45 @@ export class AsanaImportRun {
       this.refs.set(key, row.entityId);
       if (row.sourceDeletedAt) this.sourceDeleted.add(key);
     }
+    if (await this.deps.writeBack?.settingsOf(this.workspaceId)) {
+      const posted = await this.prisma.externalRef.findMany({
+        where: {
+          workspaceId: this.workspaceId,
+          source: ImportSource.ASANA,
+          entityType: 'story',
+          snapshot: { path: ['origin'], equals: 'coretask' },
+        },
+        select: { externalId: true },
+      });
+      for (const row of posted) this.postedStories.add(row.externalId);
+    }
   }
 
   private ref(type: string, gid: string): string | undefined {
     return this.refs.get(`${type}:${gid}`);
+  }
+
+  /**
+   * A task's or comment's ref as the database has it now. Write-back makes
+   * these as it sends, after this run read its refs; without a second look,
+   * Asana's copy of a task CoreTask made would come back as a second task.
+   */
+  private async refNow(type: 'task' | 'story', gid: string): Promise<string | undefined> {
+    const known = this.ref(type, gid);
+    if (known || !(await this.deps.writeBack?.settingsOf(this.workspaceId))) return known;
+    const row = await this.prisma.externalRef.findUnique({
+      where: {
+        workspaceId_source_entityType_externalId: {
+          workspaceId: this.workspaceId,
+          source: ImportSource.ASANA,
+          entityType: type,
+          externalId: gid,
+        },
+      },
+      select: { entityId: true },
+    });
+    if (row) this.refs.set(`${type}:${gid}`, row.entityId);
+    return row?.entityId;
   }
 
   /**
@@ -1571,19 +1620,29 @@ export class AsanaImportRun {
 
     // Back out of Asana's trash: an earlier run archived it when it was deleted.
     const restored = this.sourceDeleted.has(`task:${task.gid}`);
+    const existing = await this.awaitRef(task);
     // Read before the write below replaces it.
     const before = await this.previousTask(task.gid);
+    // Read before CoreTask's last write to it, which kept Asana's newer copy.
+    if (existing && isOlder(task.modified_at, before?.modified_at)) return existing;
+    const held = existing
+      ? ((await this.deps.writeBack?.heldColumns(this.workspaceId, existing)) ?? new Set<string>())
+      : new Set<string>();
+
     const taskId = await this.upsert(
       'task',
       task.gid,
       async (id) => {
         await this.prisma.task.update({
           where: { id },
-          data: {
-            ...data,
-            ...(placement.position === null ? {} : { position: placement.position }),
-            ...(restored ? { archivedAt: null } : {}),
-          },
+          data: without(
+            {
+              ...data,
+              ...(placement.position === null ? {} : { position: placement.position }),
+              ...(restored ? { archivedAt: null } : {}),
+            },
+            held,
+          ),
         });
         if (restored) this.counter('restored').done += 1;
       },
@@ -1614,6 +1673,26 @@ export class AsanaImportRun {
       );
     }
     return taskId;
+  }
+
+  /**
+   * The task's ref, waiting a moment when CoreTask is making a task of this
+   * name in Asana right now: the send writes the ref as soon as Asana answers,
+   * and the task this run just read may be that one.
+   */
+  private async awaitRef(task: AsanaTask): Promise<string | undefined> {
+    let ref = await this.refNow('task', task.gid);
+    const ledger = this.deps.writeBack;
+    if (ref || !ledger) return ref;
+    const title = clip(task.name, LIMITS.taskTitle, 'Untitled task');
+    for (let tries = 0; tries < CREATE_WAIT_TRIES; tries += 1) {
+      const creating = await ledger.isBeingCreated(this.workspaceId, title);
+      // Looked at after: a send that ended in between has written the ref.
+      ref = await this.refNow('task', task.gid);
+      if (ref || !creating) return ref;
+      await new Promise((resolve) => setTimeout(resolve, CREATE_WAIT_MS));
+    }
+    return ref;
   }
 
   /**
@@ -2261,6 +2340,9 @@ export class AsanaImportRun {
       const at = instant(story.created_at);
       const line = changeLine(story);
       if (!at || !line) continue;
+      // Asana's line for a change CoreTask sent: CoreTask has its own,
+      // naming who made it, where Asana's would name the token's account.
+      if (await this.deps.writeBack?.isOwnHistory(this.workspaceId, taskId, story)) continue;
       const actor = line.byRule ? undefined : await this.personOf(story.created_by);
       rows.push({
         id: historyId(this.workspaceId, story.gid, at),
@@ -2367,6 +2449,14 @@ export class AsanaImportRun {
   }
 
   private async importComment(story: AsanaStory, taskId: string): Promise<void> {
+    // Posted from CoreTask: Asana's copy says whose it is in its text, and
+    // CoreTask's own, under its author, is the one kept.
+    if (
+      this.postedStories.has(story.gid) ||
+      (await this.deps.writeBack?.isPostedComment(this.workspaceId, story.gid))
+    ) {
+      return;
+    }
     const author = await this.personOf(story.created_by);
     let body = commentBody(story, this.person);
     if (!body) return;
@@ -3263,4 +3353,21 @@ function isNotFound(error: unknown): boolean {
 
 function escapeText(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+/** Whether Asana's `modified_at` a is before b. Either one missing: not known to be. */
+function isOlder(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  return Date.parse(a) < Date.parse(b);
+}
+
+/** A write without the columns given: write-back holds them as CoreTask has them. */
+function without<T extends Record<string, unknown>>(
+  data: T,
+  columns: ReadonlySet<string>,
+): Partial<T> {
+  if (columns.size === 0) return data;
+  return Object.fromEntries(
+    Object.entries(data).filter(([key]) => !columns.has(key)),
+  ) as Partial<T>;
 }

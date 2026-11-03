@@ -122,11 +122,6 @@ const COMING: Record<string, { description: string; link?: { to: string; label: 
       'Require SSO or two-step verification, limit session length and choose which e-mail domains may be invited. SAML and verified domains are set up in Settings today.',
     link: { to: '/settings', label: 'Open Settings' },
   },
-  apps: {
-    description:
-      'Every integration in one place, with its health: API keys, webhooks, OAuth apps, Slack and the Asana sync. Each has its own tab under Integrations today.',
-    link: { to: '/integrations', label: 'Open Integrations' },
-  },
   export: {
     description: 'A download of the whole workspace as JSON and CSV files.',
   },

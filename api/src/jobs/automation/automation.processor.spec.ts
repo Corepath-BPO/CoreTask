@@ -23,6 +23,8 @@ describe('AutomationProcessor', () => {
   const webhooks = { enqueueRuleSend: jest.fn().mockResolvedValue(undefined) };
   const emails = { enqueueMessage: jest.fn().mockResolvedValue(undefined) };
   const config = { webOrigin: 'http://localhost:5173' };
+  // No project sends to Asana here, so every event is the rules'.
+  const writeBack = { capture: jest.fn().mockResolvedValue(false) };
 
   const build = (events: unknown[]) => {
     const runner = {
@@ -37,6 +39,7 @@ describe('AutomationProcessor', () => {
       webhooks as never,
       emails as never,
       config as never,
+      writeBack as never,
     );
 
     return { runner, publisher, processor };
@@ -84,6 +87,7 @@ describe('AutomationProcessor', () => {
       webhooks as never,
       emails as never,
       config as never,
+      writeBack as never,
     ).process({
       data: event,
     } as never);
@@ -117,6 +121,7 @@ describe('AutomationProcessor', () => {
       webhooks as never,
       emails as never,
       config as never,
+      writeBack as never,
     );
 
     await processor.process({ data: event } as never);
@@ -128,5 +133,23 @@ describe('AutomationProcessor', () => {
         text: expect.stringContaining('http://localhost:5173/my-tasks?task=t-1'),
       }),
     );
+  });
+
+  it('leaves a project that sends to Asana to Asana’s rules', async () => {
+    const { runner, publisher } = build([]);
+    const sending = { capture: jest.fn().mockResolvedValue(true) };
+    const processor = new AutomationProcessor(
+      runner as never,
+      publisher as never,
+      webhooks as never,
+      emails as never,
+      config as never,
+      sending as never,
+    );
+
+    await processor.process({ data: event } as never);
+
+    expect(sending.capture).toHaveBeenCalledWith(event);
+    expect(runner.handle).not.toHaveBeenCalled();
   });
 });

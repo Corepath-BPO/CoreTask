@@ -10,6 +10,7 @@ export const QueueName = {
   AUTOMATION: 'coretask.automation',
   WEBHOOK: 'coretask.webhook',
   IMPORT: 'coretask.import',
+  ASANA_WRITE_BACK: 'coretask.asana-write-back',
 } as const;
 export type QueueName = (typeof QueueName)[keyof typeof QueueName];
 
@@ -67,6 +68,18 @@ export type ImportJob = (typeof ImportJob)[keyof typeof ImportJob];
 
 export interface ImportJobData {
   runId: string;
+}
+
+export const AsanaWriteBackJob = {
+  /** One task's changes that are due, sent to Asana together. */
+  SEND: 'asana-write-back-send',
+  /** Every half minute: retries that have come due, sends stopped part way, old rows. */
+  SWEEP: 'asana-write-back-sweep',
+} as const;
+export type AsanaWriteBackJob = (typeof AsanaWriteBackJob)[keyof typeof AsanaWriteBackJob];
+
+export interface AsanaWriteBackJobData {
+  taskId: string;
 }
 
 export const MaintenanceJob = {

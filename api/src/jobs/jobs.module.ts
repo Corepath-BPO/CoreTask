@@ -34,6 +34,7 @@ import { WebhookQueue } from './webhook/webhook.queue';
     BullModule.registerQueue({ name: QueueName.AUTOMATION }),
     BullModule.registerQueue({ name: QueueName.WEBHOOK }),
     BullModule.registerQueue({ name: QueueName.IMPORT }),
+    BullModule.registerQueue({ name: QueueName.ASANA_WRITE_BACK }),
   ],
   providers: [EmailQueue, WebhookQueue],
   exports: [BullModule, EmailQueue, WebhookQueue],

@@ -4,8 +4,10 @@ Integrations › Asana copies an Asana organisation into CoreTask: projects,
 sections, tasks, subtasks, custom fields and their values, tags, followers,
 likes, dependencies, comments, files, teams, status updates and portfolios.
 
-Asana is only read. The client (`api/src/integrations/asana/asana-api.client.ts`)
+The import only reads Asana. Its client (`api/src/integrations/asana/asana-api.client.ts`)
 has no way to send anything but a GET, and the importer never asks it to.
+Sending what people change in CoreTask back to Asana is a separate switch, off
+by default and for super admins only: see [Asana write-back](asana-write-back.md).
 
 ## Setting it up
 

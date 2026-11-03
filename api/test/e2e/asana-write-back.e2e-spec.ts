@@ -1,0 +1,616 @@
+import { API_PREFIX, AutomationTrigger, WorkspaceRole } from '@coretask/contracts';
+import { getQueueToken } from '@nestjs/bullmq';
+import { ActivityAction, AsanaWriteBackStatus, ImportSource } from '@prisma/client';
+import type { Queue } from 'bullmq';
+import request from 'supertest';
+
+import { AppConfigService } from '../../src/config/app-config.service';
+import { AsanaApiError } from '../../src/integrations/asana/asana-api.client';
+import type { AsanaTask } from '../../src/integrations/asana/asana.types';
+import { QueueName } from '../../src/jobs/queue-names';
+import { AsanaWriteBackCapture } from '../../src/modules/asana-write-back/asana-write-back.capture';
+import { AsanaWriteBackLedger } from '../../src/modules/asana-write-back/asana-write-back.ledger';
+import { AsanaWriteBackSender } from '../../src/modules/asana-write-back/asana-write-back.sender';
+import type { AutomationEvent } from '../../src/modules/automations/automation-event.publisher';
+
+import {
+  closeTestContext,
+  confirmEmail,
+  createTestContext,
+  uniqueEmail,
+  VALID_PASSWORD,
+  type TestContext,
+} from './test-app';
+
+/**
+ * Sending CoreTask's changes back to Asana: the admin console's switch, and
+ * the worker's half — picking changes out of events, and sending them —
+ * against the real database, with Asana itself replaced by fakes. Nothing
+ * here can reach Asana: the token is a made-up one, and the clients are stubs.
+ */
+describe('Asana write-back (e2e)', () => {
+  let context: TestContext;
+  let automation: Queue<AutomationEvent>;
+  let sends: Queue;
+  const saved = {
+    token: process.env['ASANA_ACCESS_TOKEN'],
+    workspace: process.env['ASANA_WORKSPACE_ID'],
+  };
+
+  beforeAll(async () => {
+    // Assigned, not defaulted: the dev .env may hold the real token.
+    process.env['ASANA_ACCESS_TOKEN'] = 'e2e-not-a-real-token';
+    process.env['ASANA_WORKSPACE_ID'] = '1000';
+    context = await createTestContext();
+    automation = context.app.get<Queue<AutomationEvent>>(getQueueToken(QueueName.AUTOMATION));
+    sends = context.app.get<Queue>(getQueueToken(QueueName.ASANA_WRITE_BACK));
+  });
+
+  beforeEach(async () => {
+    await context.prisma.truncateAllTables();
+    await automation.drain(true);
+    await sends.drain(true);
+  });
+
+  afterAll(async () => {
+    await automation.drain(true);
+    await sends.drain(true);
+    await closeTestContext(context);
+    process.env['ASANA_ACCESS_TOKEN'] = saved.token;
+    process.env['ASANA_WORKSPACE_ID'] = saved.workspace;
+  });
+
+  const server = () => context.app.getHttpServer();
+  const url = (path: string) => `${API_PREFIX}${path}`;
+
+  interface Actor {
+    token: string;
+    userId: string;
+  }
+
+  interface Scope {
+    owner: Actor;
+    workspaceId: string;
+    projectId: string;
+    sectionId: string;
+    /** A second project that came from Asana, not chosen to send. */
+    otherProjectId: string;
+  }
+
+  const registerUser = async (name: string): Promise<Actor> => {
+    const response = await request(server())
+      .post(url('/auth/register'))
+      .send({ name, email: uniqueEmail(), password: VALID_PASSWORD })
+      .expect(201);
+    await confirmEmail(context, response.body.data.user.id as string);
+    return {
+      token: response.body.data.accessToken as string,
+      userId: response.body.data.user.id as string,
+    };
+  };
+
+  const as = (actor: Actor) => ({
+    get: (path: string) =>
+      request(server()).get(url(path)).set('Authorization', `Bearer ${actor.token}`),
+    post: (path: string, body: object = {}) =>
+      request(server()).post(url(path)).set('Authorization', `Bearer ${actor.token}`).send(body),
+    patch: (path: string, body: object) =>
+      request(server()).patch(url(path)).set('Authorization', `Bearer ${actor.token}`).send(body),
+  });
+
+  const ref = (
+    workspaceId: string,
+    entityType: string,
+    externalId: string,
+    entityId: string,
+    snapshot?: object,
+  ) =>
+    context.prisma.externalRef.create({
+      data: {
+        workspaceId,
+        source: ImportSource.ASANA,
+        entityType,
+        externalId,
+        entityId,
+        ...(snapshot ? { snapshot } : {}),
+      },
+    });
+
+  /** A workspace as an import leaves it: projects, a section and the owner mapped to Asana. */
+  const setupScope = async (): Promise<Scope> => {
+    const owner = await registerUser('Owner Person');
+    const workspace = await as(owner).post('/workspaces', { name: 'Imported' }).expect(201);
+    const workspaceId = workspace.body.data.id as string;
+    const project = await as(owner)
+      .post(`/workspaces/${workspaceId}/projects`, { name: 'From Asana' })
+      .expect(201);
+    const other = await as(owner)
+      .post(`/workspaces/${workspaceId}/projects`, { name: 'Also from Asana' })
+      .expect(201);
+    const projectId = project.body.data.id as string;
+    const sectionId = project.body.data.sections[0].id as string;
+
+    await ref(workspaceId, 'project', 'p-1', projectId);
+    await ref(workspaceId, 'project', 'p-2', other.body.data.id as string);
+    await ref(workspaceId, 'section', 's-1', sectionId);
+    await ref(workspaceId, 'user', 'u-owner', owner.userId);
+    await context.prisma.asanaLiveSync.create({ data: { workspaceId, enabled: true } });
+
+    return {
+      owner,
+      workspaceId,
+      projectId,
+      sectionId,
+      otherProjectId: other.body.data.id as string,
+    };
+  };
+
+  const switchOn = (
+    scope: Scope,
+    body: object = { enabled: true, projectIds: [scope.projectId] },
+  ) => as(scope.owner).patch(`/workspaces/${scope.workspaceId}/admin/asana-sync`, body);
+
+  /** A task that came from Asana, with the copy of it the import kept. */
+  const importedTask = async (scope: Scope, title = 'Imported task') => {
+    const task = await as(scope.owner)
+      .post(`/workspaces/${scope.workspaceId}/tasks`, { title, sectionId: scope.sectionId })
+      .expect(201);
+    const taskId = task.body.data.id as string;
+    await ref(scope.workspaceId, 'task', 't-1', taskId, asanaCopy({ name: title }));
+    await automation.drain(true);
+    return taskId;
+  };
+
+  const asanaCopy = (overrides: Partial<AsanaTask> = {}): AsanaTask => ({
+    gid: 't-1',
+    name: 'Imported task',
+    html_notes: '<body></body>',
+    completed: false,
+    assignee: null,
+    due_on: null,
+    due_at: null,
+    start_on: null,
+    start_at: null,
+    memberships: [{ project: { gid: 'p-1' }, section: { gid: 's-1' } }],
+    modified_at: '2026-11-01T10:00:00.000Z',
+    ...overrides,
+  });
+
+  /** The events the API raised for a task, as the worker would take them. */
+  const eventsFor = async (entityId: string, trigger?: string) => {
+    const jobs = await automation.getJobs(['waiting', 'delayed', 'prioritized']);
+    return jobs
+      .map((job) => job.data)
+      .filter((event) => event.entityId === entityId && (!trigger || event.trigger === trigger));
+  };
+
+  /** The worker's half, with Asana replaced by these fakes. */
+  const worker = () => {
+    const prisma = context.prisma;
+    const ledger = new AsanaWriteBackLedger(prisma);
+    const capture = new AsanaWriteBackCapture(prisma, ledger, sends);
+    const reader = {
+      get: jest.fn(async (path: string): Promise<unknown> => {
+        if (path === '/users/me') return { gid: 'u-token' };
+        return asanaCopy();
+      }),
+    };
+    const writer = {
+      updateTask: jest.fn(async (gid: string, data: object) => ({
+        ...asanaCopy(),
+        ...data,
+        gid,
+        modified_at: '2026-11-03T12:00:00.000Z',
+      })),
+      // Asana answers with the task in the section it was made in.
+      createTask: jest.fn(async ({ memberships: _placed, ...data }: { memberships?: unknown }) => ({
+        ...asanaCopy(),
+        ...data,
+        gid: 't-new',
+        modified_at: '2026-11-03T12:00:00.000Z',
+      })),
+      createSubtask: jest.fn(async (_parent: string, data: object) => ({
+        ...asanaCopy(),
+        ...data,
+        gid: 't-sub',
+      })),
+      addToSection: jest.fn(async () => undefined),
+      addToProject: jest.fn(async () => undefined),
+      addComment: jest.fn(async () => ({ gid: 'story-1', created_at: '2026-11-03T12:00:00.000Z' })),
+    };
+    const config = context.app.get(AppConfigService);
+    const sender = new AsanaWriteBackSender(
+      prisma,
+      ledger,
+      reader as never,
+      writer as never,
+      config,
+    );
+    return { ledger, capture, reader, writer, sender };
+  };
+
+  const changesOf = (taskId: string) =>
+    context.prisma.asanaWriteBackChange.findMany({
+      where: { taskId },
+      orderBy: { createdAt: 'asc' },
+    });
+
+  describe('the switch', () => {
+    it('is the admin console’s: super admins and the owner only', async () => {
+      const scope = await setupScope();
+      const member = await registerUser('Member');
+      await context.prisma.workspaceMember.create({
+        data: { workspaceId: scope.workspaceId, userId: member.userId, role: WorkspaceRole.ADMIN },
+      });
+
+      await as(member).get(`/workspaces/${scope.workspaceId}/admin/asana-sync`).expect(403);
+      await as(member)
+        .patch(`/workspaces/${scope.workspaceId}/admin/asana-sync`, { enabled: true })
+        .expect(403);
+      const status = await as(scope.owner)
+        .get(`/workspaces/${scope.workspaceId}/admin/asana-sync`)
+        .expect(200);
+
+      expect(status.body.data).toMatchObject({
+        available: true,
+        fromAsana: { enabled: true },
+        toAsana: { enabled: false, allProjects: false, projectIds: [] },
+      });
+      expect(status.body.data.projects.map((p: { name: string }) => p.name)).toEqual([
+        'Also from Asana',
+        'From Asana',
+      ]);
+    });
+
+    it('stays off until live sync is on and a project is chosen', async () => {
+      const scope = await setupScope();
+      await context.prisma.asanaLiveSync.update({
+        where: { workspaceId: scope.workspaceId },
+        data: { enabled: false },
+      });
+      await switchOn(scope).expect(400);
+
+      await context.prisma.asanaLiveSync.update({
+        where: { workspaceId: scope.workspaceId },
+        data: { enabled: true },
+      });
+      await switchOn(scope, { enabled: true }).expect(400);
+
+      const local = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/projects`, { name: 'Made here' })
+        .expect(201);
+      await switchOn(scope, { enabled: true, projectIds: [local.body.data.id] }).expect(400);
+
+      const on = await switchOn(scope).expect(200);
+      expect(on.body.data.toAsana).toMatchObject({
+        enabled: true,
+        projectIds: [scope.projectId],
+        enabledBy: { id: scope.owner.userId },
+      });
+    });
+
+    it('is recorded in the audit log, on and off', async () => {
+      const scope = await setupScope();
+      await switchOn(scope).expect(200);
+      await switchOn(scope, { enabled: false }).expect(200);
+
+      const lines = await context.prisma.activityLog.findMany({
+        where: {
+          workspaceId: scope.workspaceId,
+          action: ActivityAction.UPDATED,
+          entityId: scope.workspaceId,
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(lines.map((line) => line.summary)).toEqual([
+        'Switched on sending changes to Asana',
+        'Switched off sending changes to Asana',
+      ]);
+    });
+  });
+
+  describe('picking changes out', () => {
+    it('records a person’s edit with the fields it changed, and keeps the rules off it', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, ledger } = worker();
+
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, {
+          title: 'Renamed',
+          dueDate: '2026-12-01',
+        })
+        .expect(200);
+      const [updated] = await eventsFor(taskId, AutomationTrigger.TASK_UPDATED);
+      expect(updated?.changedFields).toEqual(expect.arrayContaining(['title', 'dueDate']));
+
+      await expect(capture.capture(updated!)).resolves.toBe(true);
+      const [change] = await changesOf(taskId);
+      expect(change).toMatchObject({
+        kind: 'UPDATE_TASK',
+        status: AsanaWriteBackStatus.PENDING,
+        actorId: scope.owner.userId,
+      });
+      expect(change!.fields.sort()).toEqual(['due', 'name']);
+      // Until it lands, the import keeps CoreTask's values.
+      const held = await ledger.heldColumns(scope.workspaceId, taskId);
+      expect([...held].sort()).toEqual(['dueAt', 'dueDate', 'title']);
+
+      // The same event again — a retried job — is the same change.
+      await capture.capture(updated!);
+      expect(await changesOf(taskId)).toHaveLength(1);
+    });
+
+    it('leaves alone a project not chosen, and records nothing for a rule’s change', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture } = worker();
+      const base = {
+        eventId: '00000000-0000-4000-8000-000000000001',
+        workspaceId: scope.workspaceId,
+        trigger: AutomationTrigger.TASK_UPDATED,
+        entityType: 'TASK' as const,
+        entityId: taskId,
+        actorId: scope.owner.userId,
+        changedFields: ['title'],
+        correlationId: 'c',
+        depth: 0,
+      };
+
+      await expect(capture.capture({ ...base, projectId: scope.otherProjectId })).resolves.toBe(
+        false,
+      );
+      await expect(
+        capture.capture({ ...base, projectId: scope.projectId, depth: 1, causedByRuleId: 'rule' }),
+      ).resolves.toBe(true);
+      expect(await changesOf(taskId)).toHaveLength(0);
+    });
+  });
+
+  describe('sending', () => {
+    it('writes the fields that changed, and keeps Asana’s answer as the copy', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer } = worker();
+
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, { title: 'Renamed' })
+        .expect(200);
+      const [updated] = await eventsFor(taskId, AutomationTrigger.TASK_UPDATED);
+      await capture.capture(updated!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+
+      await expect(sender.send(taskId)).resolves.toBe(1);
+      expect(writer.updateTask).toHaveBeenCalledWith(
+        't-1',
+        { name: 'Renamed' },
+        expect.any(String),
+      );
+      const [change] = await changesOf(taskId);
+      expect(change).toMatchObject({ status: AsanaWriteBackStatus.SENT, asanaGid: 't-1' });
+      const kept = await context.prisma.externalRef.findFirstOrThrow({
+        where: { workspaceId: scope.workspaceId, entityType: 'task', externalId: 't-1' },
+      });
+      expect(kept.snapshot).toMatchObject({
+        name: 'Renamed',
+        modified_at: '2026-11-03T12:00:00.000Z',
+      });
+      const settings = await context.prisma.asanaWriteBack.findUniqueOrThrow({
+        where: { workspaceId: scope.workspaceId },
+      });
+      expect(settings).toMatchObject({ sentToday: 1, actorGid: 'u-token', lastError: null });
+    });
+
+    it('keeps Asana’s value when someone changed the same field there first', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer, reader } = worker();
+      reader.get.mockImplementation(async (path: string) =>
+        path === '/users/me' ? { gid: 'u-token' } : asanaCopy({ name: 'Edited in Asana' }),
+      );
+
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, { title: 'Renamed' })
+        .expect(200);
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_UPDATED))[0]!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await sender.send(taskId);
+
+      expect(writer.updateTask).not.toHaveBeenCalled();
+      const [change] = await changesOf(taskId);
+      expect(change).toMatchObject({
+        status: AsanaWriteBackStatus.CONFLICT,
+        detail: { name: { coretask: 'Renamed', asana: 'Edited in Asana' } },
+      });
+    });
+
+    it('makes a new task in Asana, in its section, and remembers it', async () => {
+      const scope = await setupScope();
+      await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer } = worker();
+
+      const made = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks`, {
+          title: 'Made in CoreTask',
+          sectionId: scope.sectionId,
+        })
+        .expect(201);
+      const taskId = made.body.data.id as string;
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_CREATED))[0]!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await sender.send(taskId);
+
+      // Straight into its section, never through the project's first one.
+      expect(writer.createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Made in CoreTask',
+          memberships: [{ project: 'p-1', section: 's-1' }],
+          completed: false,
+        }),
+        expect.any(String),
+      );
+      expect(writer.createTask.mock.calls[0]![0]).not.toHaveProperty('projects');
+      // Then after the task above it, in CoreTask's order.
+      expect(writer.addToSection).toHaveBeenCalledWith('s-1', 't-new', { insert_after: 't-1' });
+      expect(writer.addToProject).not.toHaveBeenCalled();
+      const newRef = await context.prisma.externalRef.findFirst({
+        where: { workspaceId: scope.workspaceId, entityType: 'task', externalId: 't-new' },
+      });
+      expect(newRef?.entityId).toBe(taskId);
+      expect((await changesOf(taskId))[0]).toMatchObject({ status: AsanaWriteBackStatus.SENT });
+    });
+
+    it('puts a new task in its section by hand when Asana did not', async () => {
+      const scope = await setupScope();
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer } = worker();
+      writer.createTask.mockImplementationOnce(async () => ({
+        ...asanaCopy({ memberships: [] }),
+        gid: 't-new',
+        modified_at: '2026-11-03T12:00:00.000Z',
+      }));
+
+      const made = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks`, {
+          title: 'Made in CoreTask',
+          sectionId: scope.sectionId,
+        })
+        .expect(201);
+      const taskId = made.body.data.id as string;
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_CREATED))[0]!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await sender.send(taskId);
+
+      expect(writer.addToProject).toHaveBeenCalledWith('t-new', 'p-1', { section: 's-1' });
+      const kept = await context.prisma.externalRef.findFirstOrThrow({
+        where: { workspaceId: scope.workspaceId, entityType: 'task', externalId: 't-new' },
+      });
+      expect(kept.snapshot).toMatchObject({
+        memberships: [{ project: { gid: 'p-1' }, section: { gid: 's-1' } }],
+      });
+    });
+
+    it('posts a comment as its author’s words, and keeps CoreTask’s copy', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer, ledger } = worker();
+
+      const comment = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks/${taskId}/comments`, { body: '<p>On it</p>' })
+        .expect(201);
+      const commentId = comment.body.data.id as string;
+      await capture.capture((await eventsFor(commentId, AutomationTrigger.COMMENT_ADDED))[0]!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await sender.send(taskId);
+
+      expect(writer.addComment).toHaveBeenCalledWith(
+        't-1',
+        '<body><strong>Owner Person (in CoreTask):</strong>\nOn it</body>',
+      );
+      const story = await context.prisma.externalRef.findFirstOrThrow({
+        where: { workspaceId: scope.workspaceId, entityType: 'story', externalId: 'story-1' },
+      });
+      expect(story).toMatchObject({
+        entityId: commentId,
+        snapshot: expect.objectContaining({ origin: 'coretask' }),
+      });
+      ledger.forget(scope.workspaceId);
+      await expect(ledger.isPostedComment(scope.workspaceId, 'story-1')).resolves.toBe(true);
+    });
+
+    it('holds changes while switched off, and says on the task when Asana refuses one', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer } = worker();
+
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, { title: 'Renamed' })
+        .expect(200);
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_UPDATED))[0]!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+
+      await switchOn(scope, { enabled: false }).expect(200);
+      await expect(sender.send(taskId)).resolves.toBe(0);
+      expect((await changesOf(taskId))[0]).toMatchObject({ status: AsanaWriteBackStatus.PENDING });
+
+      await switchOn(scope, { enabled: true }).expect(200);
+      writer.updateTask.mockRejectedValueOnce(new AsanaApiError('/tasks/t-1', 403, 'Forbidden'));
+      await sender.send(taskId);
+
+      const [change] = await changesOf(taskId);
+      expect(change).toMatchObject({ status: AsanaWriteBackStatus.FAILED });
+      expect(change!.reason).toContain('Forbidden');
+      const line = await context.prisma.activityLog.findFirst({
+        where: { entityId: taskId, summary: { startsWith: "Couldn't update Asana" } },
+      });
+      expect(line).not.toBeNull();
+
+      // Tried again from the admin console, and this time Asana takes it.
+      const retried = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/admin/asana-sync/changes/${change!.id}/retry`)
+        .expect(200);
+      expect(retried.body.data).toMatchObject({ status: 'PENDING', attempts: 0 });
+      await sender.send(taskId);
+      expect((await changesOf(taskId))[0]).toMatchObject({ status: AsanaWriteBackStatus.SENT });
+    });
+
+    it('lists what needs a look, and puts a change aside on request', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture } = worker();
+
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, { title: 'Renamed' })
+        .expect(200);
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_UPDATED))[0]!);
+
+      const list = await as(scope.owner)
+        .get(`/workspaces/${scope.workspaceId}/admin/asana-sync/changes`)
+        .expect(200);
+      expect(list.body.data).toEqual([
+        expect.objectContaining({
+          kind: 'UPDATE_TASK',
+          status: 'PENDING',
+          task: { id: taskId, title: 'Renamed' },
+          actor: { id: scope.owner.userId, name: 'Owner Person' },
+        }),
+      ]);
+
+      const dismissed = await as(scope.owner)
+        .post(
+          `/workspaces/${scope.workspaceId}/admin/asana-sync/changes/${list.body.data[0].id}/dismiss`,
+        )
+        .expect(200);
+      expect(dismissed.body.data.status).toBe('DISMISSED');
+      const status = await as(scope.owner)
+        .get(`/workspaces/${scope.workspaceId}/admin/asana-sync`)
+        .expect(200);
+      expect(status.body.data.toAsana.counts).toEqual({
+        pending: 0,
+        failed: 0,
+        conflict: 0,
+        skipped: 0,
+      });
+    });
+  });
+});

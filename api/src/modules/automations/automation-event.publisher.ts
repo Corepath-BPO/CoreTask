@@ -41,6 +41,12 @@ export interface AutomationEvent {
   actorId?: string | null;
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
+  /**
+   * On TASK_UPDATED, the fields the change wrote, by the work-items route's
+   * names: title, description, status, priority, dueDate, startDate,
+   * estimatedMinutes, assignees. Asana write-back sends these and no others.
+   */
+  changedFields?: string[];
   /** Shared by every hop descended from one original action. */
   correlationId: string;
   /**
