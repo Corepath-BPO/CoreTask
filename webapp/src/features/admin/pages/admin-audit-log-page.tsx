@@ -368,7 +368,7 @@ function SignInsView() {
 }
 
 /**
- * "Deactivated a member" reads as "Ernie deactivated a member" after a name.
+ * "Deactivated a member" reads as "Olive deactivated a member" after a name.
  * Left alone when it starts with an acronym, so "SAML" stays "SAML".
  */
 function lowerFirst(text: string): string {

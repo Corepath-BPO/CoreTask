@@ -26,7 +26,7 @@ vi.mock('../api/admin.api', () => ({
 
 vi.mock('../hooks/use-admin', () => ({
   useAdminMembers: () => ({
-    data: [{ id: 'm-1', user: { id: 'u-ernie', name: 'Ernie Saavedra' } }],
+    data: [{ id: 'm-1', user: { id: 'u-olive', name: 'Olive Owner' } }],
   }),
   useAdminAuditLog: (_workspaceId: string, filter: AuditFilter) => {
     filters.push(filter);
@@ -49,7 +49,7 @@ const entry = (overrides: Partial<AdminAuditEntry> = {}): AdminAuditEntry => ({
   entityId: 'u-pat',
   summary: 'Deactivated a member',
   metadata: { role: 'MEMBER', tasksReassigned: 2 },
-  actor: { id: 'u-ernie', name: 'Ernie Saavedra', email: 'e@acme.test', avatarUrl: null },
+  actor: { id: 'u-olive', name: 'Olive Owner', email: 'e@acme.test', avatarUrl: null },
   subject: { id: 'u-pat', name: 'Pat Member' },
   project: null,
   createdAt: new Date().toISOString(),
@@ -70,7 +70,7 @@ describe('AdminAuditLogPage', () => {
     const user = setupUser();
     render(<AdminAuditLogPage />);
 
-    expect(screen.getByText('Ernie Saavedra')).toBeInTheDocument();
+    expect(screen.getByText('Olive Owner')).toBeInTheDocument();
     expect(screen.getByText('deactivated a member')).toBeInTheDocument();
     // Whose membership it was, which the summary alone does not say.
     expect(screen.getByText('· Pat Member')).toBeInTheDocument();
@@ -104,9 +104,9 @@ describe('AdminAuditLogPage', () => {
     render(<AdminAuditLogPage />);
 
     await user.click(screen.getByRole('combobox', { name: 'Filter by person' }));
-    await user.click(screen.getByRole('option', { name: 'Ernie Saavedra' }));
+    await user.click(screen.getByRole('option', { name: 'Olive Owner' }));
 
-    expect(filters.at(-1)).toMatchObject({ actorId: 'u-ernie' });
+    expect(filters.at(-1)).toMatchObject({ actorId: 'u-olive' });
   });
 
   it('loads older lines when there are more', async () => {
@@ -133,7 +133,7 @@ describe('AdminAuditLogPage', () => {
     signIns = [
       {
         sessionId: 's-1',
-        user: { id: 'u-ernie', name: 'Ernie Saavedra', email: 'e@acme.test', avatarUrl: null },
+        user: { id: 'u-olive', name: 'Olive Owner', email: 'e@acme.test', avatarUrl: null },
         method: 'GOOGLE' as AdminSignIn['method'],
         startedAt: new Date().toISOString(),
         lastSeenAt: new Date().toISOString(),

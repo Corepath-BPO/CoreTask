@@ -17,7 +17,7 @@ const insights: AdminInsights = {
   projects: [
     {
       id: 'p-1',
-      name: 'LEASE PROCESS COMPLETE',
+      name: 'Lease renewals',
       color: '#22c55e',
       completed: 31,
       created: 40,
@@ -25,7 +25,7 @@ const insights: AdminInsights = {
       overdue: 9,
     },
   ],
-  people: [{ id: 'u-1', name: 'Ernie Saavedra', avatarUrl: null, actions: 412, completed: 18 }],
+  people: [{ id: 'u-1', name: 'Olive Owner', avatarUrl: null, actions: 412, completed: 18 }],
   overdueOpen: 1090,
 };
 
@@ -66,10 +66,10 @@ describe('AdminInsightsPage', () => {
     render(<AdminInsightsPage />);
 
     expect(screen.getByRole('table', { name: 'Busiest projects' })).toHaveTextContent(
-      'LEASE PROCESS COMPLETE311209',
+      'Lease renewals311209',
     );
     expect(screen.getByRole('table', { name: 'Most active people' })).toHaveTextContent(
-      'Ernie Saavedra41218',
+      'Olive Owner41218',
     );
   });
 });
