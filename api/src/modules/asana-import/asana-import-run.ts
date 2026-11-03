@@ -466,11 +466,14 @@ export class AsanaImportRun {
   }
 
   /**
-   * A task's or comment's ref as the database has it now. Write-back makes
+   * A task's, comment's or file's ref as the database has it now. Write-back makes
    * these as it sends, after this run read its refs; without a second look,
    * Asana's copy of a task CoreTask made would come back as a second task.
    */
-  private async refNow(type: 'task' | 'story', gid: string): Promise<string | undefined> {
+  private async refNow(
+    type: 'task' | 'story' | 'attachment',
+    gid: string,
+  ): Promise<string | undefined> {
     const known = this.ref(type, gid);
     if (known || !(await this.deps.writeBack?.settingsOf(this.workspaceId))) return known;
     const row = await this.prisma.externalRef.findUnique({
@@ -1661,9 +1664,10 @@ export class AsanaImportRun {
     );
 
     await this.importOtherProjects(task, orderIn, taskId, placement.projectId, before);
-    await this.importTaskTags(task, taskId, before);
+    // Tags held for a change on its way to Asana: as CoreTask has them, for now.
+    if (!held.has('tags')) await this.importTaskTags(task, taskId, before);
     await this.importFollowersAndLikes(task, taskId, before);
-    await this.importFieldValues(task, taskId);
+    await this.importFieldValues(task, taskId, held);
     await this.importTime(task, taskId, assignee, due.date ?? instant(task.created_at));
 
     if (task.dependencies?.length) {
@@ -1922,12 +1926,18 @@ export class AsanaImportRun {
    * Each field's value in the typed column its type reads. A field Asana
    * shows as empty clears a value an earlier run wrote.
    */
-  private async importFieldValues(task: AsanaTask, taskId: string): Promise<void> {
+  private async importFieldValues(
+    task: AsanaTask,
+    taskId: string,
+    held: ReadonlySet<string> = new Set(),
+  ): Promise<void> {
     const cleared: string[] = [];
 
     for (const value of task.custom_fields ?? []) {
       const known = await this.fieldOf(value.gid);
       if (!known) continue;
+      // A value on its way to Asana from CoreTask stays as CoreTask has it.
+      if (held.has(`custom:${known.id}`)) continue;
       const field = await this.withOptions(value.gid, known, value);
 
       const columns = await this.valueColumns(field, value);
@@ -2586,7 +2596,8 @@ export class AsanaImportRun {
         if (url) links.push({ name: clip(attachment.name, LIMITS.filename, 'File'), url });
         continue;
       }
-      if (this.ref('attachment', attachment.gid)) continue;
+      // Or one CoreTask uploaded, since this run read its refs.
+      if (await this.refNow('attachment', attachment.gid)) continue;
       // An empty file has nothing to copy, and a link to it opens nothing:
       // counted, not reported as a file left behind.
       if (attachment.size === 0) {

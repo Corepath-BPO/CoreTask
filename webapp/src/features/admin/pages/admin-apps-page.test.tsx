@@ -161,6 +161,31 @@ describe('AdminAppsPage', () => {
     expect(dismiss).toHaveBeenCalledWith('c-1');
   });
 
+  it('names custom fields, tags and files in words', () => {
+    status = syncStatus({ enabled: true, projectIds: ['p-test'] });
+    const base = {
+      status: 'PENDING' as const,
+      reason: null,
+      detail: null,
+      task: { id: 't-1', title: 'Renew lease' },
+      project: { id: 'p-test', name: 'Test project' },
+      actor: null,
+      attempts: 0,
+      createdAt: '2026-11-04T12:00:00Z',
+      sentAt: null,
+      nextAttemptAt: '2026-11-04T12:00:02Z',
+    };
+    changes = [
+      { ...base, id: 'c-1', kind: 'UPDATE_TASK', fields: ['custom:f-1', 'custom:f-2', 'tags'] },
+      { ...base, id: 'c-2', kind: 'ADD_ATTACHMENT', fields: [] },
+    ];
+    render(<AdminAppsPage />);
+
+    const list = screen.getByRole('list', { name: 'Changes for Asana' });
+    expect(within(list).getByText(/Changed the custom fields, tags/)).toBeInTheDocument();
+    expect(within(list).getByText(/Attached a file/)).toBeInTheDocument();
+  });
+
   it('says where syncing happens in a workspace without the import', () => {
     status = {
       ...syncStatus(),

@@ -3353,6 +3353,8 @@ enum AsanaWriteBackKind {
   /// To another section of its project, or to another place in it.
   MOVE_TASK
   ADD_COMMENT
+  /// A file attached to a task in CoreTask, uploaded to it in Asana.
+  ADD_ATTACHMENT
 }
 
 enum AsanaWriteBackStatus {
@@ -3378,9 +3380,11 @@ model AsanaWriteBackChange {
   projectId       String               @db.Uuid
   taskId          String               @db.Uuid
   commentId       String?              @db.Uuid
+  attachmentId    String?              @db.Uuid
   kind            AsanaWriteBackKind
   /// Asana's names for what changed: name, notes, completed, assignee, due,
-  /// start. A field pending here is one the import keeps CoreTask's value for.
+  /// start, tags, and `custom:<CoreTask field id>` for a custom field's value.
+  /// A field pending here is one the import keeps CoreTask's value for.
   fields          String[]             @default([])
   /// The person who made the change.
   actorId         String?              @db.Uuid

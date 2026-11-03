@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import {
   ActivityAction,
   ActivityEntity,
+  AttachmentStatus,
   AsanaWriteBackKind,
   AsanaWriteBackStatus,
   ImportSource,
@@ -15,17 +16,21 @@ import { AsanaApiClient, AsanaApiError } from '../../integrations/asana/asana-ap
 import {
   AsanaWriteClient,
   AsanaWriteUncertainError,
+  type AsanaFieldWrite,
   type AsanaSectionPlace,
   type AsanaTaskWrite,
 } from '../../integrations/asana/asana-write.client';
 import type { AsanaTask } from '../../integrations/asana/asana.types';
+import { StorageService } from '../../integrations/storage/storage.service';
 import { TASK_FIELDS } from '../asana-import/asana-import-run';
 
 import { asanaComment, toAsanaHtml, type AsanaHtmlLookups } from './asana-html';
-import { AsanaWriteBackLedger } from './asana-write-back.ledger';
+import { AsanaWriteBackLedger, customFieldId, TAGS } from './asana-write-back.ledger';
 
 /** Waits before each retry of a change Asana did not take for a reason that passes. */
 export const RETRY_AFTER_MS = [30_000, 120_000, 600_000, 3_600_000] as const;
+/** The largest file Asana takes. */
+const ASANA_MAX_FILE_BYTES = 100 * 1024 * 1024;
 /** A send still going after this was stopped part way, by a restart. */
 const STUCK_AFTER_MS = 10 * 60_000;
 /** Sent, skipped and put-aside changes are kept this long, for the admin console. */
@@ -74,6 +79,11 @@ interface Mine {
   skip?: string;
 }
 
+/** One custom field's value as CoreTask has it, Asana's way; or why it cannot go. */
+type MineField =
+  | { gid: string; value: string | number | null; write: AsanaFieldWrite; skip?: undefined }
+  | { skip: string };
+
 /**
  * Sends one task's changes to Asana, once they are due.
  *
@@ -96,6 +106,7 @@ export class AsanaWriteBackSender {
     private readonly reader: AsanaApiClient,
     private readonly writer: AsanaWriteClient,
     private readonly config: AppConfigService,
+    private readonly storage: StorageService,
   ) {}
 
   /** Sends what is due for the task. Returns how many changes it settled. */
@@ -219,6 +230,7 @@ export class AsanaWriteBackSender {
     const updates = of(AsanaWriteBackKind.UPDATE_TASK);
     const moves = of(AsanaWriteBackKind.MOVE_TASK);
     const comments = of(AsanaWriteBackKind.ADD_COMMENT);
+    const files = of(AsanaWriteBackKind.ADD_ATTACHMENT);
 
     let gid = await this.gidOf(task.workspaceId, 'task', task.id);
     if (creates.length > 0) {
@@ -234,7 +246,7 @@ export class AsanaWriteBackSender {
       if (!gid) {
         const made = await this.create(task, creates, outcomes);
         if (!made) {
-          for (const change of [...updates, ...moves, ...comments]) {
+          for (const change of [...updates, ...moves, ...comments, ...files]) {
             outcomes.set(change.id, {
               status: AsanaWriteBackStatus.SKIPPED,
               reason: 'The task could not be made in Asana.',
@@ -244,7 +256,8 @@ export class AsanaWriteBackSender {
         }
         gid = made;
         // Made as it is now, so the edits and moves since are in it already.
-        for (const change of [...updates, ...moves]) {
+        // Its custom fields and tags are not: those go below.
+        for (const change of [...updates.filter(onlyTaskFields), ...moves]) {
           outcomes.set(change.id, { status: AsanaWriteBackStatus.SENT, asanaGid: gid });
         }
       } else {
@@ -268,6 +281,9 @@ export class AsanaWriteBackSender {
     }
     for (const change of comments) {
       outcomes.set(change.id, await this.comment(task, gid, change));
+    }
+    for (const change of files) {
+      outcomes.set(change.id, await this.attach(task, gid, change));
     }
   }
 
@@ -400,6 +416,25 @@ export class AsanaWriteBackSender {
     const skipped: Record<string, string> = {};
 
     for (const field of wanted) {
+      // Tags go one at a time, after the write.
+      if (field === TAGS) continue;
+      const fieldId = customFieldId(field);
+      if (fieldId) {
+        const mine = await this.mineField(task, fieldId);
+        if (mine.skip !== undefined) {
+          skipped[field] = mine.skip;
+          continue;
+        }
+        const theirs = fieldValueOf(fresh, mine.gid);
+        if (same(theirs, mine.value)) continue;
+        if (kept && !same(theirs, fieldValueOf(kept, mine.gid))) {
+          conflicts[field] = { coretask: mine.value, asana: theirs };
+          continue;
+        }
+        write.custom_fields = { ...write.custom_fields, [mine.gid]: mine.write };
+        continue;
+      }
+
       const mine = await this.mine(task, field);
       if (mine.skip) {
         skipped[field] = mine.skip;
@@ -419,6 +454,11 @@ export class AsanaWriteBackSender {
     let latest = fresh;
     if (Object.keys(write).length > 0) {
       latest = await this.writeFields(task, gid, write);
+    }
+    if (wanted.includes(TAGS)) {
+      const tags = await this.syncTags(task, gid, latest, kept);
+      if (tags.conflict) conflicts[TAGS] = tags.conflict;
+      latest = tags.copy;
     }
 
     const moveConflicts: Record<string, { coretask: unknown; asana: unknown }> = {};
@@ -481,6 +521,182 @@ export class AsanaWriteBackSender {
     }
     await this.refUpsert(task.workspaceId, 'task', gid, task.id, written);
     return written;
+  }
+
+  // -------------------------------------------------------------------------
+  // Custom fields, tags and files
+  // -------------------------------------------------------------------------
+
+  /** A custom field's value as CoreTask has it, Asana's way. */
+  private async mineField(task: TaskRow, fieldId: string): Promise<MineField> {
+    const [field, ref, row] = await Promise.all([
+      this.prisma.customField.findUnique({ where: { id: fieldId }, select: { name: true } }),
+      this.prisma.externalRef.findFirst({
+        where: {
+          workspaceId: task.workspaceId,
+          source: ImportSource.ASANA,
+          entityType: 'custom_field',
+          entityId: fieldId,
+        },
+        select: { externalId: true, snapshot: true },
+      }),
+      this.prisma.taskCustomFieldValue.findUnique({
+        where: { taskId_customFieldId: { taskId: task.id, customFieldId: fieldId } },
+      }),
+    ]);
+    const name = field?.name ?? 'This field';
+    if (!ref) return { skip: `${name} is not in Asana.` };
+    const gid = ref.externalId;
+    const asanaType = (ref.snapshot as { resource_subtype?: string } | null)?.resource_subtype;
+
+    const gidsOf = async (entityType: string, ids: readonly string[]) => {
+      const refs = await this.refsOf(task.workspaceId, entityType, [...ids]);
+      const gids = ids.map((id) => refs.get(id));
+      return gids.every((one): one is string => Boolean(one)) ? [...gids].sort() : null;
+    };
+
+    switch (asanaType) {
+      case 'text': {
+        const text = row?.textValue?.trim() || null;
+        return { gid, value: text, write: text };
+      }
+      case 'number': {
+        const number = row?.numberValue == null ? null : Number(row.numberValue);
+        return { gid, value: number, write: number };
+      }
+      case 'date': {
+        const day = row?.dateValue ? calendarDay(row.dateValue) : null;
+        return { gid, value: day, write: day ? { date: day } : null };
+      }
+      case 'enum':
+      case 'multi_enum': {
+        const options = await gidsOf('enum_option', row?.optionIds ?? []);
+        if (!options) return { skip: `An option of ${name} is not in Asana.` };
+        if (asanaType === 'enum')
+          return { gid, value: options[0] ?? null, write: options[0] ?? null };
+        return { gid, value: options.join(',') || null, write: options };
+      }
+      case 'people': {
+        const people = await gidsOf('user', row?.userIds ?? []);
+        if (!people) return { skip: `Someone in ${name} is not in Asana.` };
+        return { gid, value: people.join(',') || null, write: people };
+      }
+      default:
+        // A formula, an ID or a reference: Asana works it out, nobody sets it.
+        return { skip: `Asana works out ${name} itself, so it is not sent.` };
+    }
+  }
+
+  /**
+   * The task's tags in Asana made CoreTask's, one at a time. A tag added in
+   * Asana since the last sync stays, and one taken off there is not put back:
+   * Asana wins. A tag made in CoreTask is found in Asana by name, or made.
+   */
+  private async syncTags(
+    task: TaskRow,
+    gid: string,
+    fresh: AsanaTask,
+    kept: Partial<AsanaTask> | null,
+  ): Promise<{ conflict?: { coretask: unknown; asana: unknown }; copy: AsanaTask }> {
+    const rows = await this.prisma.taskTag.findMany({
+      where: { taskId: task.id },
+      select: { tag: { select: { id: true, name: true } } },
+    });
+    const mine = new Map<string, string>();
+    for (const { tag } of rows) {
+      mine.set(
+        (await this.gidOf(task.workspaceId, 'tag', tag.id)) ?? (await this.asanaTag(task, tag)),
+        tag.name,
+      );
+    }
+    const theirs = new Set((fresh.tags ?? []).map((tag) => tag.gid));
+    const known = new Set((kept?.tags ?? []).map((tag) => tag.gid));
+
+    const takenOffThere: string[] = [];
+    const tags = new Map((fresh.tags ?? []).map((tag) => [tag.gid, tag]));
+    for (const [tagGid, name] of mine) {
+      if (theirs.has(tagGid)) continue;
+      if (known.has(tagGid)) {
+        takenOffThere.push(name);
+        continue;
+      }
+      await this.writer.addTag(gid, tagGid);
+      tags.set(tagGid, { gid: tagGid, name });
+    }
+    // Only a tag the last sync saw, so one Asana added since is left alone.
+    for (const tagGid of theirs) {
+      if (mine.has(tagGid) || !known.has(tagGid)) continue;
+      await this.writer.removeTag(gid, tagGid);
+      tags.delete(tagGid);
+    }
+
+    const copy = { ...fresh, tags: [...tags.values()] };
+    await this.refUpsert(task.workspaceId, 'task', gid, task.id, copy);
+    return {
+      copy,
+      ...(takenOffThere.length
+        ? { conflict: { coretask: takenOffThere, asana: 'taken off in Asana' } }
+        : {}),
+    };
+  }
+
+  /** The Asana tag a CoreTask tag is, by name; made in Asana when it has none. */
+  private async asanaTag(task: TaskRow, tag: { id: string; name: string }): Promise<string> {
+    const workspaceGid = this.config.asana.workspaceGid!;
+    const found = await this.reader.get<{ gid: string; name?: string }[]>(
+      `/workspaces/${workspaceGid}/typeahead`,
+      { resource_type: 'tag', query: tag.name, count: 20, opt_fields: 'name' },
+    );
+    const key = tag.name.trim().toLowerCase();
+    const made =
+      found.find((one) => one.name?.trim().toLowerCase() === key) ??
+      (await this.writer.createTag(workspaceGid, tag.name));
+    await this.refUpsert(task.workspaceId, 'tag', made.gid, tag.id, {
+      gid: made.gid,
+      name: made.name ?? tag.name,
+    });
+    return made.gid;
+  }
+
+  /** A file attached in CoreTask, uploaded to the task in Asana. */
+  private async attach(task: TaskRow, gid: string, change: AsanaWriteBackChange): Promise<Outcome> {
+    const file = change.attachmentId
+      ? await this.prisma.attachment.findUnique({
+          where: { id: change.attachmentId },
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            sizeBytes: true,
+            objectKey: true,
+            status: true,
+          },
+        })
+      : null;
+    if (!file || file.status !== AttachmentStatus.READY) {
+      return {
+        status: AsanaWriteBackStatus.SKIPPED,
+        reason: 'The file is gone, or never finished uploading.',
+      };
+    }
+    const sent = await this.gidOf(task.workspaceId, 'attachment', file.id);
+    if (sent) return { status: AsanaWriteBackStatus.SENT, asanaGid: sent };
+    if (file.sizeBytes > ASANA_MAX_FILE_BYTES) {
+      return { status: AsanaWriteBackStatus.SKIPPED, reason: 'Asana takes files of up to 100 MB.' };
+    }
+
+    const bytes = await this.storage.getObject(file.objectKey);
+    const made = await this.writer.uploadAttachment(gid, {
+      name: file.filename,
+      mimeType: file.mimeType,
+      bytes,
+    });
+    // Asana's copy is this file: the import does not bring it back as another.
+    await this.refUpsert(task.workspaceId, 'attachment', made.gid, file.id, {
+      ...made,
+      origin: 'coretask',
+    });
+    return { status: AsanaWriteBackStatus.SENT, asanaGid: made.gid };
   }
 
   /**
@@ -939,10 +1155,48 @@ const FIELD_NAMES: Record<string, string> = {
   assignee: 'assignee',
   due: 'due date',
   start: 'start date',
+  tags: 'tags',
 };
 
 function fieldName(field: string): string {
-  return FIELD_NAMES[field] ?? field;
+  return customFieldId(field) ? 'a custom field' : (FIELD_NAMES[field] ?? field);
+}
+
+/** Whether a change is only to fields a new task is made with. */
+function onlyTaskFields(change: Pick<AsanaWriteBackChange, 'fields'>): boolean {
+  return change.fields.every((field) => field !== TAGS && !customFieldId(field));
+}
+
+/** A custom field's value on a task in Asana, put the way `mineField` puts CoreTask's. */
+function fieldValueOf(task: Partial<AsanaTask>, gid: string): string | number | null {
+  const value = task.custom_fields?.find((field) => field.gid === gid);
+  if (!value) return null;
+  switch (value.resource_subtype) {
+    case 'text':
+      return value.text_value?.trim() || null;
+    case 'number':
+      return typeof value.number_value === 'number' ? value.number_value : null;
+    case 'date':
+      return (value.date_value?.date ?? value.date_value?.date_time)?.slice(0, 10) ?? null;
+    case 'enum':
+      return value.enum_value?.gid ?? null;
+    case 'multi_enum':
+      return (
+        (value.multi_enum_values ?? [])
+          .map((option) => option.gid)
+          .sort()
+          .join(',') || null
+      );
+    case 'people':
+      return (
+        (value.people_value ?? [])
+          .map((person) => person.gid)
+          .sort()
+          .join(',') || null
+      );
+    default:
+      return null;
+  }
 }
 
 function calendarDay(date: Date): string {

@@ -10,7 +10,14 @@ import {
 } from '../../integrations/asana/asana-api.client';
 import type { StorageService } from '../../integrations/storage/storage.service';
 
-import { AsanaImportRun, pool, readableError, changeLine, historyId } from './asana-import-run';
+import {
+  AsanaImportRun,
+  pool,
+  readableError,
+  changeLine,
+  historyId,
+  type AsanaImportDeps,
+} from './asana-import-run';
 import { AsanaLiveSyncService } from './asana-live-sync.service';
 
 // ---------------------------------------------------------------------------
@@ -1642,6 +1649,7 @@ describe('AsanaImportRun live sync', () => {
   async function liveRun(
     context: Awaited<ReturnType<typeof setUp>>,
     org: ReturnType<typeof liveOrg>,
+    writeBack?: AsanaImportDeps['writeBack'],
   ) {
     const asana = fakeAsana(org.routes);
     const run = new AsanaImportRun(
@@ -1651,6 +1659,7 @@ describe('AsanaImportRun live sync', () => {
         storage: fakeStorage() as unknown as StorageService,
         logger: logger as never,
         concurrency: 3,
+        writeBack,
       },
       null,
       context.workspaceId,
@@ -1700,6 +1709,46 @@ describe('AsanaImportRun live sync', () => {
     for (const sibling of siblings) {
       expect(added['position'] as number).toBeGreaterThan(sibling['position'] as number);
     }
+  });
+
+  it('keeps what is on its way to Asana as CoreTask has it', async () => {
+    const context = await setUp();
+    await runImport(context);
+    const before = { ...titled(context, 'Fix the boiler') };
+    const tagged = rows(context, 'taskTag').filter((row) => row['taskId'] === before['id']);
+    expect(tagged).toHaveLength(1);
+    // The title and the tags were changed in CoreTask, and have not reached Asana yet.
+    const writeBack = {
+      settingsOf: async () => ({
+        enabled: true,
+        allProjects: true,
+        projectIds: new Set<string>(),
+        actorGid: null,
+      }),
+      heldColumns: async () => new Set(['title', 'tags']),
+      isOwnHistory: async () => false,
+      isPostedComment: async () => false,
+      isBeingCreated: async () => false,
+    } as unknown as AsanaImportDeps['writeBack'];
+    const org = organisation();
+    const changed = {
+      ...org.tasks['T1'],
+      name: 'Renamed in Asana',
+      custom_type: null,
+      assignee: { gid: 'U1' },
+    };
+    const { run } = await liveRun(context, liveOrg({ T1: () => changed }), writeBack);
+
+    await run.syncTasks(['T1'], new Set());
+
+    const task = rows(context, 'task').find((row) => row['id'] === before['id']) as Row;
+    expect(task['title']).toBe('Fix the boiler');
+    expect(rows(context, 'taskTag').filter((row) => row['taskId'] === before['id'])).toHaveLength(
+      1,
+    );
+    // What nothing is on its way for still comes across.
+    const ada = rows(context, 'user').find((row) => row['email'] === 'ada@example.com') as Row;
+    expect(task['assigneeId']).toBe(ada['id']);
   });
 
   it('archives a task Asana deleted', async () => {
