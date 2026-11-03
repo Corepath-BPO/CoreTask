@@ -256,6 +256,7 @@ function AuditRow({ entry }: { entry: AdminAuditEntry }) {
               {humanizeEnum(entry.action)}
             </Badge>
             <span>{humanizeEnum(entry.entity)}</span>
+            {entry.subject && <span>· {entry.subject.name}</span>}
             {entry.project && <span>· {entry.project.name}</span>}
           </p>
         </div>
@@ -352,7 +353,7 @@ function SignInsView() {
                     </td>
                     <td className="px-3 py-2.5">
                       <Badge variant={signIn.active ? 'success' : 'muted'}>
-                        {signIn.active ? 'Active' : 'Ended'}
+                        {signIn.active ? 'Signed in' : 'Ended'}
                       </Badge>
                     </td>
                   </tr>

@@ -135,7 +135,7 @@ export function WeeklyBars({ title, weeks, series, layout = 'grouped' }: WeeklyB
           {weeks.map((week, index) => (
             <span
               key={week}
-              className="min-w-0 flex-1 truncate text-center text-[10px] text-muted-foreground"
+              className="flex min-w-0 flex-1 justify-center overflow-visible whitespace-nowrap text-[10px] text-muted-foreground"
             >
               {/* Every other week, so twelve labels stay readable at card width. */}
               {index % 2 === 0 ? weekLabel(week) : ''}

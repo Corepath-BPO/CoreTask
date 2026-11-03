@@ -50,6 +50,7 @@ const entry = (overrides: Partial<AdminAuditEntry> = {}): AdminAuditEntry => ({
   summary: 'Deactivated a member',
   metadata: { role: 'MEMBER', tasksReassigned: 2 },
   actor: { id: 'u-ernie', name: 'Ernie Saavedra', email: 'e@acme.test', avatarUrl: null },
+  subject: { id: 'u-pat', name: 'Pat Member' },
   project: null,
   createdAt: new Date().toISOString(),
   ...overrides,
@@ -71,6 +72,8 @@ describe('AdminAuditLogPage', () => {
 
     expect(screen.getByText('Ernie Saavedra')).toBeInTheDocument();
     expect(screen.getByText('deactivated a member')).toBeInTheDocument();
+    // Whose membership it was, which the summary alone does not say.
+    expect(screen.getByText('· Pat Member')).toBeInTheDocument();
     expect(screen.queryByText(/tasksReassigned/)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Details' }));
@@ -149,6 +152,6 @@ describe('AdminAuditLogPage', () => {
     expect(table).toHaveTextContent('Google');
     expect(table).toHaveTextContent('Chrome on Windows');
     expect(table).toHaveTextContent('203.0.113.7');
-    expect(table).toHaveTextContent('Active');
+    expect(table).toHaveTextContent('Signed in');
   });
 });

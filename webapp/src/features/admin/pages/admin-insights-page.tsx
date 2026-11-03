@@ -162,13 +162,13 @@ export function AdminInsightsPage() {
                     <th scope="col" className="py-1.5 font-medium">
                       Project
                     </th>
-                    <th scope="col" className="py-1.5 text-right font-medium">
+                    <th scope="col" className="w-20 py-1.5 text-right font-medium">
                       Completed
                     </th>
-                    <th scope="col" className="py-1.5 text-right font-medium">
+                    <th scope="col" className="w-20 py-1.5 text-right font-medium">
                       Open
                     </th>
-                    <th scope="col" className="py-1.5 text-right font-medium">
+                    <th scope="col" className="w-20 py-1.5 text-right font-medium">
                       Overdue
                     </th>
                   </tr>
@@ -222,10 +222,10 @@ export function AdminInsightsPage() {
                     <th scope="col" className="py-1.5 font-medium">
                       Person
                     </th>
-                    <th scope="col" className="py-1.5 text-right font-medium">
+                    <th scope="col" className="w-20 py-1.5 text-right font-medium">
                       Changes
                     </th>
-                    <th scope="col" className="py-1.5 text-right font-medium">
+                    <th scope="col" className="w-20 py-1.5 text-right font-medium">
                       Completed
                     </th>
                   </tr>

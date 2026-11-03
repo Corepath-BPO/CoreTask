@@ -119,6 +119,12 @@ export interface AdminInvitationLink {
 /** A line of the audit log: an activity line, with the project it belongs to. */
 export interface AdminAuditEntry extends ActivityEntry {
   project: { id: string; name: string } | null;
+  /**
+   * The person a membership or account line is about, such as whose role
+   * changed. Null for every other line, and for an invitation, whose summary
+   * names the address.
+   */
+  subject: { id: string; name: string } | null;
 }
 
 export interface AdminAuditPage {

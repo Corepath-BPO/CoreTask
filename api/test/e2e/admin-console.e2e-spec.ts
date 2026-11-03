@@ -606,6 +606,8 @@ describe('Admin console (e2e)', () => {
       expect(byAction.body.data.items[0]).toMatchObject({
         actor: { id: scope.owner.userId },
         entityId: member.userId,
+        // Whose membership it was, which "Deactivated a member" does not say.
+        subject: { id: member.userId, name: 'Member' },
       });
 
       const byNobody = await log(`actorId=${member.userId}`);

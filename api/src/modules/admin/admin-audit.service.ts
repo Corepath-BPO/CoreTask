@@ -24,6 +24,12 @@ const ENTRY_INCLUDE = {
 
 type AuditRow = Prisma.ActivityLogGetPayload<{ include: typeof ENTRY_INCLUDE }>;
 
+/** Lines whose entity id is a person's. */
+const SUBJECT_ENTITIES = new Set<ActivityEntity>([
+  ActivityEntity.WORKSPACE_MEMBER,
+  ActivityEntity.USER,
+]);
+
 /**
  * The admin console's audit log and sign-in history.
  *
@@ -48,7 +54,9 @@ export class AdminAuditService {
       include: ENTRY_INCLUDE,
     });
 
-    const items = rows.slice(0, limit).map(toEntry);
+    const page = rows.slice(0, limit);
+    const subjects = await this.subjectsOf(page);
+    const items = page.map((row) => toEntry(row, subjects.get(row.entityId) ?? null));
     return {
       items,
       nextCursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null,
@@ -70,6 +78,8 @@ export class AdminAuditService {
       include: ENTRY_INCLUDE,
     });
     const truncated = rows.length > ADMIN_AUDIT_EXPORT_LIMIT;
+    const kept = rows.slice(0, ADMIN_AUDIT_EXPORT_LIMIT);
+    const subjects = await this.subjectsOf(kept);
 
     const body = toCsv([
       [
@@ -79,23 +89,23 @@ export class AdminAuditService {
         'Action',
         'Entity',
         'Entity ID',
+        'About',
         'Project',
         'Summary',
         'Details',
       ],
-      ...rows
-        .slice(0, ADMIN_AUDIT_EXPORT_LIMIT)
-        .map((row) => [
-          { raw: row.createdAt.toISOString() },
-          row.actor?.name ?? 'CoreTask',
-          row.actor?.email ?? null,
-          row.action,
-          row.entity,
-          { raw: row.entityId },
-          row.project?.name ?? null,
-          row.summary,
-          row.metadata === null ? null : JSON.stringify(row.metadata),
-        ]),
+      ...kept.map((row) => [
+        { raw: row.createdAt.toISOString() },
+        row.actor?.name ?? 'CoreTask',
+        row.actor?.email ?? null,
+        row.action,
+        row.entity,
+        { raw: row.entityId },
+        subjects.get(row.entityId)?.name ?? null,
+        row.project?.name ?? null,
+        row.summary,
+        row.metadata === null ? null : JSON.stringify(row.metadata),
+      ]),
     ]);
 
     const day = new Date().toISOString().slice(0, 10);
@@ -161,6 +171,26 @@ export class AdminAuditService {
     });
   }
 
+  /**
+   * Whom the membership and account lines are about. Their entity id is the
+   * person's user id ("changed a member's role" says whose only here); an
+   * invitation's is the invitation's own, matches nobody, and stays unnamed,
+   * its summary already giving the address.
+   */
+  private async subjectsOf(
+    rows: readonly AuditRow[],
+  ): Promise<Map<string, { id: string; name: string }>> {
+    const ids = [
+      ...new Set(rows.filter((row) => SUBJECT_ENTITIES.has(row.entity)).map((row) => row.entityId)),
+    ];
+    if (ids.length === 0) return new Map();
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, name: true },
+    });
+    return new Map(users.map((user) => [user.id, user]));
+  }
+
   private where(workspaceId: string, filter: AuditFilterDto): Prisma.ActivityLogWhereInput {
     const category = filter.category ?? AdminAuditCategory.ADMIN;
     return {
@@ -187,7 +217,7 @@ export class AdminAuditService {
   }
 }
 
-function toEntry(row: AuditRow): AdminAuditEntry {
+function toEntry(row: AuditRow, subject: { id: string; name: string } | null): AdminAuditEntry {
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -198,6 +228,7 @@ function toEntry(row: AuditRow): AdminAuditEntry {
     metadata: (row.metadata as Record<string, unknown> | null) ?? null,
     actor: row.actor,
     project: row.project,
+    subject,
     createdAt: row.createdAt.toISOString(),
   };
 }
