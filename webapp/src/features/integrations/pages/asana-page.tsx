@@ -81,6 +81,11 @@ const TALLIES: { key: string; one: string; many: string }[] = [
   { key: 'people', one: 'person', many: 'people' },
   { key: 'placeholders', one: 'new placeholder account', many: 'new placeholder accounts' },
   {
+    key: 'keptOut',
+    one: 'person removed here, not added back',
+    many: 'people removed here, not added back',
+  },
+  {
     key: 'subtasksInProjects',
     one: 'subtask also in a project',
     many: 'subtasks also in a project',
