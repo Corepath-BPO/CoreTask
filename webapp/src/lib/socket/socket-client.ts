@@ -27,8 +27,13 @@ export function connectSocket(getToken: () => string | null): Socket {
   socket ??= io(`${env.wsUrl}${SOCKET_NAMESPACE}`, {
     autoConnect: false,
     transports: ['websocket', 'polling'],
+    // A WebSocket a proxy or tunnel will not carry falls back to polling,
+    // rather than leaving the page with no live updates at all.
+    tryAllTransports: true,
     withCredentials: true,
-    reconnectionAttempts: 10,
+    // Never gives up: a network that drops for a minute (a tunnel, a train)
+    // comes back live, and the reconnect refetches what was missed.
+    reconnectionAttempts: Infinity,
     reconnectionDelay: 1_000,
     reconnectionDelayMax: 10_000,
     auth: (cb: (data: Record<string, unknown>) => void) => cb({ token: getToken() }),

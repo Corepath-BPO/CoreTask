@@ -73,6 +73,14 @@ How each piece copes with two origins:
 - **Files.** RustFS checks each presigned URL against the Host it arrives with.
   The tunnel passes `staging-files.coretask.org` through unchanged, so URLs
   signed for that hostname verify.
+- **Live updates.** `cloudflared` runs with `--protocol http2`, over TCP 443.
+  Its default, QUIC, uses UDP, and from this host those links to the edge
+  dropped every few minutes: 70 in three hours on 3 Nov. Each drop cut every
+  WebSocket through the tunnel, so staging pages stopped updating live. The
+  webapp's socket also falls back to polling when a WebSocket fails, and never
+  stops reconnecting; each reconnect refetches what it missed. If staging
+  stops updating live again, check `docker logs coretask-tunnel` for
+  `Connection terminated`.
 
 ## Before it goes public
 

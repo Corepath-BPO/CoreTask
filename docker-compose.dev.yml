@@ -198,7 +198,10 @@ services:
     container_name: coretask-tunnel
     restart: unless-stopped
     profiles: [tunnel]
-    command: ["tunnel", "--no-autoupdate", "run"]
+    # HTTP/2 over TCP 443, not QUIC: from this host, QUIC's UDP links to the
+    # edge dropped every few minutes, and each drop cut every WebSocket through
+    # the tunnel, so staging stopped updating live.
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"]
     environment:
       # Empty unless set, so the rest of the stack starts without one.
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
