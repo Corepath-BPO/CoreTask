@@ -49,7 +49,8 @@ describe('AdminConsolePage', () => {
   it('says which tabs are still to come', () => {
     render(<AdminConsolePage />);
 
-    expect(screen.getByRole('tab', { name: /Audit log/ })).toHaveTextContent('Soon');
+    expect(screen.getByRole('tab', { name: /Security/ })).toHaveTextContent('Soon');
+    expect(screen.getByRole('tab', { name: 'Audit log' })).not.toHaveTextContent('Soon');
     expect(screen.getByRole('tab', { name: 'Teams' })).not.toHaveTextContent('Soon');
   });
 });

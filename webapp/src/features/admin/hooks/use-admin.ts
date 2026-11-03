@@ -1,11 +1,11 @@
 import type { AdminHandOverPayload } from '@coretask/types';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { ApiError } from '@/lib/api/api-error';
 import { queryClient, queryKeys } from '@/lib/api/query-client';
 
-import { adminApi } from '../api/admin.api';
+import { adminApi, type AuditFilter } from '../api/admin.api';
 import { describeWork } from '../lib/describe-work';
 
 function reportError(error: unknown, fallback: string) {
@@ -121,5 +121,32 @@ export function useInvitationLink(workspaceId: string | undefined) {
       });
     },
     onError: (error) => reportError(error, 'Could not make an invitation link.'),
+  });
+}
+
+/** The audit log, newest page first, older pages behind "Load more". */
+export function useAdminAuditLog(workspaceId: string | undefined, filter: AuditFilter) {
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.workspaces.admin(workspaceId ?? ''), 'audit-log', filter],
+    queryFn: ({ pageParam }) => adminApi.auditLog(workspaceId as string, filter, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: Boolean(workspaceId),
+  });
+}
+
+export function useAdminSignIns(workspaceId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: [...queryKeys.workspaces.admin(workspaceId ?? ''), 'sign-ins'],
+    queryFn: () => adminApi.signIns(workspaceId as string),
+    enabled: Boolean(workspaceId) && enabled,
+  });
+}
+
+export function useAdminInsights(workspaceId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.workspaces.admin(workspaceId ?? ''), 'insights'],
+    queryFn: () => adminApi.insights(workspaceId as string),
+    enabled: Boolean(workspaceId),
   });
 }

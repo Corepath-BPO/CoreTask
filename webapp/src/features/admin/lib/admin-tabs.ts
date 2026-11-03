@@ -13,8 +13,8 @@ export const ADMIN_TABS: AdminTab[] = [
   { label: 'Teams', segment: 'teams' },
   { label: 'Security', segment: 'security', comingSoon: true },
   { label: 'Apps', segment: 'apps', comingSoon: true },
-  { label: 'Insights', segment: 'insights', comingSoon: true },
-  { label: 'Audit log', segment: 'audit-log', comingSoon: true },
+  { label: 'Insights', segment: 'insights' },
+  { label: 'Audit log', segment: 'audit-log' },
   { label: 'Export', segment: 'export', comingSoon: true },
   { label: 'Settings', segment: 'settings', comingSoon: true },
 ];

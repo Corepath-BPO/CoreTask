@@ -70,8 +70,14 @@ export async function createApp(): Promise<INestApplication> {
       'X-Request-Id',
       'Idempotency-Key',
     ],
-    // Content-Disposition carries a download's file name (CSV export).
-    exposedHeaders: ['X-Request-Id', 'Idempotency-Replayed', 'Content-Disposition'],
+    // Content-Disposition carries a download's file name (CSV export), and
+    // X-Export-Truncated says an audit log export stopped at its limit.
+    exposedHeaders: [
+      'X-Request-Id',
+      'Idempotency-Replayed',
+      'Content-Disposition',
+      'X-Export-Truncated',
+    ],
     maxAge: 86_400,
   });
 

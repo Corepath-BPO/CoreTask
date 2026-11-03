@@ -1,4 +1,6 @@
-import type { WorkspaceRole } from '@coretask/contracts';
+import type { SignInMethod, WorkspaceRole } from '@coretask/contracts';
+
+import type { ActivityEntry } from './activity.js';
 
 /**
  * The admin console: what a workspace's super admins see of it as a whole.
@@ -112,4 +114,74 @@ export interface AdminDeactivateResult {
 export interface AdminInvitationLink {
   url: string;
   expiresAt: string;
+}
+
+/** A line of the audit log: an activity line, with the project it belongs to. */
+export interface AdminAuditEntry extends ActivityEntry {
+  project: { id: string; name: string } | null;
+  /**
+   * The person a membership or account line is about, such as whose role
+   * changed. Null for every other line, and for an invitation, whose summary
+   * names the address.
+   */
+  subject: { id: string; name: string } | null;
+}
+
+export interface AdminAuditPage {
+  items: AdminAuditEntry[];
+  /** Pass back as `before` for older lines; null when there are none. */
+  nextCursor: string | null;
+}
+
+/**
+ * One sign-in by a member of the workspace: a session, from the sign-in that
+ * started it to its latest refresh. Sessions belong to the account, not the
+ * workspace, so this lists the members' sign-ins anywhere in CoreTask.
+ */
+export interface AdminSignIn {
+  sessionId: string;
+  user: { id: string; name: string; email: string; avatarUrl: string | null };
+  method: SignInMethod;
+  startedAt: string;
+  /** The latest refresh: when the session was last in use. */
+  lastSeenAt: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  /** Still able to refresh: neither signed out nor expired. */
+  active: boolean;
+}
+
+export interface AdminInsightWeek {
+  /** The Monday the week starts on, as a calendar date (UTC). */
+  weekStart: string;
+  tasksCreated: number;
+  tasksCompleted: number;
+  /** People who did anything that left a line in the activity trail. */
+  activePeople: number;
+  automationRuns: number;
+  automationFailures: number;
+}
+
+export interface AdminInsights {
+  weeks: AdminInsightWeek[];
+  /** The busiest projects of the last 30 days, by tasks completed. */
+  projects: {
+    id: string;
+    name: string;
+    color: string;
+    completed: number;
+    created: number;
+    open: number;
+    overdue: number;
+  }[];
+  /** The most active people of the last 30 days, by activity lines. */
+  people: {
+    id: string;
+    name: string;
+    avatarUrl: string | null;
+    actions: number;
+    completed: number;
+  }[];
+  /** Open top-level tasks past their due date. */
+  overdueOpen: number;
 }

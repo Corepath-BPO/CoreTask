@@ -116,6 +116,10 @@ export const ApiRoutes = {
     teams: (workspaceId: string) => `/workspaces/${workspaceId}/admin/teams`,
     invitationLink: (workspaceId: string, invitationId: string) =>
       `/workspaces/${workspaceId}/admin/invitations/${invitationId}/link`,
+    auditLog: (workspaceId: string) => `/workspaces/${workspaceId}/admin/audit-log`,
+    auditLogCsv: (workspaceId: string) => `/workspaces/${workspaceId}/admin/audit-log/csv`,
+    signIns: (workspaceId: string) => `/workspaces/${workspaceId}/admin/sign-ins`,
+    insights: (workspaceId: string) => `/workspaces/${workspaceId}/admin/insights`,
   },
   /**
    * Nested under the workspace on purpose: the `:workspaceId` segment is what
