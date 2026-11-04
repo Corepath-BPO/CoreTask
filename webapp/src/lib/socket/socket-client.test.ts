@@ -60,4 +60,17 @@ describe('socket client teardown', () => {
     expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
     expect(getSocket()).toBeNull();
   });
+
+  it('keeps trying through a dropped network, and falls back to polling', () => {
+    connectSocket(token);
+
+    expect(io).toHaveBeenCalledWith(
+      expect.stringMatching(/\/realtime$/),
+      expect.objectContaining({
+        transports: ['websocket', 'polling'],
+        tryAllTransports: true,
+        reconnectionAttempts: Infinity,
+      }),
+    );
+  });
 });
