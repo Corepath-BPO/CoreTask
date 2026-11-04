@@ -28,6 +28,18 @@ overrides:
   "source-map-js@>=1.0.0 <1.2.2": ^1.2.2
   "js-yaml@>=3.0.0 <3.15.2": ^3.15.2
 
+  # A parent pins the vulnerable release exactly, and no release on its current
+  # major has moved on yet, so the floor has to override the pin. Still scoped
+  # to the dependency's own major line, and mirrored in package.json the same
+  # way. Drop it when the parent ships the patched release on its own.
+  #
+  #   multer 2.x     @nestjs/platform-express 11.2.8 still pins 2.4.0; only the
+  #                  12.x line moves to 2.5.0. Ships, on the inbound-email
+  #                  webhook (AnyFilesInterceptor). That route sets no
+  #                  fileFilter, which the advisory needs, so it is not known
+  #                  to be reachable; floored anyway.
+  "multer@>=2.0.0 <2.5.0": ^2.5.0
+
 # pnpm >= 10 blocks dependency lifecycle scripts unless they are approved here.
 # Only packages that legitimately need to compile or fetch a native binary are
 # allowed; everything else stays sandboxed.
