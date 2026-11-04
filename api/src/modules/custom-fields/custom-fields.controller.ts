@@ -1,6 +1,7 @@
 import type { WorkspaceRole } from '@coretask/contracts';
 import type {
   CustomField,
+  CustomFieldAccessDetail,
   RemoveFieldResult,
   TaskCustomFieldValue,
   TaskOtherFieldValue,
@@ -42,6 +43,7 @@ import {
   CreateCustomFieldDto,
   CreateFieldOptionDto,
   RemoveFieldQueryDto,
+  SetCustomFieldAccessDto,
   SetCustomFieldValueDto,
   UpdateCustomFieldDto,
   UpdateFieldOptionDto,
@@ -72,8 +74,9 @@ export class CustomFieldsController {
   list(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Actor() actor: ActorContext,
   ): Promise<CustomField[]> {
-    return this.fields.list(workspaceId, projectId);
+    return this.fields.list(workspaceId, projectId, actor);
   }
 
   @Post()
@@ -122,8 +125,9 @@ export class CustomFieldsController {
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('fieldId', ParseUUIDPipe) fieldId: string,
+    @Actor() actor: ActorContext,
   ): Promise<CustomField> {
-    return this.fields.get(workspaceId, projectId, fieldId);
+    return this.fields.get(workspaceId, projectId, fieldId, actor);
   }
 
   @Patch(':fieldId')
@@ -173,10 +177,11 @@ export class CustomFieldsController {
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('fieldId', ParseUUIDPipe) fieldId: string,
+    @CurrentUser('id') userId: string,
     @CurrentWorkspace('role') role: WorkspaceRole,
     @Body() dto: CreateFieldOptionDto,
   ): Promise<CustomField> {
-    return this.fields.addOption(workspaceId, projectId, role, fieldId, dto);
+    return this.fields.addOption(workspaceId, projectId, { userId, role }, fieldId, dto);
   }
 
   @Patch(':fieldId/options/:optionId')
@@ -189,10 +194,18 @@ export class CustomFieldsController {
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('fieldId', ParseUUIDPipe) fieldId: string,
     @Param('optionId', ParseUUIDPipe) optionId: string,
+    @CurrentUser('id') userId: string,
     @CurrentWorkspace('role') role: WorkspaceRole,
     @Body() dto: UpdateFieldOptionDto,
   ): Promise<CustomField> {
-    return this.fields.updateOption(workspaceId, projectId, role, fieldId, optionId, dto);
+    return this.fields.updateOption(
+      workspaceId,
+      projectId,
+      { userId, role },
+      fieldId,
+      optionId,
+      dto,
+    );
   }
 
   @Delete(':fieldId/options/:optionId')
@@ -210,9 +223,10 @@ export class CustomFieldsController {
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('fieldId', ParseUUIDPipe) fieldId: string,
     @Param('optionId', ParseUUIDPipe) optionId: string,
+    @CurrentUser('id') userId: string,
     @CurrentWorkspace('role') role: WorkspaceRole,
   ): Promise<CustomField> {
-    return this.fields.removeOption(workspaceId, projectId, role, fieldId, optionId);
+    return this.fields.removeOption(workspaceId, projectId, { userId, role }, fieldId, optionId);
   }
 }
 
@@ -250,6 +264,40 @@ export class WorkspaceCustomFieldsController {
     @Body() dto: UpdateWorkspaceCustomFieldDto,
   ): Promise<CustomField> {
     return this.fields.updateDefinition(workspaceId, userId, role, fieldId, dto);
+  }
+
+  @Get(':fieldId/access')
+  @ApiOperation({
+    summary: 'Who may change a field',
+    description:
+      'Asana’s field access: any workspace manager (the default), or only the field’s own admins and editors. Workspace admins may always change a field.',
+  })
+  @ApiParam({ name: 'fieldId', format: 'uuid' })
+  @ApiErrorResponseDoc(404, 'No such field in this workspace')
+  getAccess(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('fieldId', ParseUUIDPipe) fieldId: string,
+    @Actor() actor: ActorContext,
+  ): Promise<CustomFieldAccessDetail> {
+    return this.fields.getAccess(workspaceId, fieldId, actor);
+  }
+
+  @Put(':fieldId/access')
+  @ApiOperation({
+    summary: 'Choose who may change a field',
+    description:
+      'Its admins rename, re-describe, archive or delete it and choose who else may; its editors change its options and settings. Whoever restricts it becomes one of its admins. Recorded in the activity log.',
+  })
+  @ApiParam({ name: 'fieldId', format: 'uuid' })
+  @ApiErrorResponseDoc(400, 'Someone named is not an active member of this workspace')
+  @ApiErrorResponseDoc(404, 'No such field in this workspace')
+  setAccess(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('fieldId', ParseUUIDPipe) fieldId: string,
+    @Actor() actor: ActorContext,
+    @Body() dto: SetCustomFieldAccessDto,
+  ): Promise<CustomFieldAccessDetail> {
+    return this.fields.setAccess(workspaceId, fieldId, actor, dto);
   }
 }
 

@@ -4,7 +4,7 @@ import type { ProjectFieldMetadata } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../database/prisma.service';
-import { CustomFieldsService } from '../custom-fields/custom-fields.service';
+import { CustomFieldsService, type FieldActor } from '../custom-fields/custom-fields.service';
 import { DefinitionsService } from '../definitions/definitions.service';
 import { assignableIds } from '../project-access/assignable';
 
@@ -25,10 +25,15 @@ export class FieldMetadataService {
     private readonly definitions: DefinitionsService,
   ) {}
 
-  async forProject(workspaceId: string, projectId: string): Promise<ProjectFieldMetadata> {
+  /** With `actor`, each field says what they may do with it. */
+  async forProject(
+    workspaceId: string,
+    projectId: string,
+    actor?: FieldActor,
+  ): Promise<ProjectFieldMetadata> {
     const [customFields, statuses, priorities, sections, members, tags, assignable] =
       await Promise.all([
-        this.fields.list(workspaceId, projectId),
+        this.fields.list(workspaceId, projectId, actor),
         this.definitions.listStatuses(workspaceId, projectId),
         this.definitions.listPriorities(workspaceId),
         this.prisma.section.findMany({

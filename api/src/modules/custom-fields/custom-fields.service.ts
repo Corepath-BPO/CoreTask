@@ -2,10 +2,14 @@ import {
   ActivityAction,
   ActivityEntity,
   AutomationTrigger,
+  CustomFieldAccess,
+  CustomFieldMemberLevel,
   CustomFieldType,
+  FieldValueEditing,
   SELECT_FIELD_TYPES,
   ServerEvent,
   WorkspaceRole,
+  canManageProject,
   hasAtLeastRole,
   isComputedFieldType,
   validateFormula,
@@ -14,6 +18,8 @@ import {
 } from '@coretask/contracts';
 import type {
   CustomField,
+  CustomFieldAccessDetail,
+  CustomFieldPermissions,
   RemoveFieldMode,
   RemoveFieldResult,
   TaskCustomFieldValue,
@@ -39,11 +45,18 @@ import { toValueDto } from './custom-field-value.mapper';
 import type {
   CreateCustomFieldDto,
   CreateFieldOptionDto,
+  SetCustomFieldAccessDto,
   SetCustomFieldValueDto,
   UpdateCustomFieldDto,
   UpdateFieldOptionDto,
   UpdateWorkspaceCustomFieldDto,
 } from './dto/custom-field.dto';
+import {
+  fieldChangeLevel,
+  mayEditValues,
+  valueEditingReason,
+  type FieldChangeLevel,
+} from './field-permissions';
 import { labelValue } from './lib/value-labels';
 
 /*
@@ -108,6 +121,12 @@ export interface SetValueOptions {
   actor?: ActorContext;
 }
 
+/** Who is changing a field or its values: their id and workspace role. */
+export interface FieldActor {
+  userId: string;
+  role: WorkspaceRole;
+}
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Injectable()
@@ -125,7 +144,8 @@ export class CustomFieldsService {
     private readonly fieldChanges: FieldChangeNotifier,
   ) {}
 
-  async list(workspaceId: string, projectId: string): Promise<CustomField[]> {
+  /** A project's fields; with what the asker may do with each, when someone asks. */
+  async list(workspaceId: string, projectId: string, actor?: FieldActor): Promise<CustomField[]> {
     await this.projects.requireProject(workspaceId, projectId);
 
     const links = await this.prisma.projectCustomField.findMany({
@@ -134,11 +154,21 @@ export class CustomFieldsService {
       orderBy: { position: 'asc' },
     });
 
-    return links.map(toFieldDto);
+    return this.withPermissions(links, projectId, actor);
   }
 
-  async get(workspaceId: string, projectId: string, fieldId: string): Promise<CustomField> {
-    return toFieldDto(await this.requireField(workspaceId, projectId, fieldId));
+  async get(
+    workspaceId: string,
+    projectId: string,
+    fieldId: string,
+    actor?: FieldActor,
+  ): Promise<CustomField> {
+    const [field] = await this.withPermissions(
+      [await this.requireField(workspaceId, projectId, fieldId)],
+      projectId,
+      actor,
+    );
+    return field!;
   }
 
   async create(
@@ -251,7 +281,23 @@ export class CustomFieldsService {
     dto: UpdateCustomFieldDto,
   ): Promise<CustomField> {
     const field = await this.requireField(workspaceId, projectId, fieldId);
-    this.assertMayManage(role);
+    // Each part of the change by whose it is: the field's own (its access),
+    // this project's use of it (managers, as before), and its values here
+    // (the project's admins).
+    const actor = { userId, role };
+    if (dto.name !== undefined || dto.description !== undefined || dto.isArchived !== undefined) {
+      await this.assertMayChangeField(field.customField, actor, CustomFieldMemberLevel.ADMIN);
+    } else if (dto.settings !== undefined) {
+      await this.assertMayChangeField(field.customField, actor, CustomFieldMemberLevel.EDITOR);
+    }
+    if (
+      dto.isRequired !== undefined ||
+      dto.notifyOnChange !== undefined ||
+      dto.position !== undefined
+    ) {
+      this.assertMayManage(role);
+    }
+    if (dto.valueEditing !== undefined) await this.assertProjectAdmin(projectId, actor);
     const type = field.customField.type as CustomFieldType;
 
     /*
@@ -277,6 +323,7 @@ export class CustomFieldsService {
       association.isRequired = dto.isRequired;
     }
     if (dto.notifyOnChange !== undefined) association.notifyOnChange = dto.notifyOnChange;
+    if (dto.valueEditing !== undefined) association.valueEditing = dto.valueEditing;
     if (dto.position !== undefined) association.position = dto.position;
 
     if (Object.keys(definition).length === 0 && Object.keys(association).length === 0) {
@@ -320,15 +367,14 @@ export class CustomFieldsService {
     fieldId: string,
     dto: UpdateWorkspaceCustomFieldDto,
   ): Promise<CustomField> {
-    this.assertMayManage(role);
-
     const field = await this.prisma.customField.findFirst({
       where: { id: fieldId, workspaceId },
-      select: { id: true, name: true, isArchived: true },
+      select: { id: true, name: true, isArchived: true, access: true },
     });
     if (!field) {
       throw AppException.notFound('RESOURCE_NOT_FOUND', 'Field not found.');
     }
+    await this.assertMayChangeField(field, { userId, role }, CustomFieldMemberLevel.ADMIN);
 
     const data: Prisma.CustomFieldUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
@@ -382,6 +428,18 @@ export class CustomFieldsService {
   ): Promise<RemoveFieldResult> {
     const field = await this.requireField(workspaceId, projectId, fieldId);
     this.assertMayManage(role);
+    // Taking it off this project is the project's; deleting or archiving the
+    // field itself is its admins'. Without that, removing it only detaches it.
+    const mayDelete =
+      (await this.changeLevel(field.customField, { userId, role })) ===
+      CustomFieldMemberLevel.ADMIN;
+    if (mode === 'delete' && !mayDelete) {
+      await this.assertMayChangeField(
+        field.customField,
+        { userId, role },
+        CustomFieldMemberLevel.ADMIN,
+      );
+    }
     await this.assertNotReferencedByFormula(projectId, fieldId, field.customField.name);
 
     const name = field.customField.name;
@@ -433,7 +491,7 @@ export class CustomFieldsService {
       this.prisma.taskCustomFieldValue.count({ where: { customFieldId: fieldId } }),
     ]);
 
-    if (mode === 'detach' || remainingProjects > 0) {
+    if (mode === 'detach' || remainingProjects > 0 || !mayDelete) {
       await this.activity.record({
         workspaceId,
         actorId: userId,
@@ -549,12 +607,12 @@ export class CustomFieldsService {
   async addOption(
     workspaceId: string,
     projectId: string,
-    role: WorkspaceRole,
+    actor: FieldActor,
     fieldId: string,
     dto: CreateFieldOptionDto,
   ): Promise<CustomField> {
     const field = await this.requireField(workspaceId, projectId, fieldId);
-    this.assertMayManage(role);
+    await this.assertMayChangeField(field.customField, actor, CustomFieldMemberLevel.EDITOR);
     this.assertSelectField(resolve(field));
 
     const last = await this.prisma.customFieldOption.findFirst({
@@ -579,13 +637,13 @@ export class CustomFieldsService {
   async updateOption(
     workspaceId: string,
     projectId: string,
-    role: WorkspaceRole,
+    actor: FieldActor,
     fieldId: string,
     optionId: string,
     dto: UpdateFieldOptionDto,
   ): Promise<CustomField> {
-    await this.requireField(workspaceId, projectId, fieldId);
-    this.assertMayManage(role);
+    const field = await this.requireField(workspaceId, projectId, fieldId);
+    await this.assertMayChangeField(field.customField, actor, CustomFieldMemberLevel.EDITOR);
     await this.requireOption(fieldId, optionId);
 
     await this.prisma.customFieldOption.update({
@@ -611,12 +669,12 @@ export class CustomFieldsService {
   async removeOption(
     workspaceId: string,
     projectId: string,
-    role: WorkspaceRole,
+    actor: FieldActor,
     fieldId: string,
     optionId: string,
   ): Promise<CustomField> {
-    await this.requireField(workspaceId, projectId, fieldId);
-    this.assertMayManage(role);
+    const field = await this.requireField(workspaceId, projectId, fieldId);
+    await this.assertMayChangeField(field.customField, actor, CustomFieldMemberLevel.EDITOR);
     await this.requireOption(fieldId, optionId);
 
     const inUse = await this.prisma.taskCustomFieldValue.count({
@@ -719,7 +777,11 @@ export class CustomFieldsService {
     }
 
     const projectId = (await this.projectShowing(task, fieldId)) ?? task.projectId;
-    const field = resolve(await this.requireField(workspaceId, projectId, fieldId));
+    const link = await this.requireField(workspaceId, projectId, fieldId);
+    // A person's write is held to the project's restriction; a rule's is not.
+    const editor = options.actor ?? (userId ? await this.actorOf(workspaceId, userId) : null);
+    if (editor) await this.assertMayEditValue(projectId, link, editor);
+    const field = resolve(link);
     this.assertWritable(field);
     const data = await this.buildValue(workspaceId, field, dto);
 
@@ -823,6 +885,14 @@ export class CustomFieldsService {
     actor?: ActorContext,
   ): Promise<void> {
     const task = await this.requireTaskFor(workspaceId, taskId, actor);
+    if (actor && task.projectId) {
+      const showing = (await this.projectShowing(task, fieldId)) ?? task.projectId;
+      await this.assertMayEditValue(
+        showing,
+        await this.requireField(workspaceId, showing, fieldId),
+        actor,
+      );
+    }
 
     const previous = await this.prisma.taskCustomFieldValue.findUnique({
       where: { taskId_customFieldId: { taskId, customFieldId: fieldId } },
@@ -1268,6 +1338,226 @@ export class CustomFieldsService {
     }
   }
 
+  /**
+   * A bulk edit's fields, held to this project's restrictions before anything
+   * is written, so a refused field stops the whole edit rather than half of it.
+   */
+  async assertMayEditValues(
+    workspaceId: string,
+    projectId: string,
+    fieldIds: readonly string[],
+    userId: string,
+  ): Promise<void> {
+    const actor = await this.actorOf(workspaceId, userId);
+    if (!actor) return;
+    const links = await this.prisma.projectCustomField.findMany({
+      where: { projectId, customFieldId: { in: [...fieldIds] } },
+      include: { customField: { select: { name: true } } },
+    });
+    for (const link of links) await this.assertMayEditValue(projectId, link, actor);
+  }
+
+  /** Who may change a field, and the asker's part in that. */
+  async getAccess(
+    workspaceId: string,
+    fieldId: string,
+    actor: FieldActor,
+  ): Promise<CustomFieldAccessDetail> {
+    const field = await this.prisma.customField.findFirst({
+      where: { id: fieldId, workspaceId },
+      select: {
+        id: true,
+        name: true,
+        access: true,
+        members: {
+          select: {
+            level: true,
+            user: { select: { id: true, name: true, email: true, avatarUrl: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    if (!field) throw AppException.notFound('RESOURCE_NOT_FOUND', 'Field not found.');
+
+    return {
+      fieldId: field.id,
+      name: field.name,
+      access: field.access,
+      members: field.members.map((member) => ({ user: member.user, level: member.level })),
+      canChangeAccess: (await this.changeLevel(field, actor)) === CustomFieldMemberLevel.ADMIN,
+    };
+  }
+
+  /**
+   * Who may change a field: any workspace manager, as before, or only its own
+   * admins and editors. Whoever restricts it is made one of its admins, so
+   * nobody locks themselves out; workspace admins can always change it.
+   */
+  async setAccess(
+    workspaceId: string,
+    fieldId: string,
+    actor: FieldActor,
+    dto: SetCustomFieldAccessDto,
+  ): Promise<CustomFieldAccessDetail> {
+    const field = await this.prisma.customField.findFirst({
+      where: { id: fieldId, workspaceId },
+      select: { id: true, name: true, access: true },
+    });
+    if (!field) throw AppException.notFound('RESOURCE_NOT_FOUND', 'Field not found.');
+    await this.assertMayChangeField(field, actor, CustomFieldMemberLevel.ADMIN);
+
+    const members = new Map(dto.members.map((member) => [member.userId, member.level]));
+    if (dto.access === CustomFieldAccess.MEMBERS) {
+      members.set(actor.userId, CustomFieldMemberLevel.ADMIN);
+    }
+    const active = await this.prisma.workspaceMember.findMany({
+      where: { workspaceId, userId: { in: [...members.keys()] }, deactivatedAt: null },
+      select: { userId: true },
+    });
+    const known = new Set(active.map((member) => member.userId));
+    const outside = [...members.keys()].filter((userId) => !known.has(userId));
+    if (outside.length > 0) {
+      throw AppException.badRequest(
+        'VALIDATION_FAILED',
+        'Only active members of this workspace can be given access to a field.',
+        { userIds: outside },
+      );
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.customField.update({ where: { id: fieldId }, data: { access: dto.access } }),
+      this.prisma.customFieldMember.deleteMany({ where: { customFieldId: fieldId } }),
+      this.prisma.customFieldMember.createMany({
+        data: [...members].map(([userId, level]) => ({ customFieldId: fieldId, userId, level })),
+      }),
+    ]);
+    await this.activity.record({
+      workspaceId,
+      actorId: actor.userId,
+      action: ActivityAction.UPDATED,
+      entity: ActivityEntity.WORKSPACE,
+      entityId: workspaceId,
+      summary:
+        dto.access === CustomFieldAccess.MEMBERS
+          ? `Limited who can change the field "${field.name}"`
+          : `Let any workspace manager change the field "${field.name}"`,
+      metadata: { fieldId, access: dto.access, members: members.size },
+    });
+
+    return this.getAccess(workspaceId, fieldId, actor);
+  }
+
+  /** A project's fields as DTOs, with what `actor` may do with each. */
+  private async withPermissions(
+    links: FieldLink[],
+    projectId: string,
+    actor?: FieldActor,
+  ): Promise<CustomField[]> {
+    if (!actor || links.length === 0) return links.map((link) => toFieldDto(link));
+    const [projectRole, memberships] = await Promise.all([
+      this.projectRoleOf(projectId, actor.userId),
+      this.prisma.customFieldMember.findMany({
+        where: {
+          userId: actor.userId,
+          customFieldId: { in: links.map((link) => link.customFieldId) },
+        },
+        select: { customFieldId: true, level: true },
+      }),
+    ]);
+    const levels = new Map(memberships.map((member) => [member.customFieldId, member.level]));
+
+    return links.map((link) => {
+      const level = fieldChangeLevel(
+        link.customField.access,
+        actor.role,
+        levels.get(link.customFieldId) ?? null,
+      );
+      const permissions: CustomFieldPermissions = {
+        editValues: mayEditValues(link.valueEditing, actor.role, projectRole),
+        changeField: level === CustomFieldMemberLevel.ADMIN,
+        changeOptions: level !== null,
+        changeAccess: level === CustomFieldMemberLevel.ADMIN,
+        setValueEditing: canManageProject(actor.role, projectRole),
+      };
+      return toFieldDto(link, permissions);
+    });
+  }
+
+  /** How far `actor` may change a field, by its access and their part in it. */
+  private async changeLevel(
+    field: { id: string; access: CustomFieldAccess },
+    actor: FieldActor,
+  ): Promise<FieldChangeLevel> {
+    const member =
+      field.access === CustomFieldAccess.MEMBERS
+        ? await this.prisma.customFieldMember.findUnique({
+            where: { customFieldId_userId: { customFieldId: field.id, userId: actor.userId } },
+            select: { level: true },
+          })
+        : null;
+    return fieldChangeLevel(field.access, actor.role, member?.level ?? null);
+  }
+
+  /** 403 unless `actor` may change the field this far. */
+  private async assertMayChangeField(
+    field: { id: string; access: CustomFieldAccess },
+    actor: FieldActor,
+    need: CustomFieldMemberLevel,
+  ): Promise<void> {
+    const level = await this.changeLevel(field, actor);
+    if (level === CustomFieldMemberLevel.ADMIN || (level !== null && need === level)) return;
+    // Open to managers: the refusal it always gave.
+    if (field.access === CustomFieldAccess.MANAGERS) this.assertMayManage(actor.role);
+    throw AppException.forbidden(
+      'FORBIDDEN',
+      need === CustomFieldMemberLevel.ADMIN
+        ? 'Only this field’s admins can change it.'
+        : 'Only this field’s admins and editors can change its options.',
+    );
+  }
+
+  /** 403 unless `actor` is one of the project's admins, or a workspace admin. */
+  private async assertProjectAdmin(projectId: string, actor: FieldActor): Promise<void> {
+    if (canManageProject(actor.role, await this.projectRoleOf(projectId, actor.userId))) return;
+    throw AppException.forbidden(
+      'FORBIDDEN',
+      'Only this project’s admins can choose who edits a field’s values.',
+    );
+  }
+
+  /** 403 when the project lets only its admins set this field, and `actor` is not one. */
+  private async assertMayEditValue(
+    projectId: string,
+    link: { valueEditing: FieldValueEditing; customField: { name: string } },
+    actor: FieldActor,
+  ): Promise<void> {
+    if (link.valueEditing === FieldValueEditing.EDITORS) return;
+    const projectRole = await this.projectRoleOf(projectId, actor.userId);
+    if (mayEditValues(link.valueEditing, actor.role, projectRole)) return;
+    throw AppException.forbidden(
+      'FORBIDDEN',
+      valueEditingReason(link.customField.name, link.valueEditing),
+    );
+  }
+
+  private async projectRoleOf(projectId: string, userId: string) {
+    const member = await this.prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+      select: { role: true },
+    });
+    return member?.role ?? null;
+  }
+
+  /** The workspace role a person acts with, for a write that came with a user id alone. */
+  private async actorOf(workspaceId: string, userId: string): Promise<FieldActor | null> {
+    const member = await this.prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: { role: true },
+    });
+    return member ? { userId, role: member.role as WorkspaceRole } : null;
+  }
+
   private assertSelectField(field: ProjectField): void {
     if (!SELECT_FIELD_TYPES.includes(field.type)) {
       throw AppException.badRequest(
@@ -1372,7 +1662,7 @@ function optionsDto(field: FieldRow) {
  * association rather than the definition, so every existing client keeps
  * working while the model underneath is a workspace field used by N projects.
  */
-function toFieldDto(link: FieldLink): CustomField {
+function toFieldDto(link: FieldLink, permissions?: CustomFieldPermissions): CustomField {
   const field = link.customField;
 
   return {
@@ -1383,6 +1673,9 @@ function toFieldDto(link: FieldLink): CustomField {
     type: field.type,
     isRequired: link.isRequired,
     notifyOnChange: link.notifyOnChange,
+    valueEditing: link.valueEditing,
+    access: field.access,
+    ...(permissions ? { permissions } : {}),
     isArchived: field.isArchived,
     position: link.position,
     settings: (field.settings ?? {}) as Record<string, unknown>,
@@ -1402,6 +1695,8 @@ function toLibraryFieldDto(field: FieldRow): CustomField {
     type: field.type,
     isRequired: false,
     notifyOnChange: false,
+    valueEditing: FieldValueEditing.EDITORS,
+    access: field.access,
     isArchived: field.isArchived,
     position: 0,
     settings: (field.settings ?? {}) as Record<string, unknown>,

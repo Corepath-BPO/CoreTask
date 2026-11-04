@@ -1,4 +1,13 @@
-import { COLOR_TOKENS, CUSTOM_FIELD_TYPES } from '@coretask/contracts';
+import {
+  COLOR_TOKENS,
+  CUSTOM_FIELD_ACCESSES,
+  CUSTOM_FIELD_MEMBER_LEVELS,
+  CUSTOM_FIELD_TYPES,
+  FIELD_VALUE_EDITINGS,
+  type CustomFieldAccess,
+  type CustomFieldMemberLevel,
+  type FieldValueEditing,
+} from '@coretask/contracts';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -203,8 +212,47 @@ export class UpdateCustomFieldDto {
   @IsNumber()
   position?: number;
 
+  @ApiPropertyOptional({
+    enum: FIELD_VALUE_EDITINGS,
+    description:
+      'Who may set its values on this project’s tasks: EDITORS (project admins and editors) or ADMINS (project admins only). A project admin’s choice.',
+  })
+  @IsOptional()
+  @IsIn(FIELD_VALUE_EDITINGS)
+  valueEditing?: FieldValueEditing;
+
   // `type` is absent on purpose: changing it would strand every value already
   // written into the old type's column.
+}
+
+export class CustomFieldMemberDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  userId!: string;
+
+  @ApiProperty({ enum: CUSTOM_FIELD_MEMBER_LEVELS })
+  @IsIn(CUSTOM_FIELD_MEMBER_LEVELS)
+  level!: CustomFieldMemberLevel;
+}
+
+export class SetCustomFieldAccessDto {
+  @ApiProperty({
+    enum: CUSTOM_FIELD_ACCESSES,
+    description:
+      'MANAGERS: any workspace manager may change the field, as before. MEMBERS: only its admins and editors.',
+  })
+  @IsIn(CUSTOM_FIELD_ACCESSES)
+  access!: CustomFieldAccess;
+
+  @ApiProperty({
+    type: [CustomFieldMemberDto],
+    description: 'Its admins and editors. Whoever restricts the field is always one of its admins.',
+  })
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => CustomFieldMemberDto)
+  members!: CustomFieldMemberDto[];
 }
 
 /**

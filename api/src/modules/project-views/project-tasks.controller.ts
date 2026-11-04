@@ -22,7 +22,8 @@ import {
   ApiEnvelopeResponse,
   ApiErrorResponseDoc,
 } from '../../common/decorators/api-envelope.decorator';
-import type { PaginatedResult } from '../../common/types/api.types';
+import { Actor } from '../../common/decorators/workspace.decorator';
+import type { ActorContext, PaginatedResult } from '../../common/types/api.types';
 import { AppException } from '../../common/exceptions/app.exception';
 import { TaskDto } from '../tasks/dto/task-response.dto';
 import { TasksService } from '../tasks/tasks.service';
@@ -163,8 +164,9 @@ export class ProjectTasksController {
   fieldMetadata(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Actor() actor: ActorContext,
   ): Promise<ProjectFieldMetadata> {
-    return this.metadata.forProject(workspaceId, projectId);
+    return this.metadata.forProject(workspaceId, projectId, actor);
   }
 }
 

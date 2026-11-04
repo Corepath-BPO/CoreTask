@@ -502,6 +502,9 @@ export const ApiRoutes = {
     /** The definition itself — rename, re-describe, archive or restore — needing no project. */
     libraryField: (workspaceId: string, fieldId: string) =>
       `/workspaces/${workspaceId}/custom-fields/${fieldId}`,
+    /** Who may change the field itself: `GET` reads, `PUT` sets. */
+    access: (workspaceId: string, fieldId: string) =>
+      `/workspaces/${workspaceId}/custom-fields/${fieldId}/access`,
   },
   /**
    * Workspace API keys, nested under the workspace like invitations. `whoami`

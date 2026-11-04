@@ -4,9 +4,13 @@ All routes require a bearer token and pass `WorkspaceMemberGuard`. The workspace
 comes from the verified route scope, never from the body — see
 [authentication.md](authentication.md).
 
-Creating, updating and deleting a field require **MANAGER**; reading requires
-membership. Writing a _value_ requires membership, not MANAGER: filling in a
-field is ordinary work.
+Creating a field, attaching one, and its project-only settings (`isRequired`,
+`notifyOnChange`, `position`, taking it off the project) require **MANAGER**;
+reading requires membership. Changing the field itself is governed by its
+[field access](#field-access-and-permissions), and writing a _value_ by the
+project's [value editing](#field-access-and-permissions). By default both are
+as before: any MANAGER changes fields, and anyone who may edit a task fills
+them in.
 
 Every response is the standard envelope, `{ "success": true, "data": … }`.
 
@@ -186,15 +190,80 @@ was files nothing.
 The selection bar sets a field on several tasks at once through
 `POST …/work-items/bulk`; see [project-work-items.md](project-work-items.md).
 
+## Field access and permissions
+
+Asana's two controls of the same name, both in the column menu's **Field access
+and permissions**.
+
+**Who may change the field itself**, wherever it is used. Each field has an
+`access` mode:
+
+| `access`   | Who may change it                                            |
+| ---------- | ------------------------------------------------------------ |
+| `MANAGERS` | any workspace MANAGER or above (the default, as before)      |
+| `MEMBERS`  | only the field's own members, by level (see the table below) |
+
+| Level    | May                                                                  |
+| -------- | -------------------------------------------------------------------- |
+| `ADMIN`  | rename, re-describe, archive or delete it, and choose who has access |
+| `EDITOR` | change its options and settings                                      |
+
+Workspace ADMIN, SUPER_ADMIN and OWNER may always change any field. A MANAGER
+who is not one of a restricted field's members may still take it off a project,
+but not delete it.
+
+| Method | Path                                                            |
+| ------ | --------------------------------------------------------------- |
+| `GET`  | `/api/v1/workspaces/:workspaceId/custom-fields/:fieldId/access` |
+| `PUT`  | `/api/v1/workspaces/:workspaceId/custom-fields/:fieldId/access` |
+
+```json
+{ "access": "MEMBERS", "members": [{ "userId": "…", "level": "EDITOR" }] }
+```
+
+`PUT` needs the field's ADMIN level. Whoever restricts the field is made one of
+its admins, so nobody locks themselves out. Every member must be an active
+member of the workspace (`400` otherwise). The change is recorded in the
+activity log.
+
+**Who may set its values in this project.** Each project's use of a field has
+`valueEditing`, set with `PATCH /:fieldId` by a project admin (a project ADMIN
+member, or a workspace admin):
+
+| `valueEditing` | Who may set or clear its values on this project's tasks |
+| -------------- | ------------------------------------------------------- |
+| `EDITORS`      | anyone who may edit the task (the default)              |
+| `ADMINS`       | the project's admins, and workspace admins              |
+
+It applies to people: the value routes and the selection bar's bulk edit, which
+is refused whole, before anything is written. Rules, form submissions, project
+templates, repeating tasks and the Asana import still set values. A task in
+several projects follows the project that shows the field: its home project
+first.
+
+**What the asker may do.** `GET /` and the view's field metadata return each
+field with `valueEditing`, `access`, and the asker's `permissions`:
+`editValues`, `changeField`, `changeOptions`, `changeAccess` and
+`setValueEditing`. The pane and the list show a field the asker cannot set
+read-only, with a lock.
+
+**From Asana.** The import reads each field's `default_access_level`.
+`admin`, Asana's default, leaves it `MANAGERS`; `editor` or `user` makes it
+`MEMBERS`, with its user members at their Asana levels (`GET /memberships`).
+A team's access has no counterpart here. It is read again only when Asana's
+setting changes, so a choice made in CoreTask is not undone by every sync.
+Asana's per-project value restrictions cannot be read through its API, so they
+do not come across.
+
 ## Errors
 
-| Status | When                                                                                    |
-| ------ | --------------------------------------------------------------------------------------- |
-| `400`  | a value that does not fit the field; a filter on a formula; attaching an archived field |
-| `403`  | not a member, or not MANAGER for a definition change                                    |
-| `404`  | field not in this workspace — the same answer as "does not exist"                       |
-| `409`  | already attached                                                                        |
-| `422`  | settings, formula, arity or option/member validation failed; setting a formula          |
+| Status | When                                                                                                              |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| `400`  | a value that does not fit the field; a filter on a formula; attaching an archived field                           |
+| `403`  | not a member; not MANAGER for a project setting; not allowed by the field's access or the project's value editing |
+| `404`  | field not in this workspace — the same answer as "does not exist"                                                 |
+| `409`  | already attached                                                                                                  |
+| `422`  | settings, formula, arity or option/member validation failed; setting a formula                                    |
 
 `404` rather than `403` for a field in another workspace is deliberate: a
 distinguishable "exists but forbidden" confirms the id is real.

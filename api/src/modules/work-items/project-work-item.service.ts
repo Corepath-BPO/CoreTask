@@ -661,6 +661,16 @@ export class ProjectWorkItemService {
       const field = fields.get(fieldId);
       if (field) await this.customFields.validateValue(workspaceId, field, value);
     }
+    // A field the project lets only its admins set refuses the whole edit,
+    // before any of it is written.
+    if (fieldValues.length > 0) {
+      await this.customFields.assertMayEditValues(
+        workspaceId,
+        projectId,
+        fieldValues.map(([fieldId]) => fieldId),
+        userId,
+      );
+    }
 
     const hasRowUpdate = Object.keys(rowUpdate).length > 0;
     const results: ProjectWorkItem[] = [];

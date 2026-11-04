@@ -15,6 +15,7 @@ import {
   PinOff,
   Replace,
   Rows3,
+  ShieldCheck,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -37,6 +38,8 @@ const SUB_TRIGGER =
 /** What one column's menu may do; an action left out is not offered. */
 export interface ColumnMenuActions {
   onEditField?: (() => void) | undefined;
+  /** A custom field's "Field access and permissions": who changes it, who sets its values. */
+  onFieldAccess?: (() => void) | undefined;
   /** The Assignee column's "Find and replace": one person's rows to another. */
   onReplaceAssignee?: (() => void) | undefined;
   onSort?: ((direction: SortDirection) => void) | undefined;
@@ -66,6 +69,7 @@ export interface ColumnMenuActions {
 export function ColumnMenu({ label, actions }: { label: string; actions: ColumnMenuActions }) {
   const {
     onEditField,
+    onFieldAccess,
     onReplaceAssignee,
     onSort,
     onFilter,
@@ -82,7 +86,7 @@ export function ColumnMenu({ label, actions }: { label: string; actions: ColumnM
     onDelete,
   } = actions;
 
-  const own = Boolean(onEditField || onReplaceAssignee);
+  const own = Boolean(onEditField || onFieldAccess || onReplaceAssignee);
   const view = Boolean(onSort || onFilter || onGroup);
   const layout = Boolean((onAdd && addable.length > 0) || onMove || onPin || onHide);
   if (!own && !view && !layout && !onAddAutomation && !onDelete) return null;
@@ -100,6 +104,12 @@ export function ColumnMenu({ label, actions }: { label: string; actions: ColumnM
           <DropdownMenuItem onSelect={onEditField}>
             <Pencil />
             Edit field
+          </DropdownMenuItem>
+        )}
+        {onFieldAccess && (
+          <DropdownMenuItem onSelect={onFieldAccess}>
+            <ShieldCheck />
+            Field access and permissions
           </DropdownMenuItem>
         )}
         {onReplaceAssignee && (
