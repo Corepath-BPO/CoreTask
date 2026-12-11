@@ -12,6 +12,12 @@ export interface AuthUser {
    * shows the gate once it passes — the API enforces it either way.
    */
   emailVerificationDueAt: string | null;
+  /**
+   * The deadline had passed when the server wrote this, by the server's clock.
+   * The client shows the gate on this alone, so a device whose clock runs
+   * behind does not open an app the API is already refusing.
+   */
+  emailVerificationOverdue?: boolean;
   /** False for an account that signs in only with Google, Microsoft or SAML. */
   hasPassword: boolean;
   twoFactorEnabled: boolean;

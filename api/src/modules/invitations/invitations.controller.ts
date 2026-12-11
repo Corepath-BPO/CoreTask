@@ -24,7 +24,10 @@ import {
 } from '../../common/decorators/api-envelope.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
-import { RequireVerifiedEmail } from '../../common/decorators/email-verification.decorator';
+import {
+  AllowUnverifiedEmail,
+  RequireVerifiedEmail,
+} from '../../common/decorators/email-verification.decorator';
 import { SessionOnly } from '../../common/decorators/session-only.decorator';
 import {
   CurrentWorkspace,
@@ -135,7 +138,10 @@ export class InvitationsController {
     return this.invitations.preview(token);
   }
 
+  // Open past the confirmation deadline: following the mailed link is itself
+  // the proof, and it is how an invited person with a new account gets in.
   @Post(':token/accept')
+  @AllowUnverifiedEmail()
   @SessionOnly()
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)

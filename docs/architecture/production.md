@@ -163,6 +163,11 @@ invitation, or an address in `SIGNUP_ALLOWED_EMAILS`, may create an account.
 The first owner is let in through that list; everyone after is invited from
 the app. `open` lets anyone register and create their own workspace.
 
+`EMAIL_VERIFICATION_GRACE_DAYS=0` means a new account sees only "Confirm your
+e-mail address" until the link in its confirmation e-mail is followed, and the
+API refuses it everything else. Accepting an invitation counts as confirming,
+as does a first sign-in with Google or Microsoft.
+
 ## After the first deploy
 
 These point at the public addresses, so they wait for them:
