@@ -552,18 +552,22 @@ describe('Asana write-back (e2e)', () => {
     it('leaves Asana alone when the task was restored before the send, or its project does not send', async () => {
       const scope = await setupScope();
       const taskId = await importedTask(scope);
-      const quiet = await importedTask(scope, 'Archived before sending was on');
       const { sender, writer } = worker();
+      const archive = () =>
+        as(scope.owner).delete(`/workspaces/${scope.workspaceId}/tasks/${taskId}`).expect(200);
+      const restore = () =>
+        as(scope.owner)
+          .post(`/workspaces/${scope.workspaceId}/tasks/${taskId}/restore`)
+          .expect(200);
 
       // Not sending yet: nothing is recorded, so switching on later deletes nothing.
-      await as(scope.owner).delete(`/workspaces/${scope.workspaceId}/tasks/${quiet}`).expect(200);
-      expect(await changesOf(quiet)).toEqual([]);
+      await archive();
+      expect(await changesOf(taskId)).toEqual([]);
+      await restore();
 
       await switchOn(scope).expect(200);
-      await as(scope.owner).delete(`/workspaces/${scope.workspaceId}/tasks/${taskId}`).expect(200);
-      await as(scope.owner)
-        .post(`/workspaces/${scope.workspaceId}/tasks/${taskId}/restore`)
-        .expect(200);
+      await archive();
+      await restore();
       await context.prisma.asanaWriteBackChange.updateMany({
         data: { nextAttemptAt: new Date(0) },
       });
