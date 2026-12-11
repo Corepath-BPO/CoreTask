@@ -5,7 +5,7 @@ import type { Job, Queue, RepeatOptions } from 'bullmq';
 import { AppConfigService } from '../../config/app-config.service';
 import { AsanaImporter } from '../../modules/asana-import/asana-importer.service';
 import { AsanaLiveSyncService } from '../../modules/asana-import/asana-live-sync.service';
-import { ImportJob, QueueName, type ImportJobData } from '../queue-names';
+import { ImportJob, QueueName, type ImportJobData, type LiveSyncJobData } from '../queue-names';
 
 /**
  * Imports from other tools. One at a time: each is long, reads a whole
@@ -43,12 +43,12 @@ export class ImportProcessor extends WorkerHost implements OnApplicationBootstra
     await this.schedule(ImportJob.ASANA_NIGHTLY_SYNC, { pattern: fullSyncCron, tz: fullSyncTz });
   }
 
-  async process(job: Job<ImportJobData>): Promise<unknown> {
+  async process(job: Job<ImportJobData | LiveSyncJobData | undefined>): Promise<unknown> {
     switch (job.name) {
       case ImportJob.ASANA:
-        return { status: await this.asana.run(job.data.runId) };
+        return { status: await this.asana.run((job.data as ImportJobData).runId) };
       case ImportJob.ASANA_LIVE_SYNC:
-        return this.live.tick();
+        return this.live.tick((job.data ?? {}) as LiveSyncJobData);
       case ImportJob.ASANA_NIGHTLY_SYNC:
         return { workspaces: await this.live.requestNightlyRuns() };
       default:

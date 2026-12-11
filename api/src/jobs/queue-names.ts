@@ -70,6 +70,16 @@ export interface ImportJobData {
   runId: string;
 }
 
+/**
+ * A live sync tick. The scheduled one carries nothing and reads every
+ * project; one an Asana webhook asked for names the workspace and the
+ * projects that changed, and reads only those.
+ */
+export interface LiveSyncJobData {
+  workspaceId?: string;
+  projectGids?: string[];
+}
+
 export const AsanaWriteBackJob = {
   /** One task's changes that are due, sent to Asana together. */
   SEND: 'asana-write-back-send',

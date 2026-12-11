@@ -174,8 +174,26 @@ export class AppConfigService {
       liveDefinitionsIntervalMs: this.env.ASANA_LIVE_DEFINITIONS_INTERVAL_MS,
       fullSyncCron: this.env.ASANA_FULL_SYNC_CRON,
       fullSyncTz: this.env.ASANA_FULL_SYNC_TZ,
+      /**
+       * Where Asana sends a project's webhook, less the webhook's id; null
+       * when webhooks are off or this API has no address Asana could call.
+       */
+      webhookTargetBase: this.asanaWebhookTargetBase(),
       enabled: Boolean(this.env.ASANA_ACCESS_TOKEN && this.env.ASANA_WORKSPACE_ID),
     } as const;
+  }
+
+  private asanaWebhookTargetBase(): string | null {
+    if (this.env.ASANA_WEBHOOKS === 'off') return null;
+    let url: URL;
+    try {
+      url = new URL(this.env.API_URL);
+    } catch {
+      return null;
+    }
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' || local) return null;
+    return `${this.env.API_URL.replace(/\/+$/, '')}/api/v1/integrations/asana/webhooks`;
   }
 
   get slack() {

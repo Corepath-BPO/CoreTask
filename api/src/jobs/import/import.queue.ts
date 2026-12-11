@@ -2,7 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
-import { ImportJob, QueueName, type ImportJobData } from '../queue-names';
+import { ImportJob, QueueName, type ImportJobData, type LiveSyncJobData } from '../queue-names';
 
 /**
  * Producer side of imports. One job per run, keyed by the run, so a double
@@ -35,5 +35,27 @@ export class ImportQueue {
       removeOnComplete: { age: 86_400, count: 100 },
       removeOnFail: { age: 7 * 86_400 },
     });
+  }
+
+  /**
+   * A live sync tick for one project, now: an Asana webhook said it changed.
+   *
+   * Keyed by the project, so a burst of deliveries is one read. A delivery
+   * that arrives while that read is already running may be about something
+   * the read has passed, so one more is queued behind it, a moment later.
+   */
+  async wakeLiveSync(workspaceId: string, projectGid: string): Promise<void> {
+    const data: LiveSyncJobData = { workspaceId, projectGids: [projectGid] };
+    const jobId = `asana-live-wake-${workspaceId}-${projectGid}`;
+    const opts = { attempts: 1, removeOnComplete: true, removeOnFail: true };
+
+    const job = await this.queue.add(ImportJob.ASANA_LIVE_SYNC, data, { ...opts, jobId });
+    if ((await job.getState()) === 'active') {
+      await this.queue.add(ImportJob.ASANA_LIVE_SYNC, data, {
+        ...opts,
+        jobId: `${jobId}-again`,
+        delay: 1_500,
+      });
+    }
   }
 }
