@@ -1,0 +1,14 @@
+# Installs the newest CoreTask release when there is one, and rolls back a
+# release that fails. Started by coretask-release.timer; see
+# docs/architecture/production.md.
+[Unit]
+Description=CoreTask: check for a new release
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/coretask-release check
+# A first image pull plus migrations on a slow link.
+TimeoutStartSec=30min

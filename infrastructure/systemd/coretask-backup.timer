@@ -1,0 +1,10 @@
+[Unit]
+Description=CoreTask: back up the database every night
+
+[Timer]
+# 08:15 UTC is the small hours in Texas.
+OnCalendar=*-*-* 08:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
