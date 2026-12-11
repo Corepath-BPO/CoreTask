@@ -312,6 +312,7 @@ model User {
   activityLogs               ActivityLog[]
   notifications              Notification[]
   createdFields              CustomField[]            @relation("CustomFieldCreatedBy")
+  customFieldMemberships     CustomFieldMember[]      @relation("CustomFieldMembers")
   updatedFieldValues         TaskCustomFieldValue[]   @relation("CustomFieldValueUpdatedBy")
   ownedViews                 ProjectView[]            @relation("ProjectViewOwner")
   createdViews               ProjectView[]            @relation("ProjectViewCreatedBy")
@@ -2298,27 +2299,71 @@ enum CustomFieldType {
 /// the migration to merge or rename them; both lose information. Duplicates are
 /// allowed and the field picker warns before creating one.
 model CustomField {
-  id          String          @id @default(uuid(7)) @db.Uuid
-  workspaceId String          @db.Uuid
-  name        String          @db.VarChar(80)
+  id          String            @id @default(uuid(7)) @db.Uuid
+  workspaceId String            @db.Uuid
+  name        String            @db.VarChar(80)
   description String?
   type        CustomFieldType
-  isArchived  Boolean         @default(false)
+  isArchived  Boolean           @default(false)
   /// Type-specific configuration. Validated per type in the service rather than
   /// trusted as arbitrary JSON.
-  settings    Json            @default("{}")
-  createdById String?         @db.Uuid
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  settings    Json              @default("{}")
+  /// Asana's field access: who may change the field itself. MANAGERS, the
+  /// default, is any workspace manager or above; MEMBERS is only the people in
+  /// `members`, by their level. Workspace admins may always change it.
+  access      CustomFieldAccess @default(MANAGERS)
+  createdById String?           @db.Uuid
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
 
   workspace Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   createdBy User?                  @relation("CustomFieldCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   options   CustomFieldOption[]
   values    TaskCustomFieldValue[]
   projects  ProjectCustomField[]
+  members   CustomFieldMember[]
 
   @@index([workspaceId, name])
   @@map("custom_fields")
+}
+
+/// Who may change a field whose access is MEMBERS, and how far.
+model CustomFieldMember {
+  customFieldId String                 @db.Uuid
+  userId        String                 @db.Uuid
+  level         CustomFieldMemberLevel
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  customField CustomField @relation(fields: [customFieldId], references: [id], onDelete: Cascade)
+  user        User        @relation("CustomFieldMembers", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([customFieldId, userId])
+  @@index([userId])
+  @@map("custom_field_members")
+}
+
+/// Who may change a field: renaming it, its options, archiving it.
+enum CustomFieldAccess {
+  /// Any workspace manager or above, as before field access existed.
+  MANAGERS
+  /// Only the field's own members, by level.
+  MEMBERS
+}
+
+enum CustomFieldMemberLevel {
+  /// Everything: name, description, settings, options, archive, and access.
+  ADMIN
+  /// The options and settings, not the name or who has access.
+  EDITOR
+}
+
+/// Who may set a field's values on a project's tasks.
+enum FieldValueEditing {
+  /// Anyone who may edit the task: project admins and editors.
+  EDITORS
+  /// Project admins, and workspace admins.
+  ADMINS
 }
 
 /// Which projects use a workspace field, and how it behaves on each.
@@ -2327,17 +2372,20 @@ model CustomField {
 /// can be the second column on one project and the tenth on another, and
 /// required on one without being required everywhere it appears.
 model ProjectCustomField {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  projectId      String   @db.Uuid
-  customFieldId  String   @db.Uuid
-  position       Float    @default(0)
-  isRequired     Boolean  @default(false)
+  id             String            @id @default(uuid(7)) @db.Uuid
+  projectId      String            @db.Uuid
+  customFieldId  String            @db.Uuid
+  position       Float             @default(0)
+  isRequired     Boolean           @default(false)
   /// Asana's "notify task collaborators when this field changes". Per project,
   /// like `isRequired`: whether a change is worth an inbox line is each
   /// project's decision.
-  notifyOnChange Boolean  @default(false)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  notifyOnChange Boolean           @default(false)
+  /// Asana's restriction on a field's values in a project: who may set them
+  /// on its tasks. People only; rules, forms and imports still write them.
+  valueEditing   FieldValueEditing @default(EDITORS)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
   project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   customField CustomField @relation(fields: [customFieldId], references: [id], onDelete: Cascade)

@@ -1,6 +1,6 @@
-import { CustomFieldType } from '@coretask/contracts';
+import { CustomFieldType, FieldValueEditing } from '@coretask/contracts';
 import type { CustomField, ProjectFieldMetadata, TaskCustomFieldValue } from '@coretask/types';
-import { Check } from 'lucide-react';
+import { Check, Lock } from 'lucide-react';
 
 import { Input } from '@/components/ui/input';
 import {
@@ -63,6 +63,27 @@ export function CustomFieldCell({
   autoOpen?: boolean;
 }) {
   const label = `${field.name} for "${taskTitle}"`;
+
+  // Locked on this project: the value still shows, and says who may change it.
+  if (canEdit && field.permissions?.editValues === false) {
+    const reason =
+      field.valueEditing === FieldValueEditing.ADMINS
+        ? `Only this project’s admins can change “${field.name}”.`
+        : `You can’t change “${field.name}” here.`;
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1" title={reason}>
+        <Lock role="img" aria-label={reason} className="size-3 shrink-0 text-muted-foreground" />
+        <CustomFieldCell
+          field={field}
+          value={value}
+          metadata={metadata}
+          canEdit={false}
+          taskTitle={taskTitle}
+          onSave={onSave}
+        />
+      </span>
+    );
+  }
 
   switch (field.type) {
     case CustomFieldType.CHECKBOX: {

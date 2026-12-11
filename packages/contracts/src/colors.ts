@@ -201,6 +201,29 @@ export const CustomFieldType = {
 export type CustomFieldType = (typeof CustomFieldType)[keyof typeof CustomFieldType];
 export const CUSTOM_FIELD_TYPES = Object.values(CustomFieldType);
 
+/**
+ * Asana's field access: who may change a field itself. MANAGERS is any
+ * workspace manager or above; MEMBERS is only the field's own members.
+ * Workspace admins may always change a field.
+ */
+export const CustomFieldAccess = { MANAGERS: 'MANAGERS', MEMBERS: 'MEMBERS' } as const;
+export type CustomFieldAccess = (typeof CustomFieldAccess)[keyof typeof CustomFieldAccess];
+export const CUSTOM_FIELD_ACCESSES = Object.values(CustomFieldAccess);
+
+/** A field member's level: ADMIN changes everything, EDITOR the options and settings. */
+export const CustomFieldMemberLevel = { ADMIN: 'ADMIN', EDITOR: 'EDITOR' } as const;
+export type CustomFieldMemberLevel =
+  (typeof CustomFieldMemberLevel)[keyof typeof CustomFieldMemberLevel];
+export const CUSTOM_FIELD_MEMBER_LEVELS = Object.values(CustomFieldMemberLevel);
+
+/**
+ * Who may set a field's values on a project's tasks: anyone who may edit
+ * the task (project admins and editors), or project admins only.
+ */
+export const FieldValueEditing = { EDITORS: 'EDITORS', ADMINS: 'ADMINS' } as const;
+export type FieldValueEditing = (typeof FieldValueEditing)[keyof typeof FieldValueEditing];
+export const FIELD_VALUE_EDITINGS = Object.values(FieldValueEditing);
+
 /** Field types that carry `CustomFieldOption` rows. */
 export const SELECT_FIELD_TYPES: readonly CustomFieldType[] = [
   CustomFieldType.SINGLE_SELECT,

@@ -12,6 +12,8 @@ const custom = (overrides: Partial<CustomField>): CustomField => ({
   type: CustomFieldType.NUMBER,
   isRequired: false,
   notifyOnChange: false,
+  valueEditing: 'EDITORS',
+  access: 'MANAGERS',
   isArchived: false,
   position: 1,
   settings: {},

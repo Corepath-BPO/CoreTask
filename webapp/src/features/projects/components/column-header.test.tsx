@@ -70,6 +70,22 @@ describe('a column’s menu', () => {
     ]);
   });
 
+  it('opens field access and permissions for a custom field, even for a viewer', async () => {
+    const user = setupUser();
+    const onFieldAccess = vi.fn();
+    renderHeader({ canEdit: false, onFieldAccess });
+
+    await user.click(screen.getByRole('button', { name: 'Show options for Priority column' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Field access and permissions' }));
+    expect(onFieldAccess).toHaveBeenCalledWith('f-priority');
+
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Show options for Assignee column' }));
+    expect(
+      screen.queryByRole('menuitem', { name: 'Field access and permissions' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('edits, filters, groups and hides through the view', async () => {
     const user = setupUser();
     const props = renderHeader();

@@ -56,6 +56,8 @@ const metadata: ProjectFieldMetadata = {
       type: CustomFieldType.SINGLE_SELECT,
       isRequired: false,
       notifyOnChange: false,
+      valueEditing: 'EDITORS',
+      access: 'MANAGERS',
       isArchived: false,
       position: 1,
       settings: {},

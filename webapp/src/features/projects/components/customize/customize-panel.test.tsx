@@ -75,6 +75,8 @@ const field = (index: number, isArchived = false) =>
     type: CustomFieldType.TEXT,
     isRequired: false,
     notifyOnChange: false,
+    valueEditing: 'EDITORS',
+    access: 'MANAGERS',
     isArchived,
     position: index,
     settings: {},

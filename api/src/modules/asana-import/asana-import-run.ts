@@ -16,6 +16,8 @@ import {
 import { deriveProjectKey } from '@coretask/validation';
 import type { Logger } from '@nestjs/common';
 import {
+  CustomFieldAccess,
+  CustomFieldMemberLevel,
   ImportRunStatus,
   ImportSource,
   Prisma,
@@ -34,6 +36,7 @@ import type {
   AsanaCustomField,
   AsanaCustomFieldSetting,
   AsanaCustomFieldValue,
+  AsanaFieldMembership,
   AsanaMembership,
   AsanaPortfolio,
   AsanaProject,
@@ -119,7 +122,7 @@ export const TASK_FIELDS = [
 ].join(',');
 
 const FIELD_FIELDS =
-  'name,resource_subtype,description,precision,format,currency_code,custom_label,custom_label_position,enum_options.name,enum_options.color,enum_options.enabled';
+  'name,resource_subtype,description,precision,format,currency_code,custom_label,custom_label_position,enum_options.name,enum_options.color,enum_options.enabled,default_access_level';
 const PROJECT_FIELDS =
   'name,archived,color,html_notes,owner,team,privacy_setting,start_on,due_on,completed,completed_at,created_at';
 const TAG_FIELDS = 'name,color';
@@ -857,6 +860,8 @@ export class AsanaImportRun {
       description: field.description || null,
       settings: definition.settings as Prisma.InputJsonValue,
     };
+    // Read before the write below replaces it: did Asana's access change?
+    const before = this.ref('custom_field', field.gid) ? await this.keptField(field.gid) : null;
     const fieldId = await this.upsert(
       'custom_field',
       field.gid,
@@ -895,6 +900,14 @@ export class AsanaImportRun {
       options.set(option.gid, optionId);
     }
 
+    if (!before || before.default_access_level !== field.default_access_level) {
+      try {
+        await this.importFieldAccess(field, fieldId);
+      } catch (error) {
+        this.fail('field_access', { gid: field.gid, name }, error);
+      }
+    }
+
     const saved = {
       id: fieldId,
       type: definition.type,
@@ -903,6 +916,78 @@ export class AsanaImportRun {
     };
     this.fields.set(field.gid, saved);
     return saved;
+  }
+
+  /** The field as the last run kept it, from its ref's snapshot. */
+  private async keptField(gid: string): Promise<Partial<AsanaCustomField> | null> {
+    const ref = await this.prisma.externalRef.findUnique({
+      where: {
+        workspaceId_source_entityType_externalId: {
+          workspaceId: this.workspaceId,
+          source: ImportSource.ASANA,
+          entityType: 'custom_field',
+          externalId: gid,
+        },
+      },
+      select: { snapshot: true },
+    });
+    const snapshot = ref?.snapshot;
+    return snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+      ? (snapshot as Partial<AsanaCustomField>)
+      : null;
+  }
+
+  /**
+   * Asana's field access. A field everyone may change ("admin", Asana's
+   * default) is open to any workspace manager here, as every field was; one
+   * Asana restricts keeps its admins and editors. Read only when Asana's
+   * setting changed, so a choice made in CoreTask is not undone by each run.
+   */
+  private async importFieldAccess(field: AsanaCustomField, fieldId: string): Promise<void> {
+    const level = field.default_access_level;
+    if (!level || level === 'admin') {
+      await this.prisma.customField.update({
+        where: { id: fieldId },
+        data: { access: CustomFieldAccess.MANAGERS },
+      });
+      return;
+    }
+
+    const memberships = await this.asana.list<AsanaFieldMembership>('/memberships', {
+      parent: field.gid,
+      opt_fields: 'access_level,member',
+    });
+    const members = new Map<string, CustomFieldMemberLevel>();
+    for (const membership of memberships) {
+      // A team's access has no counterpart here: its people keep what they had.
+      if (membership.member?.resource_type !== 'user') continue;
+      const memberLevel =
+        membership.access_level === 'admin'
+          ? CustomFieldMemberLevel.ADMIN
+          : membership.access_level === 'editor'
+            ? CustomFieldMemberLevel.EDITOR
+            : null;
+      if (!memberLevel) continue;
+      const person = await this.personOf(membership.member);
+      if (person) members.set(person.id, memberLevel);
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.customField.update({
+        where: { id: fieldId },
+        data: { access: CustomFieldAccess.MEMBERS },
+      }),
+      this.prisma.customFieldMember.deleteMany({ where: { customFieldId: fieldId } }),
+      this.prisma.customFieldMember.createMany({
+        data: [...members].map(([userId, memberLevel]) => ({
+          customFieldId: fieldId,
+          userId,
+          level: memberLevel,
+        })),
+        skipDuplicates: true,
+      }),
+    ]);
+    this.counter('restrictedFields').done += 1;
   }
 
   private async importTags(): Promise<void> {

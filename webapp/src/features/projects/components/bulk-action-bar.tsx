@@ -130,9 +130,13 @@ export function BulkActionBar({
   const noun = hasTicket ? 'items' : count === 1 ? 'task' : 'tasks';
 
   // A formula is worked out, never set; an archived field is not on the
-  // project any more. Neither is something a selection can be given.
+  // project any more; one the project lets only its admins set is not this
+  // person's to set. None is something a selection can be given.
   const settableFields = fields.filter(
-    (field) => !field.isArchived && !isComputedFieldType(field.type),
+    (field) =>
+      !field.isArchived &&
+      !isComputedFieldType(field.type) &&
+      field.permissions?.editValues !== false,
   );
   const fieldsReason =
     taskCount === 0

@@ -1,5 +1,10 @@
-import { COLOR_TOKENS, CUSTOM_FIELD_TYPES } from '@coretask/contracts';
-import { ApiProperty } from '@nestjs/swagger';
+import {
+  COLOR_TOKENS,
+  CUSTOM_FIELD_ACCESSES,
+  CUSTOM_FIELD_TYPES,
+  FIELD_VALUE_EDITINGS,
+} from '@coretask/contracts';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CustomFieldOptionDto {
   @ApiProperty({ format: 'uuid' })
@@ -48,6 +53,33 @@ export class CustomFieldDto {
     description: 'Collaborators are notified when this field’s value changes on a task.',
   })
   notifyOnChange!: boolean;
+
+  @ApiProperty({
+    enum: FIELD_VALUE_EDITINGS,
+    example: 'EDITORS',
+    description: 'Who may set its values on this project’s tasks.',
+  })
+  valueEditing!: string;
+
+  @ApiProperty({
+    enum: CUSTOM_FIELD_ACCESSES,
+    example: 'MANAGERS',
+    description: 'Who may change the field itself: any workspace manager, or only its members.',
+  })
+  access!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'What the asker may do with it: editValues, changeField, changeOptions, changeAccess, setValueEditing.',
+    example: {
+      editValues: true,
+      changeField: false,
+      changeOptions: false,
+      changeAccess: false,
+      setValueEditing: false,
+    },
+  })
+  permissions?: Record<string, boolean>;
 
   @ApiProperty({ example: false })
   isArchived!: boolean;

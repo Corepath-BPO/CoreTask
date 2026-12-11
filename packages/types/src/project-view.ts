@@ -1,5 +1,8 @@
 import type {
+  CustomFieldAccess,
+  CustomFieldMemberLevel,
   CustomFieldType,
+  FieldValueEditing,
   FilterOperator,
   ProjectViewScope,
   ProjectViewType,
@@ -98,6 +101,12 @@ export interface CustomField {
   isRequired: boolean;
   /** Asana's "notify task collaborators when this field changes". Per project. */
   notifyOnChange: boolean;
+  /** Who may set its values on this project's tasks. Per project. */
+  valueEditing: FieldValueEditing;
+  /** Who may change the field itself: any workspace manager, or only its own members. */
+  access: CustomFieldAccess;
+  /** What the person who asked may do with it. Absent where nobody in particular asked. */
+  permissions?: CustomFieldPermissions;
   isArchived: boolean;
   position: number;
   /**
@@ -115,6 +124,20 @@ export interface CustomField {
   options: CustomFieldOption[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** What one person may do with a field on one project. */
+export interface CustomFieldPermissions {
+  /** Set its values on this project's tasks. */
+  editValues: boolean;
+  /** Rename, describe, archive or delete it everywhere. */
+  changeField: boolean;
+  /** Its options and settings. */
+  changeOptions: boolean;
+  /** Who may change it. */
+  changeAccess: boolean;
+  /** Who may set its values here: the project's admins decide. */
+  setValueEditing: boolean;
 }
 
 /** Removing a field from a project: leave it in the library, or delete it everywhere. */
@@ -186,6 +209,23 @@ export interface UpdateCustomFieldPayload {
   notifyOnChange?: boolean;
   isArchived?: boolean;
   position?: number;
+  /** Who may set its values on this project's tasks. A project admin's choice. */
+  valueEditing?: FieldValueEditing;
+}
+
+/** Who may change a field itself, and the asker's part in it. */
+export interface CustomFieldAccessDetail {
+  fieldId: string;
+  name: string;
+  access: CustomFieldAccess;
+  /** Its admins and editors; they count only while `access` is MEMBERS. */
+  members: { user: UserRef; level: CustomFieldMemberLevel }[];
+  canChangeAccess: boolean;
+}
+
+export interface SetCustomFieldAccessPayload {
+  access: CustomFieldAccess;
+  members: { userId: string; level: CustomFieldMemberLevel }[];
 }
 
 export interface SetCustomFieldValuePayload {

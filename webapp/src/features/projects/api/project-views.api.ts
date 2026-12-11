@@ -2,11 +2,13 @@ import { ApiRoutes } from '@coretask/contracts';
 import type {
   CreateProjectViewPayload,
   CustomField,
+  CustomFieldAccessDetail,
   FieldCatalog,
   ProjectFieldMetadata,
   ProjectView,
   RemoveFieldMode,
   RemoveFieldResult,
+  SetCustomFieldAccessPayload,
   Task,
   TaskOtherFieldValue,
   UpdateCustomFieldPayload,
@@ -126,6 +128,20 @@ export const customFieldsApi = {
   ): Promise<CustomField> =>
     apiClient.patch<CustomField>(
       ApiRoutes.customFields.forProjectField(workspaceId, projectId, fieldId),
+      payload,
+    ),
+
+  /** Who may change the field itself, and the asker's part in it. */
+  access: (workspaceId: string, fieldId: string): Promise<CustomFieldAccessDetail> =>
+    apiClient.get<CustomFieldAccessDetail>(ApiRoutes.customFields.access(workspaceId, fieldId)),
+
+  setAccess: (
+    workspaceId: string,
+    fieldId: string,
+    payload: SetCustomFieldAccessPayload,
+  ): Promise<CustomFieldAccessDetail> =>
+    apiClient.put<CustomFieldAccessDetail>(
+      ApiRoutes.customFields.access(workspaceId, fieldId),
       payload,
     ),
 

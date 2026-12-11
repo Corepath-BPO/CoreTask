@@ -72,6 +72,15 @@ export interface AsanaCustomField extends AsanaRef {
   custom_label?: string | null;
   custom_label_position?: 'prefix' | 'suffix' | null;
   enum_options?: AsanaEnumOption[];
+  /** Asana's field access: what everyone may do with it unless named otherwise. */
+  default_access_level?: 'admin' | 'editor' | 'user' | null;
+}
+
+/** One person's or team's access to a field, as `GET /memberships?parent=` lists it. */
+export interface AsanaFieldMembership {
+  gid: string;
+  access_level?: string | null;
+  member?: (AsanaRef & { resource_type?: string }) | null;
 }
 
 /** One field's value on one task, as `custom_fields` on a task carries it. */

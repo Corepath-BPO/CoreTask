@@ -19,6 +19,8 @@ const storedField = (overrides: Partial<CustomField> = {}): CustomField => ({
   type: CustomFieldType.SINGLE_SELECT,
   isRequired: false,
   notifyOnChange: true,
+  valueEditing: 'EDITORS',
+  access: 'MANAGERS',
   isArchived: false,
   position: 1,
   settings: {},

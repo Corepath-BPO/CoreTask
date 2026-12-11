@@ -69,6 +69,7 @@ export function ColumnHeaderTable({
   widths,
   titleMinWidth,
   onEditField,
+  onFieldAccess,
   onSort,
   onFilter,
   onGroup,
@@ -90,6 +91,8 @@ export function ColumnHeaderTable({
   titleMinWidth?: number | undefined;
   /** Opens the edit dialog for a custom field's column. */
   onEditField?: ((fieldId: string) => void) | undefined;
+  /** Opens "Field access and permissions" for a custom field's column. */
+  onFieldAccess?: ((fieldId: string) => void) | undefined;
   /** The view's own settings, read by a column: absent where the view cannot change. */
   onSort?: ((field: string, direction: SortDirection) => void) | undefined;
   onFilter?: ((field: string) => void) | undefined;
@@ -142,6 +145,9 @@ export function ColumnHeaderTable({
         canEdit && onEditField && field.startsWith('custom:')
           ? () => onEditField(field.slice('custom:'.length))
           : undefined,
+      // Shown to everyone: it says who may change the field, and each part
+      // can be saved only by whoever may.
+      onFieldAccess: customId && onFieldAccess ? () => onFieldAccess(customId) : undefined,
       onReplaceAssignee: canEdit && field === SystemField.ASSIGNEE ? onReplaceAssignee : undefined,
       onSort: queryable?.isSortable && onSort ? (direction) => onSort(field, direction) : undefined,
       onFilter: !isTitle && queryable?.isFilterable && onFilter ? () => onFilter(field) : undefined,

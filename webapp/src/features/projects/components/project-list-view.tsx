@@ -133,6 +133,7 @@ import {
 } from './cells/system-cells';
 
 import { EditCustomFieldDialog } from './field-picker/edit-custom-field-dialog';
+import { FieldAccessDialog } from './field-picker/field-access-dialog';
 import { RemoveFieldDialog } from './field-picker/remove-field-dialog';
 import { ReplaceAssigneeDialog } from './replace-assignee-dialog';
 import { FieldPickerPopover } from './field-picker/field-picker-popover';
@@ -340,9 +341,12 @@ export function ProjectListView({
   const [addingSection, setAddingSection] = useState(false);
   /** The custom field whose edit dialog is open, by id. */
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
+  /** The custom field whose "Field access and permissions" is open, by id. */
+  const [accessFieldId, setAccessFieldId] = useState<string | null>(null);
   const { data: project } = useProject(workspaceId, projectId);
 
   const editingField = metadata?.customFields.find((field) => field.id === editingFieldId);
+  const accessField = metadata?.customFields.find((field) => field.id === accessFieldId);
 
   // `TASK` until the project loads, which is what it was before this existed.
   const defaultType: CreatableWorkItemType = project?.defaultWorkItemType ?? 'TASK';
@@ -981,6 +985,7 @@ export function ProjectListView({
                   onChange={onColumnsChange}
                   titleMinWidth={titleMinWidth}
                   onEditField={canEdit ? setEditingFieldId : undefined}
+                  onFieldAccess={setAccessFieldId}
                   onSort={
                     onSettingsChange
                       ? (field, direction) => onSettingsChange({ sorts: [{ field, direction }] })
@@ -1323,6 +1328,16 @@ export function ProjectListView({
           projectId={projectId}
           field={editingField}
           onOpenChange={(open) => !open && setEditingFieldId(null)}
+        />
+      )}
+
+      {accessField && (
+        <FieldAccessDialog
+          workspaceId={workspaceId}
+          projectId={projectId}
+          field={accessField}
+          people={metadata?.members ?? []}
+          onOpenChange={(open) => !open && setAccessFieldId(null)}
         />
       )}
 
