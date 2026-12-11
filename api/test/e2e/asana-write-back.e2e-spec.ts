@@ -464,6 +464,8 @@ describe('Asana write-back (e2e)', () => {
       expect(writer.createTask).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'Made in CoreTask',
+          // Asana refuses `memberships` without the workspace beside it.
+          workspace: '1000',
           memberships: [{ project: 'p-1', section: 's-1' }],
           completed: false,
         }),

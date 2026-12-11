@@ -338,7 +338,14 @@ export class AsanaWriteBackSender {
       ? await this.writer.createSubtask(parentGid, data, TASK_FIELDS)
       : await this.writer.createTask(
           sectionGid
-            ? { ...data, memberships: [{ project: projectGid!, section: sectionGid }] }
+            ? {
+                ...data,
+                // Asana takes `memberships` only beside the workspace: without
+                // `projects` or a parent it has no other way to know it, and
+                // refuses the task ("specify one of workspace, parent, projects").
+                workspace: this.config.asana.workspaceGid!,
+                memberships: [{ project: projectGid!, section: sectionGid }],
+              }
             : { ...data, projects: [projectGid!] },
           TASK_FIELDS,
         );
