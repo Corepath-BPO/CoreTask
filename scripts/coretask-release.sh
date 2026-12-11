@@ -110,15 +110,27 @@ install_bundle() {
   image="$REGISTRY/coretask-deploy:$version"
   staging="$HOME_DIR/app.incoming"
 
-  "$DOCKER" pull --quiet "$image" >/dev/null
+  # Every step is checked by hand: callers test this function's result, and
+  # bash turns `set -e` off inside a function called that way. Without the
+  # checks, a release that cannot be pulled went on to move the running
+  # release's files away.
+  "$DOCKER" pull --quiet "$image" >/dev/null || return 1
   rm -rf "$staging"
-  container=$("$DOCKER" create "$image")
-  "$DOCKER" cp "$container:/bundle" "$staging" >/dev/null
-  "$DOCKER" rm "$container" >/dev/null
+  container=$("$DOCKER" create "$image") || return 1
+  "$DOCKER" cp "$container:/bundle" "$staging" >/dev/null || {
+    "$DOCKER" rm "$container" >/dev/null 2>&1
+    return 1
+  }
+  "$DOCKER" rm "$container" >/dev/null || true
+  [ -f "$staging/docker-compose.deploy.yml" ] || return 1
 
   rm -rf "$HOME_DIR/app.outgoing"
-  if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "$HOME_DIR/app.outgoing"; fi
-  mv "$staging" "$APP_DIR"
+  if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "$HOME_DIR/app.outgoing" || return 1; fi
+  mv "$staging" "$APP_DIR" || {
+    # Put the running release's files back rather than leave nothing.
+    [ -d "$HOME_DIR/app.outgoing" ] && mv "$HOME_DIR/app.outgoing" "$APP_DIR"
+    return 1
+  }
   rm -rf "$HOME_DIR/app.outgoing"
   chmod +x "$APP_DIR"/scripts/*
 }
