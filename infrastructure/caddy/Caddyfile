@@ -1,0 +1,42 @@
+# =============================================================================
+# CoreTask — production ingress
+# =============================================================================
+# One public door for the whole stack: Caddy answers on 80 and 443, obtains and
+# renews a Let's Encrypt certificate for each hostname, and forwards to the
+# containers by name on the compose network. Nothing else publishes a port.
+#
+# The hostnames default to the coretask.org layout in .env.example; set
+# SITE_DOMAIN / APP_DOMAIN / API_DOMAIN to serve the stack somewhere else.
+#
+# A certificate is issued only once the hostname's DNS record points at this
+# server. Until then Caddy keeps retrying, and the other hostnames still work.
+# =============================================================================
+
+{
+	email {$ACME_EMAIL}
+}
+
+# Marketing site.
+{$SITE_DOMAIN:coretask.org} {
+	encode zstd gzip
+	reverse_proxy coretask-website:8080
+}
+
+www.{$SITE_DOMAIN:coretask.org} {
+	redir https://{$SITE_DOMAIN:coretask.org}{uri} permanent
+}
+
+# The app. nginx inside the image already sets caching and the SPA fallback.
+{$APP_DOMAIN:app.coretask.org} {
+	encode zstd gzip
+	reverse_proxy coretask-webapp:8080
+}
+
+# REST, the Socket.IO gateway, and the OAuth / SSO / Slack callbacks. Caddy
+# upgrades WebSocket connections on its own. The API trusts exactly one proxy
+# (`trust proxy 1` in create-app.ts), which is this one, so the rate limiter
+# sees each visitor's own address.
+{$API_DOMAIN:api.coretask.org} {
+	encode zstd gzip
+	reverse_proxy coretask-api:3000
+}

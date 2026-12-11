@@ -1,0 +1,10 @@
+# Nightly PostgreSQL dump; see scripts/backup-postgres.sh.
+[Unit]
+Description=CoreTask: back up the database
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/opt/coretask/app/scripts/backup-postgres.sh
+
+[Service]
+Type=oneshot
+ExecStart=/opt/coretask/app/scripts/backup-postgres.sh

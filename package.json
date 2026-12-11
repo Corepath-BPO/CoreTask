@@ -35,7 +35,7 @@
     "db:seed": "pnpm --filter @coretask/api db:seed",
     "db:studio": "pnpm --filter @coretask/api db:studio",
     "db:reset": "pnpm --filter @coretask/api db:reset",
-    "compose:validate": "docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet && docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet",
+    "compose:validate": "docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet && docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet && docker compose --env-file .env.production.example --env-file infrastructure/deploy/validate.env -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.deploy.yml config --quiet",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {

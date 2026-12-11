@@ -1,0 +1,100 @@
+# =============================================================================
+# CoreTask — deployment overlay (one server, TLS included)
+# =============================================================================
+# Not run by hand: scripts/coretask-release.sh on the server stacks this on the
+# base and prod files, with IMAGE_TAG set to the release it is installing. See
+# docs/architecture/production.md.
+#
+# docker-compose.prod.yml is the production *shape*; this file is what turns it
+# into a deployment on a single server:
+#   - images pulled from the registry instead of built,
+#   - an ingress (Caddy) that owns 80/443 and the certificates,
+#   - no other published port — the prod overlay's 8080/8081 would otherwise be
+#     open to the internet in plain HTTP,
+#   - every setting the API validates, not only the ones the base file names,
+#   - a database password that has to be set.
+# =============================================================================
+
+services:
+  coretask-postgres:
+    environment:
+      # The base file falls back to the development password, which is in this
+      # repository for anyone to read.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
+
+  # Images come from the registry, by release version; nothing is built on the
+  # server, so the prod overlay's build sections are dropped.
+  #
+  # The base file passes the API a fixed list of variables. Settings added
+  # since — sign-in apps, the webhook encryption key, queue tuning — are not on
+  # it, so the whole env file is handed over as well. `environment:` still
+  # wins, which keeps DATABASE_URL and REDIS_HOST on the compose-network names.
+  # `required: false` only so `pnpm compose:validate` works on a machine with no
+  # such file; coretask-release.sh refuses to run without it.
+  coretask-api:
+    build: !reset null
+    image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/coretask-api:${IMAGE_TAG:?IMAGE_TAG is required}
+    env_file:
+      - path: ${CORETASK_ENV_FILE:-.env.production}
+        required: false
+
+  coretask-worker:
+    build: !reset null
+    image: ${IMAGE_REGISTRY}/coretask-api:${IMAGE_TAG}
+    env_file:
+      - path: ${CORETASK_ENV_FILE:-.env.production}
+        required: false
+
+  coretask-webapp:
+    build: !reset null
+    image: ${IMAGE_REGISTRY}/coretask-webapp:${IMAGE_TAG}
+    ports: !reset []
+
+  coretask-website:
+    build: !reset null
+    image: ${IMAGE_REGISTRY}/coretask-website:${IMAGE_TAG}
+    ports: !reset []
+
+  coretask-ingress:
+    image: caddy:2.11-alpine
+    container_name: coretask-ingress
+    restart: unless-stopped
+    depends_on:
+      - coretask-api
+      - coretask-webapp
+      - coretask-website
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:-hello@coretask.org}
+      SITE_DOMAIN: ${SITE_DOMAIN:-coretask.org}
+      APP_DOMAIN: ${APP_DOMAIN:-app.coretask.org}
+      API_DOMAIN: ${API_DOMAIN:-api.coretask.org}
+    ports:
+      - "80:80"
+      - "443:443"
+      # HTTP/3.
+      - "443:443/udp"
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and their account key. Losing this volume means asking
+      # Let's Encrypt for everything again, and it rate-limits that.
+      - coretask-ingress-data:/data
+      - coretask-ingress-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    networks: [coretask]
+
+volumes:
+  coretask-ingress-data:
+    name: coretask-ingress-data
+  coretask-ingress-config:
+    name: coretask-ingress-config
