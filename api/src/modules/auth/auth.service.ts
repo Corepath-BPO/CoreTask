@@ -20,6 +20,7 @@ import type { User } from '@prisma/client';
 import { AppException } from '../../common/exceptions/app.exception';
 import { PrismaService } from '../../database/prisma.service';
 import { EmailQueue } from '../../jobs/email/email.queue';
+import { SignupPolicyService } from '../users/signup-policy.service';
 import { UsersService } from '../users/users.service';
 
 import type { LoginDto, RegisterDto } from './dto/auth.dto';
@@ -44,10 +45,15 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly emailQueue: EmailQueue,
     private readonly twoFactor: TwoFactorService,
+    private readonly signup: SignupPolicyService,
   ) {}
 
   async register(dto: RegisterDto, context: SessionContext): Promise<AuthResult> {
     const email = UsersService.normalizeEmail(dto.email);
+
+    // Before the look-up below, so that on an invite-only server the form
+    // cannot be used to find out which addresses already have an account.
+    await this.signup.assertMaySignUp(email);
 
     if (await this.users.findByEmail(email)) {
       throw AppException.conflict('EMAIL_ALREADY_REGISTERED');

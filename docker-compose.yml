@@ -161,6 +161,10 @@ services:
       RATE_LIMIT_TTL: ${RATE_LIMIT_TTL:-60}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
       AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-10}
+      # `invite` closes public registration to all but invited addresses and
+      # the ones listed in SIGNUP_ALLOWED_EMAILS.
+      SIGNUP_MODE: ${SIGNUP_MODE:-open}
+      SIGNUP_ALLOWED_EMAILS: ${SIGNUP_ALLOWED_EMAILS:-}
       STORAGE_ENDPOINT: http://coretask-storage:9000
       # Where a *browser* reaches storage. The value above is a compose-network
       # hostname that no client can resolve, and a presigned URL is signed for

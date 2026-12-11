@@ -312,7 +312,12 @@ describe('Single sign-on (e2e)', () => {
   describe('Google and Microsoft', () => {
     it('says which providers are offered', async () => {
       const response = await request(server()).get(url('/auth/sso/providers')).expect(200);
-      expect(response.body.data).toEqual({ google: true, microsoft: true, saml: true });
+      expect(response.body.data).toEqual({
+        google: true,
+        microsoft: true,
+        saml: true,
+        signupMode: 'open',
+      });
     });
 
     it('starts with PKCE, a state and a nonce, kept in an HTTP-only cookie on the SSO path', async () => {
@@ -384,6 +389,82 @@ describe('Single sign-on (e2e)', () => {
       expect(sessions.body.data[0].method).toBe(SignInMethod.GOOGLE);
       // The code went to the token endpoint once, with the verifier.
       expect(tokenCalls).toHaveLength(1);
+    });
+
+    describe('on an invite-only server', () => {
+      let signup: jest.SpyInstance;
+
+      const inviteOnly = (allowedEmails: string[] = []) => {
+        signup = jest
+          .spyOn(config, 'signup', 'get')
+          .mockReturnValue({ mode: 'invite', allowedEmails });
+      };
+
+      // Restored one by one: `restoreAllMocks` would undo the DNS stand-in too.
+      afterEach(() => signup?.mockRestore());
+
+      it('tells the sign-in page before anyone signs in', async () => {
+        inviteOnly();
+        const response = await request(server()).get(url('/auth/sso/providers')).expect(200);
+        expect(response.body.data.signupMode).toBe('invite');
+      });
+
+      it('makes no account for a stranger’s first sign-in, and says sign-up is closed', async () => {
+        inviteOnly();
+        const claims = googleClaims();
+        const response = await signInWith('google', claims);
+
+        expect(response.headers['location']).toBe(web('/login?ssoError=SIGNUP_CLOSED'));
+        expect(cookieFrom(response, REFRESH_TOKEN_COOKIE)).toBeNull();
+        expect(await context.prisma.user.count()).toBe(0);
+        expect(await context.prisma.userIdentity.count()).toBe(0);
+      });
+
+      it('makes one for a listed address, and for an invited one', async () => {
+        const owner = await registerUser('Olive Owner');
+        await confirmEmail(context, owner.userId);
+        const workspace = await request(server())
+          .post(url('/workspaces'))
+          .set(as(owner))
+          .send({ name: 'Acme Product' })
+          .expect(201);
+        const workspaceId = workspace.body.data.id as string;
+        const invited = uniqueEmail('invited');
+        await request(server())
+          .post(url(`/workspaces/${workspaceId}/invitations`))
+          .set(as(owner))
+          .send({ email: invited, role: WorkspaceRole.MEMBER })
+          .expect(201);
+
+        const listed = uniqueEmail('listed');
+        inviteOnly([listed]);
+
+        const first = await sessionFrom(
+          await signInWith('google', googleClaims({ email: listed.toUpperCase() })),
+        );
+        expect(first.user.email).toBe(listed);
+        const second = await sessionFrom(
+          await signInWith('microsoft', microsoftClaims({ email: invited, xms_edov: true })),
+        );
+        expect(second.user.email).toBe(invited);
+      });
+
+      it('still signs in someone who already has an account', async () => {
+        const claims = googleClaims();
+        const first = await sessionFrom(await signInWith('google', claims));
+        const ada = await registerUser('Ada Address');
+        await confirmEmail(context, ada.userId);
+
+        inviteOnly();
+        const again = await sessionFrom(await signInWith('google', claims));
+        expect(again.user.id).toBe(first.user.id);
+
+        // And by address, for an account that has not connected the provider yet.
+        const byAddress = await sessionFrom(
+          await signInWith('google', googleClaims({ email: ada.email })),
+        );
+        expect(byAddress.user.id).toBe(ada.userId);
+      });
     });
 
     it('signs the same person in again by subject, even after their address changed', async () => {

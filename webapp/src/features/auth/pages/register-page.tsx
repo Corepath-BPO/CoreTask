@@ -11,9 +11,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api/api-error';
 
+import { InviteOnlyNotice } from '../components/invite-only-notice';
 import { PasswordInput } from '../components/password-input';
 import { SsoOptions } from '../components/sso-options';
 import { useAuth } from '../hooks/use-auth';
+import { useSignupMode } from '../hooks/use-signup-mode';
+import { arrivedFromInvitation } from '../lib/signup';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -30,6 +33,14 @@ export function RegisterPage() {
    */
   const search: Partial<{ redirect: string; email: string }> = useSearch({ strict: false });
   const invitedEmail = search.email ?? '';
+
+  /*
+   * On an invite-only server this page says so to anyone who just turns up.
+   * The form stays underneath: an invited person may arrive without their
+   * link, and an address the operator has listed has no link at all. Someone
+   * who came from an invitation is told nothing — they are who it is open to.
+   */
+  const inviteOnly = useSignupMode() === 'invite' && !arrivedFromInvitation(search);
 
   const {
     register,
@@ -56,8 +67,14 @@ export function RegisterPage() {
     await navigate({ to: search.redirect ?? '/', replace: true });
   });
 
-  const submitError =
-    registerUser.error instanceof ApiError
+  // The API has the last word: whatever this page believed, a refusal for
+  // being uninvited reads as the notice, not as a red error.
+  const refused =
+    registerUser.error instanceof ApiError && registerUser.error.code === 'SIGNUP_CLOSED';
+
+  const submitError = refused
+    ? null
+    : registerUser.error instanceof ApiError
       ? registerUser.error.message
       : registerUser.error
         ? 'Something went wrong. Please try again.'
@@ -70,9 +87,13 @@ export function RegisterPage() {
       <div className="space-y-1.5">
         <h1 className="text-2xl font-semibold tracking-tight">Create your account</h1>
         <p className="text-sm text-muted-foreground">
-          Start organising work in minutes. No credit card required.
+          {inviteOnly
+            ? 'If you have been invited, sign up with the address your invitation was sent to.'
+            : 'Start organising work in minutes. No credit card required.'}
         </p>
       </div>
+
+      {inviteOnly || refused ? <InviteOnlyNotice /> : null}
 
       <SsoOptions redirect={search.redirect} />
 

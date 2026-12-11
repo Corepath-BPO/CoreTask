@@ -32,6 +32,12 @@ process.env['JWT_REFRESH_EXPIRES_IN'] ??= '30d';
 // and that is precisely the one this process cannot reach.
 process.env['STORAGE_PUBLIC_ENDPOINT'] = process.env['STORAGE_ENDPOINT'] ?? '';
 
+// Assigned, not defaulted: the suites register people freely, whatever a
+// developer's own .env says about who may sign up. The cases about an
+// invite-only server stand in for the setting themselves.
+process.env['SIGNUP_MODE'] = 'open';
+process.env['SIGNUP_ALLOWED_EMAILS'] = '';
+
 process.env['RATE_LIMIT_MAX'] = '100000';
 process.env['AUTH_RATE_LIMIT_MAX'] = '100000';
 

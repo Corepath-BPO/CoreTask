@@ -14,6 +14,7 @@ import { AppConfigService } from '../../config/app-config.service';
 import { PrismaService } from '../../database/prisma.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { SecurityNotices } from '../auth/security-notices';
+import { SignupPolicyService } from '../users/signup-policy.service';
 import { UsersService } from '../users/users.service';
 import { WorkspaceMembersService } from '../workspace-members/workspace-members.service';
 
@@ -64,6 +65,7 @@ export class SsoAccountsService {
     private readonly members: WorkspaceMembersService,
     private readonly activity: ActivityLogsService,
     private readonly notices: SecurityNotices,
+    private readonly signup: SignupPolicyService,
   ) {}
 
   providers(): SsoProviders {
@@ -71,6 +73,7 @@ export class SsoAccountsService {
       google: this.config.sso.google.enabled,
       microsoft: this.config.sso.microsoft.enabled,
       saml: true,
+      signupMode: this.signup.mode,
     };
   }
 
@@ -78,8 +81,9 @@ export class SsoAccountsService {
    * Signing in with Google or Microsoft. The account the subject is
    * connected to; else the account with the vouched-for address — once that
    * account has confirmed it, or when nobody can sign in to it yet — which it
-   * is connected to now; else a new account. An address the provider does not
-   * vouch for opens nothing.
+   * is connected to now; else a new account — which an invite-only server
+   * makes only for an invited or listed address. An address the provider does
+   * not vouch for opens nothing.
    */
   async signInWithSocial(
     name: SocialSsoProvider,
@@ -113,6 +117,9 @@ export class SsoAccountsService {
         );
         return user;
       }
+
+      // Nobody has this address: a first sign-in is a sign-up.
+      await this.signup.assertMaySignUp(identity.email);
 
       const user = await this.prisma.$transaction(async (tx) => {
         const created = await this.users.create(

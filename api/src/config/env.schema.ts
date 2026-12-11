@@ -1,3 +1,4 @@
+import { SIGNUP_MODES } from '@coretask/contracts';
 import { z } from 'zod';
 
 /**
@@ -110,6 +111,37 @@ export const envSchema = z
      * from the start, whatever this says.
      */
     EMAIL_VERIFICATION_GRACE_DAYS: z.coerce.number().int().min(0).max(365).default(7),
+
+    /**
+     * Who may make a new account. `open`: anyone. `invite`: only an address
+     * with a workspace invitation still waiting, or one listed in
+     * SIGNUP_ALLOWED_EMAILS. People who already have an account sign in as
+     * before either way.
+     */
+    SIGNUP_MODE: z.preprocess(
+      (value) => (typeof value === 'string' ? value.trim().toLowerCase() || undefined : value),
+      z.enum(SIGNUP_MODES).default('open'),
+    ),
+    /**
+     * Addresses that may always register, comma-separated, whatever their
+     * case. How the first owner gets in when SIGNUP_MODE=invite, before there
+     * is a workspace to invite anyone from.
+     */
+    SIGNUP_ALLOWED_EMAILS: z
+      .string()
+      .default('')
+      .transform((value) => [
+        ...new Set(
+          value
+            .split(',')
+            .map((email) => email.trim().toLowerCase())
+            .filter((email) => email.length > 0),
+        ),
+      ])
+      .refine(
+        (emails) => emails.every((email) => z.email().safeParse(email).success),
+        'Must be e-mail addresses separated by commas.',
+      ),
 
     /*
      * "Sign in with Google" and "Sign in with Microsoft": OpenID Connect apps

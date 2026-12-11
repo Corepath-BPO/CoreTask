@@ -68,6 +68,10 @@ export class AuthController {
       'Returns a short-lived access token in the body and sets the rotating refresh token as an HTTP-only cookie.',
   })
   @ApiEnvelopeResponse(AuthSessionDto, { status: 201 })
+  @ApiErrorResponseDoc(
+    403,
+    'SIGNUP_CLOSED: the server is invite-only and the address is not invited',
+  )
   @ApiErrorResponseDoc(409, 'E-mail address already registered')
   @ApiErrorResponseDoc(422, 'Validation failed')
   async register(

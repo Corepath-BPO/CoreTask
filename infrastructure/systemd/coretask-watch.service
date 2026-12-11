@@ -1,0 +1,11 @@
+# Checks the running stack and alerts when something changes; see
+# scripts/coretask-ops.py.
+[Unit]
+Description=CoreTask: health watchdog
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/coretask-ops watch
+TimeoutStartSec=5min

@@ -113,15 +113,55 @@ workspace.
 ## Backups
 
 `coretask-backup.timer` runs `scripts/backup-postgres.sh` every night at 08:15
-UTC: a compressed dump in `/var/backups/coretask`, 14 days kept. Each install
-takes its own dump first, as above.
+UTC, and each install runs it first, as above. It writes a compressed dump to
+`/var/backups/coretask` (14 days kept), then copies it to the files bucket
+under `backups/postgres/` (30 days kept). The copy in the bucket is the one
+that survives losing the server; the app only ever lists `workspaces/`, so it
+never sees it. Uploaded files are in the bucket already and are not part of
+the dump.
 
-Those dumps are on the same disk as the database. They cover a bad migration or
-a mistaken delete, not the loss of the server — keep the provider's server
-backups on as well. Files are in R2 and are not part of the dump.
+Restore into a scratch database first, to see what you have:
 
-Test a restore before relying on it: restore the newest dump into a scratch
-database and count the rows in `users` and `tasks`.
+```bash
+docker exec coretask-postgres sh -c 'createdb -U "$POSTGRES_USER" restore_drill'
+docker exec -i coretask-postgres sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d restore_drill --no-owner' < /var/backups/coretask/<file>
+```
+
+This was done on 2026-12-11 against the first production dump: 106 tables and
+all 88 migrations came back. Repeat it after any change to the backup script.
+
+## Alerts
+
+`scripts/coretask-ops.py` e-mails `ALERT_EMAIL` through the same Microsoft
+Graph application the app sends mail with (and posts to `ALERT_WEBHOOK_URL`,
+if set):
+
+- **A release that fails**, whether it rolled back or not, and a release that
+  was not installed because the database could not be backed up first.
+- **The watchdog**, `coretask-watch.timer`, every five minutes: a container
+  that is not running or not healthy, the public API not answering, the disk
+  over 85%, no backup in 26 hours, a backup that could not be copied off the
+  server. It alerts when the list of problems changes, again when they clear,
+  and every six hours while one stands.
+- **Errors in the logs**: error and fatal lines from the API and the worker in
+  the last five minutes, at most one e-mail every half hour.
+
+```bash
+coretask-ops test     # send a test alert
+coretask-ops watch    # run the checks now
+```
+
+None of that can report the server itself being gone. `.github/workflows/uptime.yml` asks the three public addresses from GitHub every ten minutes and
+opens an issue titled "Production is down" when one stops answering, closing
+it when they are back.
+
+## Who may sign up
+
+`SIGNUP_MODE=invite` closes public registration: only someone with a pending
+invitation, or an address in `SIGNUP_ALLOWED_EMAILS`, may create an account.
+The first owner is let in through that list; everyone after is invited from
+the app. `open` lets anyone register and create their own workspace.
 
 ## After the first deploy
 
@@ -138,6 +178,9 @@ These point at the public addresses, so they wait for them:
 
 ## Not here yet
 
-- Error tracking and uptime alerts. A failed release rolls back and is logged,
-  but nobody is told.
-- A copy of the database dumps off the server.
+- DKIM signing for `coretask.org` (a Microsoft 365 admin enables it in
+  Defender and adds the two `selector*._domainkey` CNAMEs it shows); the DMARC
+  record stays at `p=none` until then.
+- An error tracker with stack traces and grouping. The log alerts say that
+  something failed and what the message was, not where in the code.
+- The browser suite in CI.

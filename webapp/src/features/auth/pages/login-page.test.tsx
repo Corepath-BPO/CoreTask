@@ -2,12 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { renderWithRouter, screen, setupUser, waitFor } from '@/test/test-utils';
 
+import type * as SsoApiModule from '../api/sso.api';
+
 import { LoginPage } from './login-page';
 
 // The network is mocked so these stay unit tests: they assert the form's
 // validation and submission contract, not the API's behaviour. Real request
 // handling is covered by the API e2e suite and the Playwright specs.
 const login = vi.fn();
+// The public answer that says which buttons to show, and who may sign up.
+const providers = vi.fn();
+
+vi.mock('../api/sso.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof SsoApiModule>();
+  return { ssoApi: { ...actual.ssoApi, providers: () => providers() } };
+});
 
 vi.mock('../hooks/use-auth', () => ({
   useAuth: () => ({
@@ -26,6 +35,12 @@ describe('LoginPage', () => {
   beforeEach(() => {
     login.mockReset();
     login.mockResolvedValue(undefined);
+    providers.mockResolvedValue({
+      google: false,
+      microsoft: false,
+      saml: true,
+      signupMode: 'open',
+    });
   });
 
   it('renders the sign-in form', async () => {
@@ -94,9 +109,37 @@ describe('LoginPage', () => {
   it('offers a link to registration', async () => {
     await renderWithRouter(LoginPage, { initialPath: '/login' });
 
+    await waitFor(() => expect(providers).toHaveBeenCalled());
     expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute(
       'href',
       '/register',
     );
+    expect(screen.queryByText(/invite-only/i)).not.toBeInTheDocument();
+  });
+
+  it('still offers it when the server cannot say who may sign up', async () => {
+    providers.mockRejectedValue(new Error('offline'));
+    await renderWithRouter(LoginPage, { initialPath: '/login' });
+
+    await waitFor(() => expect(providers).toHaveBeenCalled());
+    expect(screen.getByRole('link', { name: /create an account/i })).toBeInTheDocument();
+  });
+
+  it('on an invite-only server, offers early access in place of registration', async () => {
+    providers.mockResolvedValue({
+      google: false,
+      microsoft: false,
+      saml: true,
+      signupMode: 'invite',
+    });
+    await renderWithRouter(LoginPage, { initialPath: '/login' });
+
+    expect(await screen.findByText(/coretask is invite-only right now/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: /request early access/i }).getAttribute('href'),
+    ).toMatch(/^mailto:hello@coretask\.org(\?|$)/);
+    expect(screen.queryByRole('link', { name: /create an account/i })).not.toBeInTheDocument();
+    // Signing in is as it was.
+    expect(screen.getByRole('button', { name: /^sign in$/i })).toBeInTheDocument();
   });
 });

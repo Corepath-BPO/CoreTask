@@ -81,6 +81,22 @@ number, symbol. Length carries most of the entropy, so the class requirement is
 kept lenient rather than the classic "must contain a symbol" rule that pushes
 people toward `Password1!`.
 
+#### Invite-only sign-up
+
+`SIGNUP_MODE=open` (the default) lets anyone register. `SIGNUP_MODE=invite`
+makes a new account only for an address that has a workspace invitation still
+waiting — not used, revoked or expired — or that is listed in
+`SIGNUP_ALLOWED_EMAILS` (comma-separated, any case), which is how the first
+owner gets in. Anyone else gets `403 SIGNUP_CLOSED`, and the answer is the same
+whether or not the address already has an account. A first sign-in with Google
+or Microsoft goes through the same gate and ends at `/login?ssoError=SIGNUP_CLOSED`;
+people who already have an account sign in as before. A first sign-in through a
+workspace's own SAML provider, on a domain that workspace has verified, is the
+workspace's doing, like an invitation, and is not gated.
+
+The web app reads the mode before sign-in from the public
+`GET /auth/sso/providers` (`signupMode: "open" | "invite"`).
+
 ### POST /auth/login
 
 `401 INVALID_CREDENTIALS` for both a wrong password and an unknown address, and
@@ -351,23 +367,23 @@ provider, beside a password or instead of one. However they arrive, it ends in
 verification on, a challenge. Setting the providers up:
 [integrations/sso.md](../integrations/sso.md).
 
-| Method         | Path                                                | Auth                  | Purpose                                  |
-| -------------- | --------------------------------------------------- | --------------------- | ---------------------------------------- |
-| GET            | `/auth/sso/providers`                               | none                  | `{ google, microsoft, saml }`            |
-| GET            | `/auth/sso/:provider/start?redirect=`               | none (navigated to)   | Off to Google or Microsoft               |
-| GET            | `/auth/sso/:provider/callback`                      | `coretask_sso` cookie | Where the provider sends the browser     |
-| POST           | `/auth/sso/:provider/link`                          | access token          | `{ url }` to connect it to this account  |
-| GET            | `/auth/sso/saml/start?workspace=` or `?email=`      | none (navigated to)   | Off to the workspace's identity provider |
-| POST           | `/auth/sso/saml/link/:workspaceId`                  | access token, member  | `{ url }` to connect it to this account  |
-| POST           | `/auth/sso/saml/:connectionId/acs`                  | a signed response     | The provider's form post; 303 to finish  |
-| GET            | `/auth/sso/saml/finish?result=`                     | `coretask_sso` cookie | Matches the response to this browser     |
-| GET            | `/auth/sso/saml/:connectionId/metadata`             | none                  | SP metadata; its URL is the entity ID    |
-| GET            | `/auth/sso/identities`                              | access token          | The accounts connected to this one       |
-| DELETE         | `/auth/sso/identities/:identityId`                  | access token          | Disconnect one                           |
-| GET/PUT/DELETE | `/workspaces/:workspaceId/saml`                     | admin or owner        | The workspace's SAML connection          |
-| GET/POST       | `/workspaces/:workspaceId/domains`                  | admin or owner        | Claimed domains and their TXT records    |
-| DELETE         | `/workspaces/:workspaceId/domains/:domainId`        | admin or owner        | Remove a domain                          |
-| POST           | `/workspaces/:workspaceId/domains/:domainId/verify` | admin or owner        | Look the TXT record up now               |
+| Method         | Path                                                | Auth                  | Purpose                                   |
+| -------------- | --------------------------------------------------- | --------------------- | ----------------------------------------- |
+| GET            | `/auth/sso/providers`                               | none                  | `{ google, microsoft, saml, signupMode }` |
+| GET            | `/auth/sso/:provider/start?redirect=`               | none (navigated to)   | Off to Google or Microsoft                |
+| GET            | `/auth/sso/:provider/callback`                      | `coretask_sso` cookie | Where the provider sends the browser      |
+| POST           | `/auth/sso/:provider/link`                          | access token          | `{ url }` to connect it to this account   |
+| GET            | `/auth/sso/saml/start?workspace=` or `?email=`      | none (navigated to)   | Off to the workspace's identity provider  |
+| POST           | `/auth/sso/saml/link/:workspaceId`                  | access token, member  | `{ url }` to connect it to this account   |
+| POST           | `/auth/sso/saml/:connectionId/acs`                  | a signed response     | The provider's form post; 303 to finish   |
+| GET            | `/auth/sso/saml/finish?result=`                     | `coretask_sso` cookie | Matches the response to this browser      |
+| GET            | `/auth/sso/saml/:connectionId/metadata`             | none                  | SP metadata; its URL is the entity ID     |
+| GET            | `/auth/sso/identities`                              | access token          | The accounts connected to this one        |
+| DELETE         | `/auth/sso/identities/:identityId`                  | access token          | Disconnect one                            |
+| GET/PUT/DELETE | `/workspaces/:workspaceId/saml`                     | admin or owner        | The workspace's SAML connection           |
+| GET/POST       | `/workspaces/:workspaceId/domains`                  | admin or owner        | Claimed domains and their TXT records     |
+| DELETE         | `/workspaces/:workspaceId/domains/:domainId`        | admin or owner        | Remove a domain                           |
+| POST           | `/workspaces/:workspaceId/domains/:domainId/verify` | admin or owner        | Look the TXT record up now                |
 
 **The round trip.** `start` (and `link`) sets `coretask_sso` — HTTP-only,
 `SameSite=Lax`, `Path=/api/v1/auth/sso`, ten minutes — holding, AES-256-GCM

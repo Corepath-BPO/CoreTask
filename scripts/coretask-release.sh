@@ -62,6 +62,16 @@ die() {
   exit 1
 }
 
+# Tells a person. Never fatal: a release must not fail because mail did.
+# The installed copy first: after a rollback, $APP_DIR may hold a release from
+# before the alert script existed.
+alert() {
+  local ops=${CORETASK_OPS:-/usr/local/bin/coretask-ops}
+  [ -x "$ops" ] || ops="$APP_DIR/scripts/coretask-ops.py"
+  python3 "$ops" notify "$1" "$2" >/dev/null 2>&1 ||
+    log "Could not send the alert: $1"
+}
+
 env_value() {
   # Last assignment wins, as it does for Compose. No quotes are expected.
   { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n 1 | cut -d= -f2-
@@ -110,7 +120,7 @@ install_bundle() {
   if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "$HOME_DIR/app.outgoing"; fi
   mv "$staging" "$APP_DIR"
   rm -rf "$HOME_DIR/app.outgoing"
-  chmod +x "$APP_DIR"/scripts/*.sh
+  chmod +x "$APP_DIR"/scripts/*
 }
 
 latest_version() {
@@ -154,7 +164,11 @@ deploy() {
 
   if database_is_running; then
     BACKUP_DIR=$HOME_DIR/backups/pre-release BACKUP_KEEP_DAYS=30 \
-      "$APP_DIR/scripts/backup-postgres.sh" || die "Could not back up the database; $version was not installed."
+      "$APP_DIR/scripts/backup-postgres.sh" || {
+      alert "Release $version was not installed" \
+        "The database could not be backed up first, so $version was left alone. ${previous:-Nothing} is still running."
+      die "Could not back up the database; $version was not installed."
+    }
   fi
 
   if start_version "$version" migrate; then
@@ -163,8 +177,12 @@ deploy() {
       echo "$previous" >"$STATE_DIR/previous"
     fi
     log "Running $version"
-    # The timer runs the installed copy; keep it the running release's.
-    install -m 755 "$APP_DIR/scripts/coretask-release.sh" "${CORETASK_BIN:-/usr/local/bin/coretask-release}" || true
+    # The timers run installed copies of the scripts and units; bring them to
+    # this release's. Skipped where there is no systemd to install into.
+    if [ -z "${CORETASK_SKIP_REFRESH:-}" ]; then
+      "$APP_DIR/scripts/server-install.sh" --refresh >/dev/null 2>&1 ||
+        log "Could not refresh the installed scripts; run scripts/server-install.sh by hand."
+    fi
     "$DOCKER" image prune --force --filter "until=168h" >/dev/null 2>&1 || true
     return 0
   fi
@@ -174,13 +192,19 @@ deploy() {
   compose "$version" logs --no-color --tail 80 >"$STATE_DIR/failed-$version.log" 2>&1 || true
 
   if [ -z "$previous" ]; then
+    alert "Release $version failed" \
+      "$version failed to start and there is no earlier version to return to. Nothing is running. Logs on the server: $STATE_DIR/failed-$version.log"
     die "$version failed and there is no earlier version to return to. Logs: $STATE_DIR/failed-$version.log"
   fi
 
   log "Rolling back to $previous"
   if start_version "$previous" no-migrate; then
     log "Rolled back: running $previous. $version will not be retried. Logs: $STATE_DIR/failed-$version.log"
+    alert "Release $version failed; rolled back to $previous" \
+      "$version failed to start. $previous is running again and $version will not be retried: publish a fixed release to move on. Logs on the server: $STATE_DIR/failed-$version.log"
   else
+    alert "Release $version failed and the rollback failed" \
+      "$version failed to start, and going back to $previous failed as well. The site is probably down and needs a person. Logs on the server: $STATE_DIR/failed-$version.log"
     die "Rollback to $previous failed as well. The stack needs a person."
   fi
   exit 1

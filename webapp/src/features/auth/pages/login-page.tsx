@@ -12,10 +12,12 @@ import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api/api-error';
 
 import { isTwoFactorChallenge } from '../api/auth.api';
+import { EarlyAccessLink } from '../components/invite-only-notice';
 import { PasswordInput } from '../components/password-input';
 import { SsoOptions } from '../components/sso-options';
 import { TwoFactorStep } from '../components/two-factor-step';
 import { useAuth } from '../hooks/use-auth';
+import { useSignupMode } from '../hooks/use-signup-mode';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -25,6 +27,7 @@ export function LoginPage() {
   const search: Partial<{ redirect: string; ssoError: string }> = useSearch({ strict: false });
   const redirect = search.redirect;
   const { login } = useAuth();
+  const inviteOnly = useSignupMode() === 'invite';
   // Set when the password was right and the account wants a code as well.
   const [challenge, setChallenge] = useState<string | null>(null);
 
@@ -126,15 +129,22 @@ export function LoginPage() {
         </Button>
       </form>
 
-      <p className="text-center text-sm text-muted-foreground">
-        New to CoreTask?{' '}
-        <Link
-          to="/register"
-          className="font-medium text-foreground underline-offset-4 hover:underline"
-        >
-          Create an account
-        </Link>
-      </p>
+      {inviteOnly ? (
+        // No link to sign-up: an invitation's own link is the way there.
+        <p className="text-center text-sm text-muted-foreground">
+          CoreTask is invite-only right now. <EarlyAccessLink>Request early access</EarlyAccessLink>
+        </p>
+      ) : (
+        <p className="text-center text-sm text-muted-foreground">
+          New to CoreTask?{' '}
+          <Link
+            to="/register"
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            Create an account
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

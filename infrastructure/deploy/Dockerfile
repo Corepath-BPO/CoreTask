@@ -15,7 +15,7 @@ COPY .env.production.example /bundle/
 COPY infrastructure/caddy /bundle/infrastructure/caddy
 COPY infrastructure/postgres /bundle/infrastructure/postgres
 COPY infrastructure/systemd /bundle/infrastructure/systemd
-COPY scripts/coretask-release.sh scripts/backup-postgres.sh scripts/server-install.sh /bundle/scripts/
+COPY scripts/coretask-release.sh scripts/coretask-ops.py scripts/backup-postgres.sh scripts/server-install.sh /bundle/scripts/
 
 # `docker create` needs a command to record, though nothing ever runs it.
 CMD ["/bundle"]

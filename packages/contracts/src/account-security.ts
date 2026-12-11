@@ -27,6 +27,13 @@ export const SIGN_IN_METHODS = Object.values(SignInMethod);
 export const SOCIAL_SSO_PROVIDERS = ['google', 'microsoft'] as const;
 export type SocialSsoProvider = (typeof SOCIAL_SSO_PROVIDERS)[number];
 
+/**
+ * Who may make a new account on this server (`SIGNUP_MODE`): anyone, or only
+ * an address a workspace has invited or the operator has listed.
+ */
+export const SIGNUP_MODES = ['open', 'invite'] as const;
+export type SignupMode = (typeof SIGNUP_MODES)[number];
+
 /** RFC 6238, as every authenticator app expects it: SHA-1, 30 s, six digits. */
 export const TOTP_PERIOD_SECONDS = 30;
 export const TOTP_DIGITS = 6;
