@@ -20,7 +20,12 @@ export function useResendVerification() {
 
       if (result.emailVerified) {
         if (user && !user.emailVerified) {
-          setUser({ ...user, emailVerified: true, emailVerificationDueAt: null });
+          setUser({
+            ...user,
+            emailVerified: true,
+            emailVerificationDueAt: null,
+            emailVerificationOverdue: false,
+          });
         }
         toast.success('Your e-mail address is already confirmed.');
         return;
@@ -52,5 +57,8 @@ export function useEmailVerificationOverdue(user: AuthUser | null): boolean {
     return () => window.clearTimeout(timer);
   }, [due]);
 
+  // The server's word first: with no grace period the deadline is the moment
+  // the account was made, and this device's clock may not have reached it.
+  if (user && !user.emailVerified && user.emailVerificationOverdue) return true;
   return due !== null && Date.parse(due) <= now;
 }

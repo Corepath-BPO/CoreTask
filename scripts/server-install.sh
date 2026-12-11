@@ -10,7 +10,8 @@
 #   /opt/coretask/.env.production     filled in from .env.production.example
 #   `docker login ghcr.io`            with a token that may read the packages
 #
-# Safe to run again. See docs/architecture/production.md.
+# Safe to run again. `--refresh` is what a release runs after installing itself:
+# scripts, units and timers only. See docs/architecture/production.md.
 # =============================================================================
 set -Eeuo pipefail
 
@@ -21,9 +22,18 @@ mkdir -p "$HOME_DIR/state" "$HOME_DIR/backups"
 chmod 700 "$HOME_DIR"
 
 install -m 755 "$BUNDLE/scripts/coretask-release.sh" /usr/local/bin/coretask-release
+install -m 755 "$BUNDLE/scripts/coretask-ops.py" /usr/local/bin/coretask-ops
 install -m 644 "$BUNDLE"/infrastructure/systemd/coretask-*.service \
   "$BUNDLE"/infrastructure/systemd/coretask-*.timer /etc/systemd/system/
 systemctl daemon-reload
+
+# What a release does to itself once it is running: the scripts and units
+# above, and any timer this release added. The firewall and the environment
+# file are a person's to change after the first install.
+if [ "${1:-}" = "--refresh" ]; then
+  systemctl enable --now coretask-release.timer coretask-backup.timer coretask-watch.timer
+  exit 0
+fi
 
 if [ ! -f "$HOME_DIR/.env.production" ]; then
   install -m 600 "$BUNDLE/.env.production.example" "$HOME_DIR/.env.production"
@@ -46,5 +56,5 @@ if grep -q '^[A-Z_]*=.*<.*>' "$HOME_DIR/.env.production"; then
   exit 0
 fi
 
-systemctl enable --now coretask-release.timer coretask-backup.timer
+systemctl enable --now coretask-release.timer coretask-backup.timer coretask-watch.timer
 echo "Timers started. Follow a release with: journalctl -u coretask-release -f"

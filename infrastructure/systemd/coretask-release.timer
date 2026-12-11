@@ -2,9 +2,10 @@
 Description=CoreTask: look for a new release every two minutes
 
 [Timer]
-OnBootSec=1min
-# Counted from the end of the last run, so a long install never overlaps the next check.
-OnUnitInactiveSec=2min
+# By the clock, so the next check does not depend on how the last one ended. A
+# check that is still installing a release when the next one is due is simply
+# not started twice, and the script holds a lock as well.
+OnCalendar=*:0/2
 AccuracySec=15s
 
 [Install]

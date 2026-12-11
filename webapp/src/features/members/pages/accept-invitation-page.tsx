@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/ui/skeleton';
 import { queryClient, queryKeys } from '@/lib/api/query-client';
 import { humanizeEnum } from '@/lib/utils';
-import { useAuthStatus, useCurrentUser } from '@/stores/auth.store';
+import { useAuthStatus, useAuthStore, useCurrentUser } from '@/stores/auth.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 import { useAcceptInvitation, useInvitationPreview } from '../hooks/use-invitations';
@@ -72,6 +72,17 @@ export function AcceptInvitationPage({ token }: { token: string }) {
         // shows the thing they were invited to rather than whatever was last
         // active.
         setActiveWorkspaceId(result.workspaceId);
+        // Accepting confirmed the address on the server; say so here too, or
+        // the app would open on the "confirm your e-mail" gate.
+        const { user, setUser } = useAuthStore.getState();
+        if (user && !user.emailVerified) {
+          setUser({
+            ...user,
+            emailVerified: true,
+            emailVerificationDueAt: null,
+            emailVerificationOverdue: false,
+          });
+        }
         await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.all });
         // An invitation from a project's Share dialog opens that project.
         if (result.projectId) {

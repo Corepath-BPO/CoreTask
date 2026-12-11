@@ -24,6 +24,8 @@ export const ErrorCode = {
   REFRESH_TOKEN_EXPIRED: 'REFRESH_TOKEN_EXPIRED',
   REFRESH_TOKEN_REUSED: 'REFRESH_TOKEN_REUSED',
   EMAIL_ALREADY_REGISTERED: 'EMAIL_ALREADY_REGISTERED',
+  /** The server is invite-only, and the address is neither invited nor on its list. */
+  SIGNUP_CLOSED: 'SIGNUP_CLOSED',
   ACCOUNT_DISABLED: 'ACCOUNT_DISABLED',
   PASSWORD_RESET_INVALID: 'PASSWORD_RESET_INVALID',
   CURRENT_PASSWORD_INCORRECT: 'CURRENT_PASSWORD_INCORRECT',
@@ -137,6 +139,8 @@ export const ERROR_CODE_MESSAGES: Record<ErrorCode, string> = {
   REFRESH_TOKEN_EXPIRED: 'The refresh token has expired.',
   REFRESH_TOKEN_REUSED: 'The refresh token has already been used. All sessions were revoked.',
   EMAIL_ALREADY_REGISTERED: 'An account with this e-mail address already exists.',
+  SIGNUP_CLOSED:
+    'CoreTask is invite-only right now. Ask a workspace admin to invite you, or request early access.',
   ACCOUNT_DISABLED: 'This account has been disabled.',
   PASSWORD_RESET_INVALID: 'This reset link is invalid, used or expired. Ask for a new one.',
   CURRENT_PASSWORD_INCORRECT: 'Your current password is not right.',

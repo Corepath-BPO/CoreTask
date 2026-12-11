@@ -114,6 +114,10 @@ export class UsersService {
         user.emailVerifiedAt === null && user.emailVerificationDueAt
           ? user.emailVerificationDueAt.toISOString()
           : null,
+      emailVerificationOverdue:
+        user.emailVerifiedAt === null &&
+        user.emailVerificationDueAt !== null &&
+        user.emailVerificationDueAt.getTime() <= Date.now(),
       hasPassword: user.passwordHash !== null,
       twoFactorEnabled: user.totpEnabledAt !== null,
       createdAt: user.createdAt.toISOString(),

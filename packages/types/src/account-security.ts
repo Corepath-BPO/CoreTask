@@ -1,4 +1,4 @@
-import type { IdentityProvider, SignInMethod } from '@coretask/contracts';
+import type { IdentityProvider, SignInMethod, SignupMode } from '@coretask/contracts';
 
 /**
  * What `POST /auth/login` answers when the account has two-step verification
@@ -94,6 +94,11 @@ export interface SsoProviders {
   microsoft: boolean;
   /** Always true: any workspace may set up its own SAML provider. */
   saml: boolean;
+  /**
+   * Whether anyone may make an account (`open`) or only an invited or listed
+   * address (`invite`). The pages that offer sign-up read it before sign-in.
+   */
+  signupMode: SignupMode;
 }
 
 export interface SsoRedirect {

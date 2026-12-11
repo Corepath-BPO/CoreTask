@@ -1,3 +1,4 @@
+import { operator } from '@/content/legal';
 import { contacts, nav, site } from '@/content/site';
 
 import { Lockup } from './brand';
@@ -16,10 +17,11 @@ export function Footer() {
         </div>
         <div className="flex flex-col gap-10 sm:flex-row sm:gap-16">
           <nav aria-label="Footer" className="grid grid-cols-2 gap-x-14 gap-y-3 text-[0.92rem]">
+            {/* From the root, so the links also work on the legal pages. */}
             {nav.map((item) => (
               <a
                 key={item.href}
-                href={item.href}
+                href={`/${item.href}`}
                 className="text-muted transition-colors hover:text-fg"
               >
                 {item.label}
@@ -51,8 +53,17 @@ export function Footer() {
         </div>
       </Container>
       <Container className="mt-12 flex flex-col justify-between gap-3 text-[0.82rem] text-faint sm:flex-row">
-        <p>© {new Date().getFullYear()} CoreTask. All rights reserved.</p>
-        <p>Made for teams who finish what they start.</p>
+        <p>
+          © {new Date().getFullYear()} {operator}. All rights reserved.
+        </p>
+        <nav aria-label="Legal" className="flex gap-6">
+          <a href="/privacy/" className="transition-colors hover:text-fg">
+            Privacy
+          </a>
+          <a href="/terms/" className="transition-colors hover:text-fg">
+            Terms
+          </a>
+        </nav>
       </Container>
     </footer>
   );

@@ -51,7 +51,12 @@ export function VerifyEmailPage() {
       (result) => {
         const { user, setUser } = useAuthStore.getState();
         if (user && user.email === result.email) {
-          setUser({ ...user, emailVerified: true, emailVerificationDueAt: null });
+          setUser({
+            ...user,
+            emailVerified: true,
+            emailVerificationDueAt: null,
+            emailVerificationOverdue: false,
+          });
         }
         setOutcome({ status: 'done', result });
       },

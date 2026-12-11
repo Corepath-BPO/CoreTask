@@ -31,7 +31,12 @@ vi.mock('../hooks/use-auth', () => ({
 
 describe('signing in with Google, Microsoft or SSO', () => {
   beforeEach(() => {
-    providers.mockResolvedValue({ google: true, microsoft: false, saml: true });
+    providers.mockResolvedValue({
+      google: true,
+      microsoft: false,
+      saml: true,
+      signupMode: 'open',
+    });
   });
 
   it('offers the providers this server has, as links to the API that keep the redirect', async () => {
@@ -73,7 +78,12 @@ describe('signing in with Google, Microsoft or SSO', () => {
   });
 
   it('offers the same on sign-up', async () => {
-    providers.mockResolvedValue({ google: true, microsoft: true, saml: true });
+    providers.mockResolvedValue({
+      google: true,
+      microsoft: true,
+      saml: true,
+      signupMode: 'open',
+    });
     await renderWithRouter(RegisterPage, { initialPath: '/register' });
 
     expect(await screen.findByRole('link', { name: /continue with microsoft/i })).toHaveAttribute(

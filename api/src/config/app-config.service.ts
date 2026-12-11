@@ -197,6 +197,17 @@ export class AppConfigService {
   }
 
   /**
+   * Who may make a new account: anyone, or only an invited address and the
+   * ones the operator listed (lower-cased by the schema).
+   */
+  get signup() {
+    return {
+      mode: this.env.SIGNUP_MODE,
+      allowedEmails: this.env.SIGNUP_ALLOWED_EMAILS,
+    } as const;
+  }
+
+  /**
    * "Sign in with Google / Microsoft". Callbacks land on the API, which sets
    * the session cookie and sends the browser on to the web app.
    */
