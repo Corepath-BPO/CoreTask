@@ -9,7 +9,12 @@ import { PrismaService } from '../../database/prisma.service';
 import { AsanaApiClient, AsanaApiError } from '../../integrations/asana/asana-api.client';
 import type { AsanaEvent } from '../../integrations/asana/asana.types';
 import { StorageService } from '../../integrations/storage/storage.service';
-import { ImportJob, QueueName, type ImportJobData } from '../../jobs/queue-names';
+import {
+  ImportJob,
+  QueueName,
+  type ImportJobData,
+  type LiveSyncJobData,
+} from '../../jobs/queue-names';
 import { RealtimeRelayPublisher } from '../../websocket/realtime-relay.publisher';
 import { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
 
@@ -21,11 +26,14 @@ import {
   type LiveChange,
 } from './asana-import-run';
 import { addWork, emptyWork } from './asana-live-events';
+import { AsanaWebhooksService } from './asana-webhooks.service';
 
 /** A run that has written nothing for this long has lost its worker. */
 const STALE_RUN_MS = 15 * 60_000;
 /** Event pages read per stream in one tick; Asana sends 100 to a page. */
 const MAX_PAGES = 20;
+/** How often each workspace's Asana webhooks are checked against Asana's own list. */
+const WEBHOOK_CHECK_MS = 5 * 60_000;
 /** Past this many changes in one project, one "the list changed" instead of one per task. */
 const ANNOUNCE_EACH_UP_TO = 25;
 
@@ -43,6 +51,12 @@ interface Prepared {
  * It runs on the import queue, whose one-at-a-time worker keeps it from ever
  * writing alongside a full run: a tick waits for a run, and a run for a tick.
  *
+ * Where Asana can reach this API, each project also has a webhook, and a
+ * delivery queues a tick for that project alone, at once: the change is here
+ * in a second or two instead of at the next tick. A webhook only says when
+ * to read; what changed still comes from the event stream, so a lost
+ * delivery costs nothing but the wait.
+ *
  * Asana's events are at-most-once and a stream's token lapses after 24
  * hours, so a full Sync again backs it up: when live sync is switched on
  * (after the streams have their tokens, so nothing during the run is lost),
@@ -58,6 +72,8 @@ export class AsanaLiveSyncService {
   private readonly prepared = new Map<string, Prepared>();
   /** When each workspace's fields, tags and projects were last looked at. */
   private readonly definitionsAt = new Map<string, number>();
+  /** When each workspace's webhooks were last checked. */
+  private readonly webhooksAt = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -67,16 +83,24 @@ export class AsanaLiveSyncService {
     private readonly relay: RealtimeRelayPublisher,
     @InjectQueue(QueueName.IMPORT) private readonly queue: Queue,
     @Optional() private readonly writeBack?: AsanaWriteBackLedger,
+    @Optional() private readonly webhooks?: AsanaWebhooksService,
   ) {}
 
-  async tick(): Promise<{ workspaces: number; changes: number }> {
+  /**
+   * One tick. With no `only`, every workspace and every project; with it (a
+   * webhook's nudge), that workspace and just the projects named.
+   */
+  async tick(only: LiveSyncJobData = {}): Promise<{ workspaces: number; changes: number }> {
     if (!this.config.asana.enabled) return { workspaces: 0, changes: 0 };
 
-    const syncs = await this.prisma.asanaLiveSync.findMany({ where: { enabled: true } });
+    const syncs = await this.prisma.asanaLiveSync.findMany({
+      where: { enabled: true, ...(only.workspaceId ? { workspaceId: only.workspaceId } : {}) },
+    });
+    const projects = only.projectGids?.length ? new Set(only.projectGids) : null;
     let changes = 0;
     for (const sync of syncs) {
       try {
-        changes += await this.syncWorkspace(sync);
+        changes += await this.syncWorkspace(sync, projects);
       } catch (error) {
         this.logger.error({ err: error, workspaceId: sync.workspaceId }, 'Asana live sync failed');
         await this.prisma.asanaLiveSync.update({
@@ -97,7 +121,7 @@ export class AsanaLiveSyncService {
     return count;
   }
 
-  private async syncWorkspace(sync: AsanaLiveSync): Promise<number> {
+  private async syncWorkspace(sync: AsanaLiveSync, only: Set<string> | null): Promise<number> {
     const { workspaceId } = sync;
 
     const active = await this.prisma.importRun.findFirst({
@@ -120,7 +144,11 @@ export class AsanaLiveSyncService {
     if (!lastRun) return 0;
 
     const run = await this.runFor(sync, lastRun);
-    const streams = await this.readStreams(workspaceId, run.liveProjectGids());
+    const followed = run.liveProjectGids();
+    const streams = await this.readStreams(
+      workspaceId,
+      only ? followed.filter((gid) => only.has(gid)) : followed,
+    );
 
     if (sync.needsFullSync || streams.lapsed) {
       await this.startFullRun(sync, lastRun.externalWorkspaceId);
@@ -145,9 +173,14 @@ export class AsanaLiveSyncService {
       const projectId = await run.syncProject(projectGid, parts);
       if (projectId) updated.push(projectId);
     }
-    const definitions = this.definitionsDue(workspaceId)
-      ? await run.syncDefinitions((projectGid) => this.openStream(workspaceId, projectGid))
-      : null;
+    // The slower look-rounds belong to the scheduled tick; a nudge stays quick.
+    const definitions =
+      !only && this.definitionsDue(workspaceId)
+        ? await run.syncDefinitions((projectGid) => this.openStream(workspaceId, projectGid))
+        : null;
+    if (!only && this.webhooks?.enabled && this.webhooksDue(workspaceId)) {
+      await this.webhooks.ensure(workspaceId, lastRun.externalWorkspaceId, run.liveProjectGids());
+    }
     const count = changes.length + (await this.announceProjects(workspaceId, updated, definitions));
 
     const failures = run.takeFailures();
@@ -267,6 +300,14 @@ export class AsanaLiveSyncService {
     const last = this.definitionsAt.get(workspaceId);
     if (last !== undefined && Date.now() - last < every) return false;
     this.definitionsAt.set(workspaceId, Date.now());
+    return true;
+  }
+
+  /** Whether a workspace's webhooks are due a check; marks them checked. */
+  private webhooksDue(workspaceId: string): boolean {
+    const last = this.webhooksAt.get(workspaceId);
+    if (last !== undefined && Date.now() - last < WEBHOOK_CHECK_MS) return false;
+    this.webhooksAt.set(workspaceId, Date.now());
     return true;
   }
 

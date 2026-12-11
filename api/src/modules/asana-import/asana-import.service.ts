@@ -20,6 +20,7 @@ import type {
 import { WorkspacesService } from '../workspaces/workspaces.service';
 
 import { LIMITS, clip } from './asana-mapping';
+import { AsanaWebhooksService } from './asana-webhooks.service';
 
 /** How long Asana's workspace and member list are trusted before asking again. */
 const DIRECTORY_TTL_MS = 5 * 60_000;
@@ -56,6 +57,7 @@ export class AsanaImportService {
     private readonly asana: AsanaApiClient,
     private readonly workspaces: WorkspacesService,
     private readonly queue: ImportQueue,
+    private readonly webhooks: AsanaWebhooksService,
   ) {}
 
   async status(workspaceId: string, userId: string): Promise<AsanaImportStatus> {
@@ -170,6 +172,7 @@ export class AsanaImportService {
         }),
         this.prisma.asanaEventStream.deleteMany({ where: { workspaceId } }),
       ]);
+      await this.webhooks.removeAll(workspaceId);
     }
     this.logger.log({ workspaceId, userId, enabled }, 'Asana live sync switched');
 

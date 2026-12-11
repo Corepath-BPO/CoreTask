@@ -271,6 +271,12 @@ export const envSchema = z
      */
     ASANA_FULL_SYNC_CRON: z.string().min(9).default('0 3 * * *'),
     ASANA_FULL_SYNC_TZ: z.string().min(1).default('America/Chicago'),
+    /*
+     * Asana webhooks, which make live sync immediate. `auto`: used when
+     * API_URL is an https address Asana can reach. `off`: live sync only reads
+     * on its interval.
+     */
+    ASANA_WEBHOOKS: z.enum(['auto', 'off']).default('auto'),
 
     /*
      * Outbound webhooks. Delivery retries follow BullMQ's exponential backoff

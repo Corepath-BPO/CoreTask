@@ -758,6 +758,7 @@ model Workspace {
   externalRefs            ExternalRef[]
   asanaLiveSync           AsanaLiveSync?
   asanaEventStreams       AsanaEventStream[]
+  asanaWebhooks           AsanaWebhook[]
   asanaWriteBack          AsanaWriteBack?
   asanaWriteBackChanges   AsanaWriteBackChange[]
 
@@ -3355,6 +3356,29 @@ model AsanaEventStream {
 
   @@unique([workspaceId, projectGid])
   @@map("asana_event_streams")
+}
+
+/// An Asana webhook on one imported project: Asana calls CoreTask the moment
+/// something there changes, and live sync reads that project's event stream at
+/// once instead of at its next tick. The tick stays as the safety net, since a
+/// webhook can be dropped or switched off by Asana.
+model AsanaWebhook {
+  /// Part of the address Asana calls, so it is not guessable.
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  projectGid  String    @db.VarChar(64)
+  /// Asana's id for the webhook; null until Asana has accepted it.
+  webhookGid  String?   @db.VarChar(64)
+  /// The secret Asana signs each delivery with, encrypted; set by its handshake.
+  secret      String?   @db.Text
+  lastEventAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, projectGid])
+  @@map("asana_webhooks")
 }
 
 /// Sending what people change in CoreTask back to Asana, in the workspace that

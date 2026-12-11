@@ -7,11 +7,12 @@ import { AsanaWriteBackLedgerModule } from '../asana-write-back/asana-write-back
 
 import { AsanaImporter } from './asana-importer.service';
 import { AsanaLiveSyncService } from './asana-live-sync.service';
+import { AsanaWebhooksService } from './asana-webhooks.service';
 
 /** The worker side of the Asana import, and of its live sync. */
 @Module({
   imports: [AsanaClientModule, StorageModule, AsanaWriteBackLedgerModule],
-  providers: [AsanaImporter, AsanaLiveSyncService, RealtimeRelayPublisher],
+  providers: [AsanaImporter, AsanaLiveSyncService, AsanaWebhooksService, RealtimeRelayPublisher],
   exports: [AsanaImporter, AsanaLiveSyncService],
 })
 export class AsanaImporterModule {}

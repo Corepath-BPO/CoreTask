@@ -7,6 +7,7 @@ import type { ImportQueue } from '../../jobs/import/import.queue';
 import type { WorkspacesService } from '../workspaces/workspaces.service';
 
 import { AsanaImportService } from './asana-import.service';
+import type { AsanaWebhooksService } from './asana-webhooks.service';
 
 type Run = {
   id: string;
@@ -65,6 +66,7 @@ function service(prisma: object) {
     {} as AsanaApiClient,
     {} as WorkspacesService,
     {} as ImportQueue,
+    {} as AsanaWebhooksService,
   );
 }
 

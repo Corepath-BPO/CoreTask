@@ -222,6 +222,33 @@ workspace's list leaves out, a field taken off a project, and tasks moved into
 or out of a project that did not come across. A tag a task names that live
 sync has not seen yet is read from Asana on the spot.
 
+### Webhooks: changes within a second or two
+
+Reading every 30 seconds means a change waits up to 30 seconds. Where Asana
+can reach the API (`API_URL` is an `https` address that is not localhost, and
+`ASANA_WEBHOOKS` is not `off`), live sync also keeps an Asana webhook on each
+project it follows. When something changes there, Asana calls
+`POST /api/v1/integrations/asana/webhooks/<id>`, and a tick for that one
+project is queued at once.
+
+A delivery only says _when_ to read. What changed still comes from the
+project's event stream, exactly as on the interval, so a delivery that is lost
+or late costs nothing but the wait for the next scheduled tick, which keeps
+running as the safety net.
+
+- The route has no session. Asana proves itself with the handshake secret it
+  sends when the webhook is made (kept encrypted) and a signature on every
+  delivery after; anything unsigned is refused.
+- Every five minutes the worker compares Asana's list of webhooks with its
+  own: a project without a working one gets one, one Asana switched off (it
+  does after a target fails for long enough) is replaced, and one for a
+  project no longer followed is removed.
+- Switching live sync off removes them all. A webhook CoreTask no longer
+  knows is answered `410 Gone`, which makes Asana delete it.
+
+Nothing needs setting up in Asana: the webhooks are made with the same token
+the import reads with.
+
 ## Size and time
 
 Asana has no count of a task's comments or files, so finding them means reading
