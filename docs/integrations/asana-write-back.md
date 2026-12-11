@@ -27,7 +27,11 @@ Only projects that came from Asana can send. Within them:
 - followers, dependencies and likes;
 - links to further projects.
 
-**Deletes are not sent.** Archiving a task or deleting a comment in CoreTask leaves Asana as it is. The import does not undo it either: a task archived here stays archived even though Asana still has it.
+**Archiving a task deletes it in Asana.** Asana has no archive, so the task goes to Asana's trash (`DELETE /tasks/{gid}`), with its subtasks, as archiving here takes the subtasks too. Whoever owns the token can bring it back from the trash for 30 days. Anything else waiting to be sent for that task is dropped, and a task restored here before the send is left alone in Asana.
+
+Restoring a task in CoreTask does **not** bring it back in Asana: the API cannot undelete. Bring it back from Asana's trash by hand.
+
+**Deleting a comment is not sent.** It leaves Asana as it is.
 
 Asana shows every change as made by the account `ASANA_ACCESS_TOKEN` belongs to. A personal access token cannot act as anyone else. Asana notifies people as it usually does, for example "… assigned you".
 

@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { NotificationsIntegrationModule } from '../../integrations/notifications/notifications-integration.module';
 import { WebsocketModule } from '../../websocket/websocket.module';
 import { ActivityLogsModule } from '../activity-logs/activity-logs.module';
+import { AsanaWriteBackCaptureModule } from '../asana-write-back/asana-write-back-capture.module';
 import { AutomationEventsModule } from '../automations/automation-events.module';
 import { CustomFieldsModule } from '../custom-fields/custom-fields.module';
 import { FollowersModule } from '../followers/followers.module';
@@ -45,6 +46,8 @@ import { WorkItemsController } from './work-items.controller';
     // The project's field map, which a filter or sort naming a custom field
     // is compiled against. Nothing in the views module imports this one back.
     ProjectViewsModule,
+    // A leaf: archiving a task tells write-back.
+    AsanaWriteBackCaptureModule,
   ],
   controllers: [WorkItemsController],
   providers: [

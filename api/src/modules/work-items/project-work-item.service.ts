@@ -18,7 +18,7 @@ import type {
   UpdateWorkItemPayload,
 } from '@coretask/types';
 import { BULK_WORK_ITEM_LIMIT } from '@coretask/validation';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   ActivityAction,
   ActivityEntity,
@@ -40,6 +40,7 @@ import { ProjectBroadcastService } from '../../websocket/project-broadcast.servi
 import { RealtimeGateway } from '../../websocket/realtime.gateway';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { diffItemStories, snapshotFromWorkItem } from '../activity-logs/item-stories';
+import { AsanaWriteBackCapture } from '../asana-write-back/asana-write-back.capture';
 import { AutomationEventPublisher } from '../automations/automation-event.publisher';
 import { fieldChangeTriggers } from '../automations/task-field-triggers';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
@@ -100,6 +101,7 @@ export class ProjectWorkItemService {
     private readonly fieldMetadata: FieldMetadataService,
     private readonly order: WorkItemOrderRepository,
     private readonly projectNotifier: ProjectActivityNotifier,
+    @Optional() private readonly asanaWriteBack?: AsanaWriteBackCapture,
   ) {}
 
   /**
@@ -785,6 +787,7 @@ export class ProjectWorkItemService {
       summary: this.describe(archived, 'Archived'),
       metadata: { projectId, workItemType: archived.type, source: 'USER' },
     });
+    await this.asanaWriteBack?.taskArchived(workspaceId, archived.id, userId);
 
     this.emit(ServerEvent.WORK_ITEM_UPDATED, archived, userId, {
       changedFields: ['archivedAt'],

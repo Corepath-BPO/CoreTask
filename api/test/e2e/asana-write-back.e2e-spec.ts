@@ -1,6 +1,11 @@
 import { API_PREFIX, AutomationTrigger, WorkspaceRole } from '@coretask/contracts';
 import { getQueueToken } from '@nestjs/bullmq';
-import { ActivityAction, AsanaWriteBackStatus, ImportSource } from '@prisma/client';
+import {
+  ActivityAction,
+  AsanaWriteBackKind,
+  AsanaWriteBackStatus,
+  ImportSource,
+} from '@prisma/client';
 import type { Queue } from 'bullmq';
 import request from 'supertest';
 
@@ -96,6 +101,8 @@ describe('Asana write-back (e2e)', () => {
       request(server()).post(url(path)).set('Authorization', `Bearer ${actor.token}`).send(body),
     patch: (path: string, body: object) =>
       request(server()).patch(url(path)).set('Authorization', `Bearer ${actor.token}`).send(body),
+    delete: (path: string) =>
+      request(server()).delete(url(path)).set('Authorization', `Bearer ${actor.token}`),
   });
 
   const ref = (
@@ -216,6 +223,7 @@ describe('Asana write-back (e2e)', () => {
         ...data,
         gid: 't-sub',
       })),
+      deleteTask: jest.fn(async () => undefined),
       addToSection: jest.fn(async () => undefined),
       addToProject: jest.fn(async () => undefined),
       addComment: jest.fn(async () => ({ gid: 'story-1', created_at: '2026-11-03T12:00:00.000Z' })),
@@ -512,6 +520,59 @@ describe('Asana write-back (e2e)', () => {
       expect(kept.snapshot).toMatchObject({
         memberships: [{ project: { gid: 'p-1' }, section: { gid: 's-1' } }],
       });
+    });
+
+    it('deletes in Asana a task archived here, and drops what else was waiting', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer } = worker();
+
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, { title: 'Renamed' })
+        .expect(200);
+      const [updated] = await eventsFor(taskId, AutomationTrigger.TASK_UPDATED);
+      await capture.capture(updated!);
+      // The API records the archive itself: no rule watches one, so no event says so.
+      await as(scope.owner).delete(`/workspaces/${scope.workspaceId}/tasks/${taskId}`).expect(200);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+
+      await sender.send(taskId);
+      expect(writer.deleteTask).toHaveBeenCalledWith('t-1');
+      expect(writer.updateTask).not.toHaveBeenCalled();
+      const changes = await changesOf(taskId);
+      expect(changes.map((change) => [change.kind, change.status])).toEqual([
+        [AsanaWriteBackKind.UPDATE_TASK, AsanaWriteBackStatus.SKIPPED],
+        [AsanaWriteBackKind.ARCHIVE_TASK, AsanaWriteBackStatus.SENT],
+      ]);
+    });
+
+    it('leaves Asana alone when the task was restored before the send, or its project does not send', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      const quiet = await importedTask(scope, 'Archived before sending was on');
+      const { sender, writer } = worker();
+
+      // Not sending yet: nothing is recorded, so switching on later deletes nothing.
+      await as(scope.owner).delete(`/workspaces/${scope.workspaceId}/tasks/${quiet}`).expect(200);
+      expect(await changesOf(quiet)).toEqual([]);
+
+      await switchOn(scope).expect(200);
+      await as(scope.owner).delete(`/workspaces/${scope.workspaceId}/tasks/${taskId}`).expect(200);
+      await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks/${taskId}/restore`)
+        .expect(200);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+
+      await sender.send(taskId);
+      expect(writer.deleteTask).not.toHaveBeenCalled();
+      expect(await changesOf(taskId)).toMatchObject([
+        { kind: AsanaWriteBackKind.ARCHIVE_TASK, status: AsanaWriteBackStatus.SKIPPED },
+      ]);
     });
 
     it('posts a comment as its author’s words, and keeps CoreTask’s copy', async () => {

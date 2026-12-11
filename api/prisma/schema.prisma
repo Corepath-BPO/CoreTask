@@ -3427,6 +3427,9 @@ enum AsanaWriteBackKind {
   ADD_COMMENT
   /// A file attached to a task in CoreTask, uploaded to it in Asana.
   ADD_ATTACHMENT
+  /// A task archived in CoreTask, deleted in Asana: into Asana's trash, where
+  /// it can be brought back for 30 days.
+  ARCHIVE_TASK
 }
 
 enum AsanaWriteBackStatus {

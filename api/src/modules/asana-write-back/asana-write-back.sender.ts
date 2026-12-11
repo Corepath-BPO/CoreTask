@@ -231,8 +231,36 @@ export class AsanaWriteBackSender {
     const moves = of(AsanaWriteBackKind.MOVE_TASK);
     const comments = of(AsanaWriteBackKind.ADD_COMMENT);
     const files = of(AsanaWriteBackKind.ADD_ATTACHMENT);
+    const archives = of(AsanaWriteBackKind.ARCHIVE_TASK);
 
     let gid = await this.gidOf(task.workspaceId, 'task', task.id);
+    if (archives.length > 0) {
+      // Restored again before the send: Asana's copy stays, and the rest of
+      // what changed goes out as usual.
+      if (!task.archivedAt) {
+        for (const change of archives) {
+          outcomes.set(change.id, {
+            status: AsanaWriteBackStatus.SKIPPED,
+            reason: 'Restored in CoreTask before it was sent.',
+          });
+        }
+      } else {
+        // Nothing else is worth sending to a task on its way to the trash.
+        if (gid) await this.writer.deleteTask(gid);
+        for (const change of changes) {
+          outcomes.set(
+            change.id,
+            change.kind === AsanaWriteBackKind.ARCHIVE_TASK && gid
+              ? { status: AsanaWriteBackStatus.SENT, asanaGid: gid }
+              : {
+                  status: AsanaWriteBackStatus.SKIPPED,
+                  reason: gid ? 'Archived in CoreTask before it was sent.' : NOT_IN_ASANA,
+                },
+          );
+        }
+        return;
+      }
+    }
     if (creates.length > 0) {
       if (!gid && task.archivedAt) {
         for (const change of changes) {
@@ -1151,7 +1179,9 @@ function same(a: unknown, b: unknown): boolean {
 /** Whether a write may go again after an unclear answer: an update, not something new. */
 function repeatable(change: Pick<AsanaWriteBackChange, 'kind'>): boolean {
   return (
-    change.kind === AsanaWriteBackKind.UPDATE_TASK || change.kind === AsanaWriteBackKind.MOVE_TASK
+    change.kind === AsanaWriteBackKind.UPDATE_TASK ||
+    change.kind === AsanaWriteBackKind.MOVE_TASK ||
+    change.kind === AsanaWriteBackKind.ARCHIVE_TASK
   );
 }
 
