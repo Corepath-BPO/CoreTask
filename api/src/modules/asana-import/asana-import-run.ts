@@ -3080,7 +3080,9 @@ export class AsanaImportRun {
    * Where a task Asana changed belongs here. A subtask goes under its own
    * parent, at whatever level, as a full run nests it. A top-level task stays
    * in the project it is already in while Asana still has it there. Either
-   * keeps its place unless it moved, and goes last where it moved to.
+   * keeps its place unless it moved. A subtask goes last where it moved to; a
+   * top-level task goes where Asana shows it in its section, last when that
+   * cannot be told.
    */
   private async livePlacement(task: AsanaTask, depth: number): Promise<Placement | null> {
     const existingId = this.ref('task', task.gid);
@@ -3145,7 +3147,72 @@ export class AsanaImportRun {
       existing.parentTaskId === null &&
       existing.projectId === projectId &&
       existing.sectionId === sectionId;
-    return { ...placement, position: stays ? null : await this.lastPosition(placement) };
+    if (stays) return { ...placement, position: null };
+    const asanas = membership.section
+      ? await this.positionInSection(placement, membership.section.gid, task.gid)
+      : null;
+    return { ...placement, position: asanas ?? (await this.lastPosition(placement)) };
+  }
+
+  /**
+   * Where Asana has a task in its section, as a position here: between the
+   * nearest tasks either side of it in Asana's list that are in the same
+   * place here. Asana puts a task made or moved into a section at the top,
+   * and only a full run puts the rest in Asana's order, so "last" would leave
+   * it at the bottom until then. Null when Asana's list cannot be read, or
+   * nothing beside it is here in the same order, and it goes last.
+   */
+  private async positionInSection(
+    place: { projectId: string | null; sectionId: string | null; parentTaskId: null },
+    sectionGid: string,
+    gid: string,
+  ): Promise<number | null> {
+    if (!place.projectId) return null;
+    let order: AsanaRef[];
+    try {
+      order = await this.asana.list<AsanaRef>(`/sections/${sectionGid}/tasks`, {
+        opt_fields: 'gid',
+      });
+    } catch (error) {
+      if (error instanceof AsanaApiError) return null;
+      throw error;
+    }
+    const index = order.findIndex((entry) => entry.gid === gid);
+    if (index < 0) return null;
+
+    // Where each task in this place sits now: its home, or a further project.
+    const [homed, linked] = await Promise.all([
+      this.prisma.task.findMany({
+        where: {
+          workspaceId: this.workspaceId,
+          projectId: place.projectId,
+          sectionId: place.sectionId,
+          parentTaskId: null,
+          archivedAt: null,
+        },
+        select: { id: true, position: true },
+      }),
+      this.prisma.taskProject.findMany({
+        where: { projectId: place.projectId, sectionId: place.sectionId },
+        select: { taskId: true, position: true },
+      }),
+    ]);
+    const here = new Map<string, number>(homed.map((row) => [row.id, row.position]));
+    for (const row of linked) here.set(row.taskId, row.position);
+    const positionOf = (entry: AsanaRef | undefined): number | null => {
+      const id = entry ? this.ref('task', entry.gid) : undefined;
+      return id ? (here.get(id) ?? null) : null;
+    };
+
+    let before: number | null = null;
+    for (let i = index - 1; i >= 0 && before === null; i -= 1) before = positionOf(order[i]);
+    let after: number | null = null;
+    for (let i = index + 1; i < order.length && after === null; i += 1)
+      after = positionOf(order[i]);
+
+    if (after === null) return null;
+    if (before === null) return after - POSITION_STEP;
+    return before < after ? (before + after) / 2 : null;
   }
 
   /** A task deleted in Asana, archived here when it came across and is not already. */

@@ -175,8 +175,13 @@ Every `ASANA_LIVE_SYNC_INTERVAL_MS` (30 seconds), the worker:
    event on the task and are skipped.
 3. Reads each of those tasks again and writes it with the full run's own code
    (`AsanaImportRun.syncTasks`), so a task looks the same whichever brought it.
-   A task keeps its place unless it moved, and goes last where it moved to. A
-   new subtask goes under its top task. A task Asana answers 404 for is
+   A task keeps its place unless it moved. A task new to a section, or moved
+   into one, goes where Asana shows it there: the section's task list is read
+   (`GET /sections/{gid}/tasks`, one more request) and the task is put between
+   the nearest tasks either side of it that came across. It goes last when
+   that list cannot be read or nothing beside it is here. A new subtask goes
+   last under its top task. A task dragged to another place in the same
+   section keeps its place here until the next full run. A task Asana answers 404 for is
    archived, as Sync again archives it. A new task in a project that has not
    come across yet waits for the next full run, which brings the project.
    Its stories are read too, one more request, for Asana's record of what
