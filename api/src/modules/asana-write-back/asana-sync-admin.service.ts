@@ -21,6 +21,8 @@ import { PrismaService } from '../../database/prisma.service';
 import { AsanaWriteBackJob, QueueName, type AsanaWriteBackJobData } from '../../jobs/queue-names';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 
+import { AsanaWriteBackLedger } from './asana-write-back.ledger';
+
 /** How many changes the list shows at once. */
 const CHANGE_PAGE = 100;
 
@@ -47,6 +49,7 @@ export class AsanaSyncAdminService {
     private readonly config: AppConfigService,
     private readonly activity: ActivityLogsService,
     @InjectQueue(QueueName.ASANA_WRITE_BACK) private readonly queue: Queue,
+    private readonly ledger: AsanaWriteBackLedger,
   ) {}
 
   async status(workspaceId: string): Promise<AsanaSyncStatus> {
@@ -170,6 +173,9 @@ export class AsanaSyncAdminService {
       create: { workspaceId, ...data },
       update: data,
     });
+    // The API records some changes itself (archives, tags): it must not go on
+    // reading the old setting from its cache for the next few seconds.
+    this.ledger.forget(workspaceId);
 
     await this.activity.record({
       workspaceId,
