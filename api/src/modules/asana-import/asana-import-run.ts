@@ -52,6 +52,7 @@ import type {
   AsanaWorkspaceMembership,
 } from '../../integrations/asana/asana.types';
 import type { StorageService } from '../../integrations/storage/storage.service';
+import { AppException } from '../../common/exceptions/app.exception';
 import { normalizeRichText } from '../../common/utils/rich-text.util';
 import { readSnapshot, ruleAssignees } from '../automations/versions/rule-snapshot';
 import type { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
@@ -2694,9 +2695,19 @@ export class AsanaImportRun {
         await this.copyAttachment(attachment, item.taskId);
         counter.done += 1;
       } catch (error) {
-        counter.skipped = (counter.skipped ?? 0) + 1;
-        this.fail('attachment', { gid: attachment.gid, name: attachment.name ?? item.name }, error);
-        // Too large, or a type CoreTask refuses: the task still points at it in Asana.
+        // Too large, or a type CoreTask does not store: the task points at it
+        // in Asana instead. That is the file's answer, not a failure, and it
+        // is the same every run, so it is counted rather than reported.
+        if (error instanceof RefusedFile) {
+          this.counter('refusedFiles').done += 1;
+        } else {
+          counter.skipped = (counter.skipped ?? 0) + 1;
+          this.fail(
+            'attachment',
+            { gid: attachment.gid, name: attachment.name ?? item.name },
+            error,
+          );
+        }
         const url = attachment.permanent_url ?? attachment.view_url;
         if (url) links.push({ name: clip(attachment.name, LIMITS.filename, 'File'), url });
       }
@@ -2733,15 +2744,27 @@ export class AsanaImportRun {
     const { storage } = this.deps;
     const filename = clip(attachment.name?.replace(/[\\/]/g, '_'), LIMITS.filename, 'attachment');
     if ((attachment.size ?? 0) > storage.maxFileSizeBytes) {
-      throw new Error(`Larger than the ${storage.maxFileSizeBytes / 1024 / 1024} MB file limit.`);
+      throw new RefusedFile(
+        `Larger than the ${storage.maxFileSizeBytes / 1024 / 1024} MB file limit.`,
+      );
     }
     if (!attachment.download_url) throw new Error('Asana gave no download address.');
 
     const file = await this.asana.download(attachment.download_url, storage.maxFileSizeBytes);
     const mimeType =
       file.contentType.split(';')[0]?.trim().toLowerCase() || 'application/octet-stream';
-    // Throws for a type CoreTask does not accept, as an upload would be refused.
-    storage.assertUploadAllowed({ filename, mimeType, sizeBytes: file.body.length });
+    // Refused for a type CoreTask does not accept, as an upload would be.
+    try {
+      storage.assertUploadAllowed({ filename, mimeType, sizeBytes: file.body.length });
+    } catch (error) {
+      if (
+        error instanceof AppException &&
+        (error.code === 'UNSUPPORTED_MEDIA_TYPE' || error.code === 'PAYLOAD_TOO_LARGE')
+      ) {
+        throw new RefusedFile(error.message);
+      }
+      throw error;
+    }
 
     const objectKey = storage.buildObjectKey(this.workspaceId, filename);
     await storage.putObject(objectKey, file.body, mimeType);
@@ -3414,6 +3437,13 @@ export async function pool<T>(
   });
   await Promise.all(runners);
 }
+
+/**
+ * A file Asana holds that CoreTask will not store: too large, or a type an
+ * upload here would be refused for (a `.url` shortcut, say). The task links
+ * to it in Asana instead, and the run is not the worse for it.
+ */
+class RefusedFile extends Error {}
 
 /**
  * Asana answered the search and refused it: 402 on a plan without search, or

@@ -104,6 +104,11 @@ const TALLIES: { key: string; one: string; many: string }[] = [
   { key: 'attachments', one: 'file', many: 'files' },
   { key: 'links', one: 'linked file', many: 'linked files' },
   { key: 'emptyFiles', one: 'empty file skipped', many: 'empty files skipped' },
+  {
+    key: 'refusedFiles',
+    one: 'file CoreTask does not store, linked instead',
+    many: 'files CoreTask does not store, linked instead',
+  },
   { key: 'nested', one: 'subtask of a subtask', many: 'subtasks of subtasks' },
   {
     key: 'archived',

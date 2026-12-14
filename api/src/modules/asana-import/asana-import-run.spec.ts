@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Prisma } from '@prisma/client';
 
+import { AppException } from '../../common/exceptions/app.exception';
 import type { PrismaService } from '../../database/prisma.service';
 import {
   AsanaApiError,
@@ -1390,11 +1391,12 @@ describe('AsanaImportRun', () => {
     );
   });
 
-  it('links a file storage refuses back to Asana, and reports it', async () => {
+  it('links a file storage refuses back to Asana, and counts it rather than failing', async () => {
     const context = await setUp();
     const storage = fakeStorage();
+    // A `.url` shortcut, say: a type an upload here is refused for.
     storage.assertUploadAllowed.mockImplementation(() => {
-      throw new Error('The provided file type is not supported.');
+      throw AppException.badRequest('UNSUPPORTED_MEDIA_TYPE');
     });
     const org = organisation();
     const routes = org.routes;
@@ -1421,13 +1423,29 @@ describe('AsanaImportRun', () => {
     const task = rows(context, 'task').find((row) => row['title'] === 'Fix the boiler') as Row;
     expect(String(task['description'])).toContain('get_asset?asset_id=A1');
     expect(String(task['description'])).toContain('>boiler.png</a>');
+    // The same answer every run: nothing for an admin to act on.
+    expect(job.snapshot().errors).toEqual([]);
+    expect(job.snapshot().counts['refusedFiles']).toEqual({ done: 1 });
+  });
+
+  it('still reports a file that could not be stored for any other reason', async () => {
+    const context = await setUp();
+    const storage = fakeStorage();
+    storage.putObject.mockImplementation(async () => {
+      throw new Error('Storage is not answering.');
+    });
+
+    const { job } = await runImport(context, organisation(), storage);
+
+    expect(rows(context, 'attachment')).toHaveLength(0);
     expect(job.snapshot().errors).toEqual([
       expect.objectContaining({
         kind: 'attachment',
         externalId: 'A1',
-        message: 'The provided file type is not supported.',
+        message: 'Storage is not answering.',
       }),
     ]);
+    expect(job.snapshot().counts['refusedFiles']).toBeUndefined();
   });
 
   it('skips an empty file rather than reporting it or linking to it', async () => {
