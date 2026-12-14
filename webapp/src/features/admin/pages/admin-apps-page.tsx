@@ -428,6 +428,8 @@ function describeChange(change: AsanaSyncChange): string {
       return 'Commented';
     case 'ADD_ATTACHMENT':
       return 'Attached a file';
+    case 'ARCHIVE_TASK':
+      return 'Archived it (deleted in Asana)';
     default:
       return `Changed the ${[...new Set(change.fields.map(fieldLabel))].join(', ')}`;
   }

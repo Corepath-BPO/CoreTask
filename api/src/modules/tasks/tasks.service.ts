@@ -20,7 +20,7 @@ import type {
   TaskListMeta,
   TaskListSummary,
 } from '@coretask/types';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ApprovalStatus, Prisma, TaskKind, type Task as PrismaTask } from '@prisma/client';
 
 import { AppException } from '../../common/exceptions/app.exception';
@@ -51,6 +51,7 @@ import { ProjectActivityNotifier } from '../../integrations/notifications/projec
 import { NotificationDispatcher } from '../../integrations/notifications/notification.dispatcher';
 import { ProjectBroadcastService } from '../../websocket/project-broadcast.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
+import { AsanaWriteBackCapture } from '../asana-write-back/asana-write-back.capture';
 import {
   diffItemStories,
   snapshotFromTask,
@@ -103,6 +104,7 @@ export class TasksService {
     private readonly followerNotifier: FollowerNotifier,
     private readonly formulas: FormulaValuesService,
     private readonly projectNotifier: ProjectActivityNotifier,
+    @Optional() private readonly asanaWriteBack?: AsanaWriteBackCapture,
   ) {}
 
   async list(
@@ -1142,6 +1144,7 @@ export class TasksService {
       projectId: existing.projectId,
       summary: `Archived task "${existing.title}"`,
     });
+    await this.asanaWriteBack?.taskArchived(workspaceId, taskId, userId);
 
     const task = await this.withSubtaskRollup(updated);
     void this.broadcastEverywhere(

@@ -85,6 +85,27 @@ export class AsanaWriteBackCapture {
     });
   }
 
+  /**
+   * A person archived a task. No rule watches that either, so the services
+   * that archive say so here. Asana has no archive: the task is deleted
+   * there, into its trash. One that never reached Asana has nothing to delete.
+   */
+  async taskArchived(workspaceId: string, taskId: string, actorId: string): Promise<void> {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { projectId: true },
+    });
+    if (!task?.projectId || !(await this.ledger.covers(workspaceId, task.projectId))) return;
+    await this.record({
+      workspaceId,
+      projectId: task.projectId,
+      taskId,
+      actorId,
+      eventId: randomUUID(),
+      kind: AsanaWriteBackKind.ARCHIVE_TASK,
+    });
+  }
+
   /** The change kept, and its send queued a moment from now. */
   private async record(change: Prisma.AsanaWriteBackChangeCreateManyInput): Promise<void> {
     try {

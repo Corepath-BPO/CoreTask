@@ -5,10 +5,12 @@ import { WorkspaceMembersModule } from '../workspace-members/workspace-members.m
 
 import { AsanaSyncAdminController } from './asana-sync-admin.controller';
 import { AsanaSyncAdminService } from './asana-sync-admin.service';
+import { AsanaWriteBackLedgerModule } from './asana-write-back-ledger.module';
 
 /** Admin console › Apps › Asana sync, in the API. Sending happens in the worker. */
 @Module({
-  imports: [WorkspaceMembersModule, ActivityLogsModule],
+  // The API's own ledger, so a saved setting reaches its capture at once.
+  imports: [WorkspaceMembersModule, ActivityLogsModule, AsanaWriteBackLedgerModule],
   controllers: [AsanaSyncAdminController],
   providers: [AsanaSyncAdminService],
 })

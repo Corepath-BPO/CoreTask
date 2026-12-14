@@ -26,6 +26,7 @@ export const AsanaWriteBackKind = {
   MOVE_TASK: 'MOVE_TASK',
   ADD_COMMENT: 'ADD_COMMENT',
   ADD_ATTACHMENT: 'ADD_ATTACHMENT',
+  ARCHIVE_TASK: 'ARCHIVE_TASK',
 } as const;
 export type AsanaWriteBackKind = (typeof AsanaWriteBackKind)[keyof typeof AsanaWriteBackKind];
 export const ASANA_WRITE_BACK_KINDS = Object.values(AsanaWriteBackKind);

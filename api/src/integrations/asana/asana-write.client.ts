@@ -176,10 +176,23 @@ export class AsanaWriteClient {
     return this.send('POST', '/attachments', form, { opt_fields: 'name,size' }, false);
   }
 
+  /**
+   * Deletes the task: into Asana's trash, with its subtasks, where it can be
+   * brought back for 30 days. Safe to repeat; one already gone is not an error.
+   */
+  async deleteTask(gid: string): Promise<void> {
+    try {
+      await this.send('DELETE', `/tasks/${gid}`, null, {}, true);
+    } catch (error) {
+      if (error instanceof AsanaApiError && error.status === 404) return;
+      throw error;
+    }
+  }
+
   private async send<T>(
-    method: 'POST' | 'PUT',
+    method: 'POST' | 'PUT' | 'DELETE',
     path: string,
-    data: object | FormData,
+    data: object | FormData | null,
     params: AsanaParams,
     repeatable: boolean,
   ): Promise<T> {
@@ -207,9 +220,13 @@ export class AsanaWriteClient {
               headers: {
                 Authorization: `Bearer ${accessToken}`,
                 Accept: 'application/json',
-                ...(data instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+                ...(data === null || data instanceof FormData
+                  ? {}
+                  : { 'Content-Type': 'application/json' }),
               },
-              body: data instanceof FormData ? data : JSON.stringify({ data }),
+              ...(data === null
+                ? {}
+                : { body: data instanceof FormData ? data : JSON.stringify({ data }) }),
             },
             timeoutMs,
             'Asana',

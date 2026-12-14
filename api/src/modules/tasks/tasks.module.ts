@@ -4,6 +4,7 @@ import { AutomationEventsModule } from '../automations/automation-events.module'
 
 import { NotificationsIntegrationModule } from '../../integrations/notifications/notifications-integration.module';
 import { ActivityLogsModule } from '../activity-logs/activity-logs.module';
+import { AsanaWriteBackCaptureModule } from '../asana-write-back/asana-write-back-capture.module';
 import { CustomFieldsModule } from '../custom-fields/custom-fields.module';
 import { FollowersModule } from '../followers/followers.module';
 import { ProjectAccessModule } from '../project-access/project-access.module';
@@ -28,6 +29,8 @@ import { TimeEntriesService } from './time-entries.service';
     // For the formula values the List reads off each row. Nothing in the
     // custom-fields module imports this one back.
     CustomFieldsModule,
+    // A leaf: archiving a task tells write-back, as changing its tags does.
+    AsanaWriteBackCaptureModule,
   ],
   controllers: [TasksController, TimeEntriesController, TaskChecklistsController],
   providers: [TasksService, TaskProjectsService, TimeEntriesService, TaskChecklistsService],
