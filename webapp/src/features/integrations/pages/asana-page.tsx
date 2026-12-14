@@ -115,6 +115,11 @@ const TALLIES: { key: string; one: string; many: string }[] = [
     one: 'task deleted in Asana, archived',
     many: 'tasks deleted in Asana, archived',
   },
+  {
+    key: 'hidden',
+    one: 'task Asana no longer shows, archived',
+    many: 'tasks Asana no longer shows, archived',
+  },
   { key: 'restored', one: 'task back in Asana, restored', many: 'tasks back in Asana, restored' },
   { key: 'untagged', one: 'tag taken off in Asana', many: 'tags taken off in Asana' },
   { key: 'unfollowed', one: 'follower gone in Asana', many: 'followers gone in Asana' },
