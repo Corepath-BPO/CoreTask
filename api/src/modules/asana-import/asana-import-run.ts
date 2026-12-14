@@ -301,7 +301,9 @@ export class AsanaImportRun {
   private readonly writtenTasks = new Map<string, Promise<string>>();
   /** Projects whose task list Asana refused this run: their tasks were not looked for. */
   private readonly unlistedProjects = new Set<string>();
-  /** Refs (`type:gid`) of records an earlier run found deleted in Asana. */
+  /** Projects whose task list Asana gave this run: a task missing from one has left it. */
+  private readonly listedProjects = new Set<string>();
+  /** Refs (`type:gid`) of records an earlier run found deleted in Asana, or hidden from it. */
   private readonly sourceDeleted = new Set<string>();
   /** Comments CoreTask posted to Asana: CoreTask's own copy is the one kept. */
   private readonly postedStories = new Set<string>();
@@ -1569,6 +1571,7 @@ export class AsanaImportRun {
           project: project.gid,
           opt_fields: TASK_FIELDS,
         });
+        this.listedProjects.add(project.gid);
         for (const [index, task] of tasks.entries()) {
           const entry = listed.get(task.gid);
           if (entry) {
@@ -2227,15 +2230,20 @@ export class AsanaImportRun {
   // -------------------------------------------------------------------------
 
   /**
-   * Tasks deleted in Asana since an earlier run, archived here.
+   * Tasks deleted in Asana since an earlier run, or hidden from this sync,
+   * archived here.
    *
    * A task this run did not reach is not necessarily gone: it may have moved
-   * to a project that did not come across, or to one the token cannot open. So
-   * each is asked for by its gid, and archived only when Asana answers that
-   * there is no such task (404). A subtask is settled by its parent, as it is
-   * in Asana, which answers 403 rather than 404 for a deleted task's subtasks.
-   * Tasks in a project whose list Asana refused this run were not looked for,
-   * so they are not asked about.
+   * to a project that did not come across. So each is asked for by its gid,
+   * and archived when Asana answers that there is no such task (404). A
+   * top-level task Asana will not show (403) is archived too when its project
+   * was listed this run without it: it was made private, or taken out of the
+   * project into one the token cannot open, so the project no longer has it.
+   * One whose project Asana did not list is left alone, since then it is the
+   * token that lost the project, not the task that left. A subtask is settled
+   * by its parent, as it is in Asana, which answers 403 rather than 404 for a
+   * deleted task's subtasks. Tasks in a project whose list Asana refused this
+   * run were not looked for, so they are not asked about.
    *
    * Archived, not deleted: comments and history stay, and a person can restore
    * one. A task that comes back out of Asana's trash is restored by the next
@@ -2253,6 +2261,7 @@ export class AsanaImportRun {
     if (unseen.size === 0) return;
 
     const unlisted = new Set([...this.unlistedProjects].map((gid) => this.ref('project', gid)));
+    const listed = new Set([...this.listedProjects].map((gid) => this.ref('project', gid)));
     const tasks = await this.prisma.task.findMany({
       where: { id: { in: [...unseen.keys()] }, workspaceId: this.workspaceId, archivedAt: null },
       select: { id: true, title: true, projectId: true, parentTaskId: true },
@@ -2274,8 +2283,15 @@ export class AsanaImportRun {
         const status = error instanceof AsanaApiError ? error.status : null;
         try {
           if (status === 404) counter.done += await this.archiveGone(task);
-          // 403: there, but not to this token. Anything else is not an answer.
-          else if (status !== 403) this.fail('deleted_check', { gid, name: task.title }, error);
+          // 403: there, but not to this token. It has left a project that was
+          // listed without it; otherwise the token may have lost the project.
+          else if (status === 403) {
+            if (!task.parentTaskId && task.projectId && listed.has(task.projectId)) {
+              this.counter('hidden').done += await this.archiveGone(task, 'hidden');
+            }
+          }
+          // Anything else is not an answer.
+          else this.fail('deleted_check', { gid, name: task.title }, error);
         } catch (writeError) {
           this.fail('deleted_check', { gid, name: task.title }, writeError);
         }
@@ -2284,12 +2300,18 @@ export class AsanaImportRun {
     });
   }
 
-  /** A task Asana deleted, and its subtasks at every level, archived; their refs say why. */
-  private async archiveGone(task: {
-    id: string;
-    title: string;
-    projectId: string | null;
-  }): Promise<number> {
+  /**
+   * A task Asana deleted or no longer shows, and its subtasks at every level,
+   * archived; their refs say so, and the task is restored if Asana has it again.
+   */
+  private async archiveGone(
+    task: {
+      id: string;
+      title: string;
+      projectId: string | null;
+    },
+    why: 'deleted' | 'hidden' = 'deleted',
+  ): Promise<number> {
     const archivedAt = new Date();
     const ids = [task.id, ...(await descendantIds(this.prisma, [task.id]))];
 
@@ -2324,7 +2346,9 @@ export class AsanaImportRun {
         entity: ActivityEntity.TASK,
         entityId: task.id,
         projectId: task.projectId,
-        summary: `Archived task "${clip(task.title, 400)}": deleted in Asana`,
+        summary: `Archived task "${clip(task.title, 400)}": ${
+          why === 'deleted' ? 'deleted in Asana' : 'Asana no longer shows it to this sync'
+        }`,
         metadata: { source: 'asana', runId: this.runId },
       },
     });
@@ -3074,7 +3098,8 @@ export class AsanaImportRun {
       if (!(error instanceof AsanaApiError)) throw error;
       // Deleted in Asana: archived here, as Sync again does.
       if (error.status === 404) return this.archiveIfHere(gid);
-      // Moved where the token cannot see: left as it is.
+      // Moved where the token cannot see: left as it is until the next full
+      // run, which archives it if its project no longer lists it.
       if (error.status === 403) return null;
       throw error;
     }
@@ -3406,7 +3431,13 @@ export class AsanaImportRun {
     const projects = this.counter('projects').done;
     const tasks = this.counter('tasks').done + this.counter('subtasks').done;
     const archived = this.counter('archived').done;
-    const deleted = archived > 0 ? `, and archived ${archived} deleted there` : '';
+    const hiddenCount = this.counts['hidden'];
+    const hidden = typeof hiddenCount === 'object' ? hiddenCount.done : 0;
+    const gone = [
+      archived > 0 ? `${archived} deleted there` : '',
+      hidden > 0 ? `${hidden} it no longer shows` : '',
+    ].filter(Boolean);
+    const deleted = gone.length > 0 ? `, and archived ${gone.join(' and ')}` : '';
     await this.prisma.activityLog.create({
       data: {
         workspaceId: this.workspaceId,

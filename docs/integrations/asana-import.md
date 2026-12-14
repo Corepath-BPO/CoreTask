@@ -116,14 +116,19 @@ left alone.
 
 A task deleted in Asana is archived here, with its subtasks, never deleted.
 After the subtasks, a run asks Asana by gid about every imported task it did
-not reach, and archives one only when Asana answers 404. Anything else leaves
-the task as it is: a task moved to a project that did not come across is still
-there (200), and one moved where the token cannot see is 403. A subtask is
-settled by its parent, since Asana answers 403 for a deleted task's subtasks.
-The tasks of a project whose list Asana refused that run are not asked about.
-Each archived task gets an activity entry, and its mapping row records when
-(`external_refs.sourceDeletedAt`). A task restored from Asana's trash is
-restored here by the next run. One a person restores in CoreTask while Asana
+not reach, and archives one when Asana answers 404. A top-level task Asana
+answers 403 for is archived too when its project was listed that run without
+it: someone made it private, or moved it where the token cannot see, so the
+project no longer has it in Asana. When the project itself was not listed, the
+token lost the project rather than the task left it, and its tasks stay. A task
+moved to a project that did not come across is still there (200) and stays. A
+subtask is settled by its parent, since Asana answers 403 for a deleted task's
+subtasks. The tasks of a project whose list Asana refused that run are not
+asked about. Live sync leaves a task it cannot read for the next full run.
+Each archived task gets an activity entry saying which it was, and its mapping
+row records when (`external_refs.sourceDeletedAt`). A task restored from
+Asana's trash, or that Asana shows the sync again, is restored here by the next
+run. One a person restores in CoreTask while Asana
 still has it deleted stays restored. Other records deleted in Asana (projects,
 sections, files) are still left in place.
 

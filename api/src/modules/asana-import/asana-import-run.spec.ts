@@ -1214,26 +1214,86 @@ describe('AsanaImportRun', () => {
     expect(rows(context, 'taskTemplate')).toEqual([ours]);
   });
 
-  it('keeps a task Asana still has, or will not show, that this run did not reach', async () => {
+  it('keeps a task Asana still has that this run did not reach', async () => {
     const context = await setUp();
     await runImport(context);
 
     // Moved to a project that does not come across.
-    const moved = await runImport(
+    const { status } = await runImport(
       context,
       withoutT1(() => ({ gid: 'T1' })),
     );
-    // Moved to one the token cannot open.
-    const hidden = await runImport(
-      context,
-      withoutT1(() => {
-        throw new AsanaApiError('/tasks/T1', 403, 'Not authorized');
-      }),
-    );
 
-    expect([moved.status, hidden.status]).toEqual(['SUCCEEDED', 'SUCCEEDED']);
+    expect(status).toBe('SUCCEEDED');
     expect(taskTitled(context, 'Fix the boiler')['archivedAt']).toBeUndefined();
     expect(taskRef(context, 'T1')['sourceDeletedAt']).toBeUndefined();
+  });
+
+  const hiddenT1 = () =>
+    withoutT1(() => {
+      throw new AsanaApiError('/tasks/T1', 403, 'Not authorized');
+    });
+
+  it('archives a task its project no longer lists and Asana will not show', async () => {
+    const context = await setUp();
+    await runImport(context);
+
+    // Made private, or moved to a project the token cannot open.
+    const { status, job } = await runImport(context, hiddenT1());
+
+    expect(status).toBe('SUCCEEDED');
+    for (const title of ['Fix the boiler', 'Check pressure', 'Write down the reading']) {
+      expect(taskTitled(context, title)['archivedAt']).toBeInstanceOf(Date);
+    }
+    expect(taskTitled(context, 'Order parts')['archivedAt']).toBeUndefined();
+    expect(taskRef(context, 'T1')['sourceDeletedAt']).toBeInstanceOf(Date);
+    expect(job.snapshot().counts['hidden']).toEqual({ done: 3 });
+    expect(job.snapshot().counts['archived']).toEqual({ done: 0 });
+    expect(job.snapshot().errors).toEqual([]);
+    expect(rows(context, 'activityLog')).toContainEqual(
+      expect.objectContaining({
+        action: 'ARCHIVED',
+        entityId: taskTitled(context, 'Fix the boiler')['id'],
+        summary: 'Archived task "Fix the boiler": Asana no longer shows it to this sync',
+      }),
+    );
+  });
+
+  it('restores a hidden task once Asana shows it again', async () => {
+    const context = await setUp();
+    await runImport(context);
+    await runImport(context, hiddenT1());
+
+    const { job } = await runImport(context);
+
+    expect(taskTitled(context, 'Fix the boiler')['archivedAt']).toBeNull();
+    expect(taskRef(context, 'T1')['sourceDeletedAt']).toBeNull();
+    expect(job.snapshot().counts['restored']).toEqual({ done: 3 });
+  });
+
+  it('keeps the tasks of a project the token can no longer see', async () => {
+    const context = await setUp();
+    await runImport(context);
+    const org = organisation();
+    const routes = org.routes;
+
+    // The token lost P1 itself: Asana lists neither the project nor its tasks.
+    const { status, job } = await runImport(context, {
+      ...org,
+      routes: (path: string, params: AsanaParams) => {
+        if (/^\/tasks\/[^/]+$/.test(path)) throw new AsanaApiError(path, 403, 'Not authorized');
+        const result = routes(path, params);
+        if (path === '/projects')
+          return result.filter((project) => (project as Row)['gid'] !== 'P1');
+        if (path === '/tasks' && params['project'] === 'P1') return [];
+        return path === '/tasks' ? result.filter((task) => (task as Row)['gid'] !== 'T1') : result;
+      },
+    });
+
+    expect(status).toBe('SUCCEEDED');
+    expect(taskTitled(context, 'Fix the boiler')['archivedAt']).toBeUndefined();
+    expect(taskTitled(context, 'Order parts')['archivedAt']).toBeUndefined();
+    expect(job.snapshot().counts['hidden']).toBeUndefined();
   });
 
   it('does not ask about the tasks of a project Asana would not list', async () => {
