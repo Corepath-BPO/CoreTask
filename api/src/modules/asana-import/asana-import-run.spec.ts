@@ -307,6 +307,11 @@ function organisation() {
           ];
         case '/projects/P2/sections':
           return [{ gid: 'S3', name: 'Untitled section' }];
+        // A section's tasks in Asana's order, which live sync places a task by.
+        case '/sections/S1/tasks':
+          return [{ gid: 'T1' }];
+        case '/sections/S2/tasks':
+          return [{ gid: 'T2' }];
         case '/projects/P1/custom_field_settings':
           return [
             { gid: 'CFS1', custom_field: { gid: 'F1' } },
@@ -373,6 +378,7 @@ function organisation() {
           ];
         default:
           if (path.endsWith('/subtasks') || path.endsWith('/stories')) return [];
+          if (/^\/sections\/[^/]+\/tasks$/.test(path)) return [];
           throw new Error(`Unexpected Asana call: ${path}`);
       }
     },
@@ -1709,6 +1715,85 @@ describe('AsanaImportRun live sync', () => {
     for (const sibling of siblings) {
       expect(added['position'] as number).toBeGreaterThan(sibling['position'] as number);
     }
+  });
+
+  describe('a top-level task made or moved in Asana', () => {
+    const newTask = {
+      gid: 'T3',
+      name: 'Bleed the radiators',
+      completed: false,
+      num_subtasks: 0,
+      memberships: [{ project: { gid: 'P1' }, section: { gid: 'S1' } }],
+    };
+
+    it('goes where Asana shows it in its section: made at the top', async () => {
+      const context = await setUp();
+      await runImport(context);
+      const first = titled(context, 'Fix the boiler');
+      const { run } = await liveRun(
+        context,
+        liveOrg({ T3: () => newTask }, (path) =>
+          path === '/sections/S1/tasks' ? [{ gid: 'T3' }, { gid: 'T1' }] : null,
+        ),
+      );
+
+      await run.syncTasks(['T3'], new Set());
+
+      const added = titled(context, 'Bleed the radiators');
+      expect(added['sectionId']).toBe(first['sectionId']);
+      expect(added['position'] as number).toBeLessThan(first['position'] as number);
+    });
+
+    it('goes between the tasks Asana has either side of it: moved in from another section', async () => {
+      const context = await setUp();
+      await runImport(context);
+      const org = organisation();
+      // Two tasks already in To do, and Order parts moved in between them.
+      const { run: first } = await liveRun(
+        context,
+        liveOrg({ T3: () => newTask }, (path) =>
+          path === '/sections/S1/tasks' ? [{ gid: 'T1' }, { gid: 'T3' }] : null,
+        ),
+      );
+      await first.syncTasks(['T3'], new Set());
+      const moved = {
+        ...org.tasks['T2'],
+        memberships: [{ project: { gid: 'P1' }, section: { gid: 'S1' } }],
+      };
+      const { run } = await liveRun(
+        context,
+        liveOrg({ T2: () => moved }, (path) =>
+          path === '/sections/S1/tasks' ? [{ gid: 'T1' }, { gid: 'T2' }, { gid: 'T3' }] : null,
+        ),
+      );
+
+      await run.syncTasks(['T2'], new Set());
+
+      const order = rows(context, 'task')
+        .filter((row) => row['sectionId'] === titled(context, 'Fix the boiler')['sectionId'])
+        .filter((row) => row['parentTaskId'] === null)
+        .sort((a, b) => (a['position'] as number) - (b['position'] as number))
+        .map((row) => row['title']);
+      expect(order).toEqual(['Fix the boiler', 'Order parts', 'Bleed the radiators']);
+    });
+
+    it('goes last when Asana will not list the section', async () => {
+      const context = await setUp();
+      await runImport(context);
+      const first = titled(context, 'Fix the boiler');
+      const { run } = await liveRun(
+        context,
+        liveOrg({ T3: () => newTask }, (path) => {
+          if (path !== '/sections/S1/tasks') return null;
+          throw new AsanaApiError(path, 403, 'Forbidden');
+        }),
+      );
+
+      await run.syncTasks(['T3'], new Set());
+
+      const added = titled(context, 'Bleed the radiators');
+      expect(added['position'] as number).toBeGreaterThan(first['position'] as number);
+    });
   });
 
   it('keeps what is on its way to Asana as CoreTask has it', async () => {
