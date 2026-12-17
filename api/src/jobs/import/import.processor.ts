@@ -50,7 +50,7 @@ export class ImportProcessor extends WorkerHost implements OnApplicationBootstra
       case ImportJob.ASANA_LIVE_SYNC:
         return this.live.tick((job.data ?? {}) as LiveSyncJobData);
       case ImportJob.ASANA_NIGHTLY_SYNC:
-        return { workspaces: await this.live.requestNightlyRuns() };
+        return { workspaces: await this.live.requestNightlyCatchUps() };
       default:
         this.logger.warn({ name: job.name }, 'Unknown import job');
         return { skipped: true };

@@ -22,6 +22,7 @@ import {
   AsanaImportRun,
   pool,
   readableError,
+  type CatchUpResult,
   type DefinitionChanges,
   type LiveChange,
 } from './asana-import-run';
@@ -36,6 +37,11 @@ const MAX_PAGES = 20;
 const WEBHOOK_CHECK_MS = 5 * 60_000;
 /** Past this many changes in one project, one "the list changed" instead of one per task. */
 const ANNOUNCE_EACH_UP_TO = 25;
+/**
+ * How far back the nightly catch-up reads: a day, and an hour more, so two
+ * nights overlap and nothing between them is missed.
+ */
+const NIGHTLY_WINDOW_MS = 25 * 3_600_000;
 
 interface Prepared {
   run: AsanaImportRun;
@@ -58,9 +64,11 @@ interface Prepared {
  * delivery costs nothing but the wait.
  *
  * Asana's events are at-most-once and a stream's token lapses after 24
- * hours, so a full Sync again backs it up: when live sync is switched on
- * (after the streams have their tokens, so nothing during the run is lost),
- * whenever a token has lapsed, and nightly.
+ * hours, so a catch-up backs it up: when live sync is switched on, whenever a
+ * token has lapsed, and nightly. It reads only what Asana changed since the
+ * time it starts from (`AsanaImportRun.catchUp`), after the streams have
+ * their new tokens, so nothing that changes meanwhile is lost. Nothing is
+ * read again from the start unless someone asks for a full Sync again.
  *
  * Like the import, it writes straight to the database: Asana's own rules have
  * already run on these changes, so none of CoreTask's fire, and nobody is
@@ -112,17 +120,29 @@ export class AsanaLiveSyncService {
     return { workspaces: syncs.length, changes };
   }
 
-  /** Nightly: every workspace live syncing gets a full Sync again on its next tick. */
-  async requestNightlyRuns(): Promise<number> {
-    const { count } = await this.prisma.asanaLiveSync.updateMany({
+  /**
+   * Nightly: every workspace live syncing catches up on its next tick, over
+   * the last day, for anything Asana's events dropped. Only what changed in
+   * that day is read.
+   */
+  async requestNightlyCatchUps(): Promise<number> {
+    const syncs = await this.prisma.asanaLiveSync.findMany({
       where: { enabled: true },
-      data: { needsFullSync: true },
+      select: { workspaceId: true, catchUpFrom: true },
     });
-    return count;
+    const from = new Date(Date.now() - NIGHTLY_WINDOW_MS);
+    for (const sync of syncs) {
+      await this.prisma.asanaLiveSync.update({
+        where: { workspaceId: sync.workspaceId },
+        data: { catchUpFrom: earliest(sync.catchUpFrom, from) },
+      });
+    }
+    return syncs.length;
   }
 
   private async syncWorkspace(sync: AsanaLiveSync, only: Set<string> | null): Promise<number> {
     const { workspaceId } = sync;
+    const startedAt = new Date();
 
     const active = await this.prisma.importRun.findFirst({
       where: {
@@ -150,9 +170,21 @@ export class AsanaLiveSyncService {
       only ? followed.filter((gid) => only.has(gid)) : followed,
     );
 
-    if (sync.needsFullSync || streams.lapsed) {
+    // Only a row an earlier release flagged; nothing asks for one any more.
+    if (sync.needsFullSync) {
       await this.startFullRun(sync, lastRun.externalWorkspaceId);
       return 0;
+    }
+
+    // A lapsed stream missed events: catch up from the last time every
+    // stream was read. Kept on the row first, since the streams already have
+    // their new tokens and a failed catch-up must be tried again.
+    const lapsedFrom = streams.lapsed
+      ? (sync.caughtUpAt ?? lastRun.startedAt ?? lastRun.finishedAt)
+      : null;
+    const catchUpFrom = earliest(sync.catchUpFrom, lapsedFrom);
+    if (lapsedFrom && catchUpFrom) {
+      await this.prisma.asanaLiveSync.update({ where: { workspaceId }, data: { catchUpFrom } });
     }
 
     // The run is kept between full runs; who has been removed since is not.
@@ -166,7 +198,27 @@ export class AsanaLiveSyncService {
     if (work.deletedStories.size > 0) {
       changes.push(...(await run.removeComments([...work.deletedStories])));
     }
-    await this.announce(workspaceId, changes, work.sections, run);
+
+    // A nudge stays quick: the next scheduled tick catches up. One that fails
+    // stays due, and what the events brought is still announced.
+    let caughtUp: CatchUpResult | null = null;
+    let catchUpError: string | null = null;
+    if (catchUpFrom && !only) {
+      try {
+        caughtUp = await this.catchUp(run, workspaceId, catchUpFrom);
+        changes.push(...caughtUp.changes);
+      } catch (error) {
+        catchUpError = readableError(error);
+        this.logger.warn({ err: error, workspaceId }, 'Asana catch-up failed; trying again');
+      }
+    }
+    await this.announce(
+      workspaceId,
+      changes,
+      work.sections,
+      run,
+      caughtUp?.reorderedProjectIds ?? [],
+    );
 
     const updated: string[] = [];
     for (const [projectGid, parts] of work.projects) {
@@ -191,6 +243,10 @@ export class AsanaLiveSyncService {
       where: { workspaceId },
       data: {
         lastPolledAt: now,
+        // Every stream read, and any catch-up due done: nothing before this
+        // tick began is left unread. A nudge reads only some streams.
+        ...(!only && (!catchUpFrom || caughtUp) ? { caughtUpAt: startedAt } : {}),
+        ...(caughtUp ? { catchUpFrom: null, lastCatchUpAt: now } : {}),
         ...(count > 0
           ? {
               lastChangeAt: now,
@@ -198,9 +254,11 @@ export class AsanaLiveSyncService {
               countedOn: new Date(today),
             }
           : {}),
-        lastError: failures[0]
-          ? clipError(`${failures[0].name ?? failures[0].externalId}: ${failures[0].message}`)
-          : null,
+        lastError: catchUpError
+          ? clipError(`Catching up: ${catchUpError}`)
+          : failures[0]
+            ? clipError(`${failures[0].name ?? failures[0].externalId}: ${failures[0].message}`)
+            : null,
       },
     });
     if (count > 0 || failures.length > 0) {
@@ -246,9 +304,33 @@ export class AsanaLiveSyncService {
   }
 
   /**
+   * Asana's changes since `from`, read by the run's catch-up, then the
+   * workspace's people, teams and portfolios, which have no events. Returns
+   * what it wrote, for the tick to announce.
+   */
+  private async catchUp(
+    run: AsanaImportRun,
+    workspaceId: string,
+    from: Date,
+  ): Promise<CatchUpResult> {
+    const result = await run.catchUp(from);
+    await run.syncWorkspaceExtras();
+    this.logger.log(
+      {
+        workspaceId,
+        since: from.toISOString(),
+        read: result.read,
+        reordered: result.reorderedProjectIds.length,
+      },
+      'Asana live sync caught up',
+    );
+    return result;
+  }
+
+  /**
    * Every project's events since its last token. A project without a token
    * gets one, which starts its stream now. A lapsed token means events were
-   * missed, which only a full run can make up.
+   * missed, which a catch-up makes up.
    */
   private async readStreams(
     workspaceId: string,
@@ -276,7 +358,7 @@ export class AsanaLiveSyncService {
         }
       } catch (error) {
         // A project Asana no longer shows this token (deleted, made private)
-        // has nothing to read; the next full run settles it.
+        // has nothing to read, and a catch-up leaves it out too.
         if (error instanceof AsanaApiError && (error.status === 403 || error.status === 404))
           return;
         throw error;
@@ -414,12 +496,17 @@ export class AsanaLiveSyncService {
     return projects.size;
   }
 
-  /** Tells open boards, task panels and lists what changed. */
+  /**
+   * Tells open boards, task panels and lists what changed. A project whose
+   * sections changed, or whose tasks were put back in Asana's order, is told
+   * its whole list changed.
+   */
   private async announce(
     workspaceId: string,
     changes: LiveChange[],
     sectionProjects: Set<string>,
     run: AsanaImportRun,
+    reorderedProjectIds: readonly string[] = [],
   ): Promise<void> {
     const byProject = new Map<string, string[]>();
     for (const change of changes) {
@@ -431,6 +518,8 @@ export class AsanaLiveSyncService {
       const projectId = run.projectIdOf(projectGid);
       if (projectId && !byProject.has(projectId)) byProject.set(projectId, []);
     }
+    // One "the list changed" for the project: its order moved, not one task.
+    for (const projectId of reorderedProjectIds) byProject.set(projectId, []);
 
     const occurredAt = new Date().toISOString();
     for (const [projectId, taskIds] of byProject) {
@@ -457,4 +546,11 @@ export class AsanaLiveSyncService {
 
 function clipError(message: string): string {
   return message.length > 500 ? `${message.slice(0, 499)}…` : message;
+}
+
+/** The earlier of two times, either of which may be missing. */
+export function earliest(a: Date | null | undefined, b: Date | null | undefined): Date | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return a <= b ? a : b;
 }

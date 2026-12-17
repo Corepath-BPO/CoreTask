@@ -2328,7 +2328,7 @@ describe('AsanaImportRun live sync', () => {
     expect(titled(context, 'Order parts')['sectionId']).toBe(blocked['id']);
   });
 
-  it('leaves a new task in a project that did not come across for the next full run', async () => {
+  it('leaves a new task in a project that did not come across, to come with its project', async () => {
     const context = await setUp();
     await runImport(context);
     const before = rows(context, 'task').length;
@@ -2337,6 +2337,348 @@ describe('AsanaImportRun live sync', () => {
 
     expect(await run.syncTasks(['T9'], new Set())).toEqual([]);
     expect(rows(context, 'task')).toHaveLength(before);
+  });
+});
+
+describe('AsanaImportRun catch-up', () => {
+  /** When Asana last changed each task, as the import kept it. */
+  const THEN = '2026-10-05T09:00:00.000Z';
+  /** A change made while the event streams were not being read. */
+  const NOW = '2026-10-06T09:00:00.000Z';
+  const SINCE = new Date('2026-10-06T00:00:00.000Z');
+
+  /**
+   * The organisation with every task stamped with when Asana last changed it,
+   * each answered by its gid as the lists have it (404 once no list has it),
+   * and some answers replaced: `null` from `change` keeps the original.
+   */
+  function stampedOrg(change: (path: string, params: AsanaParams) => unknown = () => null) {
+    const org = organisation();
+    const stamp = (path: string, answer: unknown): unknown[] => {
+      const parent = /^\/tasks\/([^/]+)\/subtasks$/.exec(path)?.[1];
+      if (path !== '/tasks' && !parent) return answer as unknown[];
+      return (answer as Row[]).map((task) => ({
+        modified_at: THEN,
+        ...(parent ? { parent: { gid: parent } } : {}),
+        ...task,
+      }));
+    };
+    const routes = (path: string, params: AsanaParams): unknown[] => {
+      const changed = change(path, params);
+      if (changed !== null && changed !== undefined) return stamp(path, changed);
+      const one = /^\/tasks\/([^/]+)$/.exec(path)?.[1];
+      if (!one) return stamp(path, org.routes(path, params));
+      const found = known().get(one);
+      if (!found) throw new AsanaApiError(path, 404, `Unknown object: ${one}`);
+      return found as unknown as unknown[];
+    };
+    /** Every task and subtask the lists have now, by gid. */
+    const known = () => {
+      const byGid = new Map<string, Row>();
+      const queue: Row[] = ['P1', 'P2'].flatMap(
+        (project) => routes('/tasks', { project }) as Row[],
+      );
+      while (queue.length > 0) {
+        const task = queue.shift() as Row;
+        const gid = task['gid'] as string;
+        if (byGid.has(gid)) continue;
+        byGid.set(gid, task);
+        queue.push(...(routes(`/tasks/${gid}/subtasks`, {}) as Row[]));
+      }
+      return byGid;
+    };
+    return { ...org, routes };
+  }
+
+  /** P1's list with its tasks as `edit` leaves them; a task `edit` drops is gone from it. */
+  const p1Listed =
+    (edit: (tasks: Row[]) => Row[]) =>
+    (path: string, params: AsanaParams): unknown =>
+      path === '/tasks' && params['project'] === 'P1'
+        ? edit(stampedOrg().routes(path, params) as Row[])
+        : null;
+
+  async function catchUpRun(
+    context: Awaited<ReturnType<typeof setUp>>,
+    org: ReturnType<typeof stampedOrg>,
+    options: { search?: Search; writeBack?: AsanaImportDeps['writeBack'] } = {},
+  ) {
+    const asana = fakeAsana(org.routes, options.search);
+    const run = new AsanaImportRun(
+      {
+        prisma: context.db.prisma,
+        asana: asana as unknown as AsanaApiClient,
+        storage: fakeStorage() as unknown as StorageService,
+        logger: logger as never,
+        concurrency: 3,
+        writeBack: options.writeBack,
+      },
+      null,
+      context.workspaceId,
+      WS,
+      context.starterId,
+    );
+    await run.prepareLive();
+    asana.get.mockClear();
+    asana.list.mockClear();
+    return { run, asana };
+  }
+
+  const titled = (context: Awaited<ReturnType<typeof setUp>>, title: string) =>
+    rows(context, 'task').find((row) => row['title'] === title) as Row;
+  /** The single tasks read again. */
+  const read = (asana: ReturnType<typeof fakeAsana>) =>
+    asana.get.mock.calls
+      .map(([path]) => path)
+      .filter((path) => /^\/tasks\/[^/]+$/.test(path) && !path.endsWith('/search'));
+
+  async function imported(org = stampedOrg()) {
+    const context = await setUp();
+    await runImport(context, org);
+    return context;
+  }
+
+  it('reads nothing again when nothing changed', async () => {
+    const context = await imported();
+    const { run, asana } = await catchUpRun(context, stampedOrg());
+
+    expect(await run.catchUp(SINCE)).toEqual({ changes: [], read: 0, reorderedProjectIds: [] });
+    expect(read(asana)).toEqual([]);
+    // Only the followed projects' lists: never a subtask list, a story or a file.
+    expect(new Set(asana.list.mock.calls.map(([path]) => path))).toEqual(new Set(['/tasks']));
+  });
+
+  it('reads only the task Asana changed since, not the whole organisation', async () => {
+    const context = await imported();
+    const before = titled(context, 'Fix the boiler');
+    const renamed = (task: Row) =>
+      task['gid'] === 'T1' ? { ...task, name: 'Fix the boiler today', modified_at: NOW } : task;
+    const { run, asana } = await catchUpRun(
+      context,
+      stampedOrg((path, params) =>
+        path === '/tasks' ? (stampedOrg().routes(path, params) as Row[]).map(renamed) : null,
+      ),
+    );
+
+    const result = await run.catchUp(SINCE);
+
+    expect(titled(context, 'Fix the boiler today')['id']).toBe(before['id']);
+    expect(read(asana)).toEqual(['/tasks/T1']);
+    expect(result.read).toBe(1);
+    expect(result.changes).toEqual([
+      { taskId: before['id'], projectIds: expect.arrayContaining([before['projectId']]) },
+    ]);
+  });
+
+  it('finds a changed subtask by search, and leaves a task in no followed project', async () => {
+    const context = await imported();
+    const search = jest.fn((): Row[] => [
+      { gid: 'ST1', modified_at: NOW, parent: { gid: 'T1' } },
+      { gid: 'TX', modified_at: NOW, memberships: [{ project: { gid: 'PX' } }] },
+    ]);
+    const { run, asana } = await catchUpRun(
+      context,
+      stampedOrg((path) =>
+        path === '/tasks/ST1'
+          ? {
+              gid: 'ST1',
+              name: 'Check the pressure twice',
+              parent: { gid: 'T1' },
+              num_subtasks: 1,
+              modified_at: NOW,
+            }
+          : null,
+      ),
+      { search },
+    );
+
+    await run.catchUp(SINCE);
+
+    // From a little before, so a change made as the streams lapsed is not missed.
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({ 'modified_at.after': '2026-10-05T23:50:00.000Z' }),
+    );
+    const subtask = titled(context, 'Check the pressure twice');
+    expect(subtask['parentTaskId']).toBe(titled(context, 'Fix the boiler')['id']);
+    expect(read(asana)).toEqual(['/tasks/ST1']);
+  });
+
+  it('archives a task Asana deleted, which only its project’s list shows', async () => {
+    const context = await imported();
+    const orderParts = titled(context, 'Order parts');
+    const { run } = await catchUpRun(
+      context,
+      stampedOrg(p1Listed((tasks) => tasks.filter((task) => task['gid'] !== 'T2'))),
+    );
+
+    const result = await run.catchUp(SINCE);
+
+    expect(orderParts['archivedAt']).toBeInstanceOf(Date);
+    const ref = rows(context, 'externalRef').find(
+      (row) => row['entityType'] === 'task' && row['externalId'] === 'T2',
+    ) as Row;
+    expect(ref['sourceDeletedAt']).toBeInstanceOf(Date);
+    expect(result.changes.map((change) => change.taskId)).toEqual([orderParts['id']]);
+  });
+
+  it('archives a top-level task this token can no longer see', async () => {
+    const context = await imported();
+    const orderParts = titled(context, 'Order parts');
+    const listed = p1Listed((tasks) => tasks.filter((task) => task['gid'] !== 'T2'));
+    const { run } = await catchUpRun(
+      context,
+      stampedOrg((path, params) => {
+        if (path === '/tasks/T2') throw new AsanaApiError(path, 403, 'Not authorized');
+        return listed(path, params);
+      }),
+    );
+
+    await run.catchUp(SINCE);
+
+    expect(orderParts['archivedAt']).toBeInstanceOf(Date);
+  });
+
+  it('archives a subtask Asana deleted, found by its parent’s count', async () => {
+    const context = await imported();
+    const { run, asana } = await catchUpRun(
+      context,
+      stampedOrg((path, params) => {
+        if (path === '/tasks') {
+          return (stampedOrg().routes(path, params) as Row[]).map((task) =>
+            task['gid'] === 'T1' ? { ...task, num_subtasks: 0 } : task,
+          );
+        }
+        return path === '/tasks/T1/subtasks' ? [] : null;
+      }),
+    );
+
+    await run.catchUp(SINCE);
+
+    expect(titled(context, 'Check pressure')['archivedAt']).toBeInstanceOf(Date);
+    expect(titled(context, 'Fix the boiler')['archivedAt']).toBeFalsy();
+    expect(asana.list).toHaveBeenCalledWith('/tasks/T1/subtasks', expect.anything());
+  });
+
+  it('brings a new subtask across, which only its parent’s count shows', async () => {
+    const context = await imported();
+    const valve = { gid: 'ST2', name: 'Order a valve', num_subtasks: 0, modified_at: NOW };
+    const { run, asana } = await catchUpRun(
+      context,
+      stampedOrg((path, params) => {
+        if (path === '/tasks') {
+          return (stampedOrg().routes(path, params) as Row[]).map((task) =>
+            task['gid'] === 'T1' ? { ...task, num_subtasks: 2 } : task,
+          );
+        }
+        if (path === '/tasks/T1/subtasks') {
+          return [...(stampedOrg().routes(path, params) as Row[]), valve];
+        }
+        return null;
+      }),
+    );
+
+    await run.catchUp(SINCE);
+
+    expect(titled(context, 'Order a valve')['parentTaskId']).toBe(
+      titled(context, 'Fix the boiler')['id'],
+    );
+    // The subtask that did not change is not read again, nor are its own subtasks listed.
+    expect(read(asana)).toEqual(['/tasks/ST2']);
+    expect(asana.list).not.toHaveBeenCalledWith('/tasks/ST1/subtasks', expect.anything());
+  });
+
+  it('moves a task to the section Asana moved it to, which does not change it in Asana', async () => {
+    const context = await imported();
+    const toDo = titled(context, 'Fix the boiler')['sectionId'];
+    const listed = p1Listed((tasks) =>
+      tasks.map((task) =>
+        task['gid'] === 'T2'
+          ? { ...task, memberships: [{ project: { gid: 'P1' }, section: { gid: 'S1' } }] }
+          : task,
+      ),
+    );
+    const { run } = await catchUpRun(
+      context,
+      stampedOrg((path, params) => {
+        if (path === '/sections/S1/tasks') return [{ gid: 'T1' }, { gid: 'T2' }];
+        if (path === '/sections/S2/tasks') return [];
+        return listed(path, params);
+      }),
+    );
+
+    await run.catchUp(SINCE);
+
+    expect(titled(context, 'Order parts')['sectionId']).toBe(toDo);
+  });
+
+  describe('a section in another order in Asana', () => {
+    const radiators = {
+      gid: 'T3',
+      name: 'Bleed the radiators',
+      num_subtasks: 0,
+      modified_at: THEN,
+      memberships: [{ project: { gid: 'P1' }, section: { gid: 'S1' } }],
+    };
+    /** To do has Fix the boiler, then Bleed the radiators. */
+    const withRadiators = () => stampedOrg(p1Listed((tasks) => [...tasks, radiators]));
+    /** Bleed the radiators moved to the top in Asana, which does not change it there. */
+    const movedUp = () =>
+      stampedOrg(p1Listed((tasks) => [radiators, ...tasks.filter((task) => task['gid'] !== 'T3')]));
+    const toDoOrder = (context: Awaited<ReturnType<typeof setUp>>) =>
+      rows(context, 'task')
+        .filter((row) => row['sectionId'] === titled(context, 'Fix the boiler')['sectionId'])
+        .filter((row) => !row['parentTaskId'])
+        .sort((a, b) => (a['position'] as number) - (b['position'] as number))
+        .map((row) => row['title']);
+
+    it('is put back in Asana’s order', async () => {
+      const context = await imported(withRadiators());
+      expect(toDoOrder(context)).toEqual(['Fix the boiler', 'Bleed the radiators']);
+      const { run, asana } = await catchUpRun(context, movedUp());
+
+      const result = await run.catchUp(SINCE);
+
+      expect(toDoOrder(context)).toEqual(['Bleed the radiators', 'Fix the boiler']);
+      expect(result.reorderedProjectIds).toEqual([titled(context, 'Fix the boiler')['projectId']]);
+      expect(read(asana)).toEqual([]);
+    });
+
+    it('keeps the places of tasks whose moves made here are on their way to Asana', async () => {
+      const context = await imported(withRadiators());
+      const held = new Set(
+        ['Fix the boiler', 'Bleed the radiators'].map((title) => titled(context, title)['id']),
+      );
+      const writeBack = {
+        settingsOf: async () => null,
+        heldColumns: async (_workspaceId: string, taskId: string) =>
+          new Set(held.has(taskId) ? ['position'] : []),
+        isOwnHistory: async () => false,
+        isPostedComment: async () => false,
+        isBeingCreated: async () => false,
+      } as unknown as AsanaImportDeps['writeBack'];
+      const { run } = await catchUpRun(context, movedUp(), { writeBack });
+
+      await run.catchUp(SINCE);
+
+      expect(toDoOrder(context)).toEqual(['Fix the boiler', 'Bleed the radiators']);
+    });
+  });
+
+  it('looks at the workspace’s people, teams and portfolios, which send no events', async () => {
+    const context = await imported();
+    const { run, asana } = await catchUpRun(context, stampedOrg());
+
+    await run.syncWorkspaceExtras();
+
+    const listed = asana.list.mock.calls.map(([path]) => path);
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        `/workspaces/${WS}/workspace_memberships`,
+        `/workspaces/${WS}/teams`,
+        '/portfolios',
+      ]),
+    );
+    expect(run.takeFailures()).toEqual([]);
   });
 });
 
@@ -2544,18 +2886,91 @@ describe('AsanaLiveSyncService', () => {
     expect(stream?.['syncToken']).toBe('P3-fresh+1');
   });
 
-  it('asks for a full run when a stream’s token has lapsed', async () => {
+  it('catches up on what changed, never a full run, when a stream’s token has lapsed', async () => {
     const context = await setUpLive({ needsFullSync: false, tokens: true });
-    const { live, queue } = service(context, (resource, sync) => ({
-      events: [],
-      sync: resource === 'P1' ? 'P1-fresh' : `${sync}`,
-      hasMore: false,
-      lapsed: resource === 'P1',
-    }));
+    const org = organisation();
+    const { live, queue, asana } = service(
+      context,
+      (resource, sync) => ({
+        events: [],
+        sync: resource === 'P1' ? 'P1-fresh' : `${sync}`,
+        hasMore: false,
+        lapsed: resource === 'P1',
+      }),
+      {
+        T1: () => ({ ...org.tasks['T1'], name: 'Fix the boiler today' }),
+        T2: () => org.tasks['T2'],
+      },
+    );
 
     await live.tick();
 
-    expect(queue.add).toHaveBeenCalledWith('asana-import', expect.anything(), expect.anything());
+    expect(queue.add).not.toHaveBeenCalled();
+    const run = rows(context, 'importRun')[0] as Row;
+    expect(asana.list).toHaveBeenCalledWith('/tasks', expect.objectContaining({ project: 'P1' }));
+    expect(rows(context, 'task').some((row) => row['title'] === 'Fix the boiler today')).toBe(true);
+    const sync = liveSync(context);
+    expect(sync['catchUpFrom']).toBeNull();
+    expect(sync['lastCatchUpAt']).toBeInstanceOf(Date);
+    expect((sync['caughtUpAt'] as Date).getTime()).toBeGreaterThan(
+      (run['finishedAt'] as Date).getTime(),
+    );
+  });
+
+  it('keeps the catch-up due when it fails, and tries it again on the next tick', async () => {
+    const context = await setUpLive({ needsFullSync: false, tokens: true });
+    const org = organisation();
+    let down = true;
+    const { live } = service(
+      context,
+      (resource, sync) => ({
+        events: [],
+        sync: resource === 'P1' && sync === 'P1-token' ? 'P1-fresh' : `${sync}`,
+        hasMore: false,
+        lapsed: resource === 'P1' && sync === 'P1-token',
+      }),
+      { T1: () => org.tasks['T1'], T2: () => org.tasks['T2'] },
+      {
+        routes: (path) => {
+          if (down && path === '/tasks') throw new Error('Asana is unavailable.');
+          return null;
+        },
+      },
+    );
+
+    await live.tick();
+    const due = liveSync(context)['catchUpFrom'];
+    expect(due).toBeInstanceOf(Date);
+    expect(liveSync(context)['lastError']).toEqual(expect.stringContaining('unavailable'));
+
+    down = false;
+    await live.tick();
+    expect(liveSync(context)['catchUpFrom']).toBeNull();
+    expect(liveSync(context)['lastCatchUpAt']).toBeInstanceOf(Date);
+  });
+
+  it('catches up each night on the last day, rather than syncing everything again', async () => {
+    const context = await setUpLive({ needsFullSync: false, tokens: true });
+    const org = organisation();
+    const { live, queue, asana } = service(
+      context,
+      (_resource, sync) => ({ events: [], sync: `${sync}`, hasMore: false, lapsed: false }),
+      { T1: () => org.tasks['T1'], T2: () => org.tasks['T2'] },
+    );
+
+    await live.tick();
+    expect(asana.list).not.toHaveBeenCalledWith('/tasks', expect.anything());
+
+    expect(await live.requestNightlyCatchUps()).toBe(1);
+    const from = liveSync(context)['catchUpFrom'] as Date;
+    expect(Date.now() - from.getTime()).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000);
+
+    await live.tick();
+
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(asana.list).toHaveBeenCalledWith('/tasks', expect.objectContaining({ project: 'P1' }));
+    expect(asana.list).toHaveBeenCalledWith('/portfolios', expect.anything());
+    expect(liveSync(context)['catchUpFrom']).toBeNull();
   });
 
   it('waits while a full run is going', async () => {

@@ -29,8 +29,8 @@ export function AsanaLiveSyncCard({ workspaceId, liveSync, asanaName }: AsanaLiv
             </label>
             <p className="text-sm text-muted-foreground">
               Changes made in {asanaName} come across within a minute or two, and boards open here
-              update by themselves. Asana is only read. A full sync also runs every night, to catch
-              anything Asana’s change feed missed.
+              update by themselves. Only what changed is read, never all of Asana again: each night
+              it also catches up on anything Asana’s change feed missed that day.
             </p>
           </div>
           <Switch
@@ -63,6 +63,9 @@ function liveSyncState(liveSync: AsanaLiveSyncStatus): string {
   if (liveSync.fullSyncPending) {
     return 'Starting with a full sync. Changes come across live once it has finished.';
   }
+  if (liveSync.catchUpPending) {
+    return 'Catching up on what changed in Asana since the last check.';
+  }
   const parts = [
     liveSync.lastPolledAt
       ? `Checked Asana ${formatRelativeTime(liveSync.lastPolledAt)}`
@@ -70,5 +73,8 @@ function liveSyncState(liveSync: AsanaLiveSyncStatus): string {
     `${liveSync.changesToday} ${liveSync.changesToday === 1 ? 'task' : 'tasks'} updated today`,
   ];
   if (liveSync.lastChangeAt) parts.push(`last change ${formatRelativeTime(liveSync.lastChangeAt)}`);
+  if (liveSync.lastCatchUpAt) {
+    parts.push(`caught up ${formatRelativeTime(liveSync.lastCatchUpAt)}`);
+  }
   return parts.join(' · ');
 }

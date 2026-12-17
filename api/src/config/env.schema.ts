@@ -265,9 +265,10 @@ export const envSchema = z
       .max(3_600_000)
       .default(300_000),
     /*
-     * Live sync's nightly full Sync again, a cron pattern read in
-     * ASANA_FULL_SYNC_TZ. A full run takes the better part of an hour and
-     * live sync waits for it, so it belongs in Asana's users' quiet hours.
+     * When live sync's nightly catch-up is asked for, a cron pattern read in
+     * ASANA_FULL_SYNC_TZ. It reads only what changed in Asana over the last
+     * day, never everything again; the names are kept from when this was a
+     * full Sync again. Asana's users' quiet hours suit it best.
      */
     ASANA_FULL_SYNC_CRON: z.string().min(9).default('0 3 * * *'),
     ASANA_FULL_SYNC_TZ: z.string().min(1).default('America/Chicago'),
