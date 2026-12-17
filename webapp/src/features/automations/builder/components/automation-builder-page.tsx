@@ -907,6 +907,9 @@ export function AutomationBuilderPage({
       to: '/projects/$projectId/automations/$ruleId',
       params: { projectId, ruleId: savedId },
       replace: true,
+      // A rule started from a section's lightning still closes back to that
+      // board once it has been saved; a replace starts the entry's state afresh.
+      state: (previous) => (previous.ruleOpener ? { ruleOpener: previous.ruleOpener } : {}),
     });
 
   const saveDraft = async () => {

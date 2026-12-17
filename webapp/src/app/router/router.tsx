@@ -54,6 +54,7 @@ import { AutomationsPage } from '@/features/automations/pages/automations-page';
 import { AutomationBuilderDialog } from '@/features/automations/builder/components/automation-builder-dialog';
 import { AddAutomationDialog } from '@/features/automations/components/add-automation-dialog';
 import { readDraft } from '@/features/automations/lib/drafted-rule';
+import type { RuleOpener } from '@/features/automations/lib/rule-opener';
 import { ProjectBoardPage } from '@/features/projects/pages/project-board-page';
 import { ProjectActivityPage } from '@/features/projects/pages/project-activity-page';
 import { ProjectFilesPage } from '@/features/projects/pages/project-files-page';
@@ -1044,5 +1045,7 @@ declare module '@tanstack/react-router' {
   interface HistoryState {
     /** A rule drafted on the Add automation page, for the new-rule builder to open. */
     automationDraft?: AutomationDraft;
+    /** The page a rule was opened from, for the builder to close back to. */
+    ruleOpener?: RuleOpener;
   }
 }

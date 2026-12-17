@@ -14,6 +14,7 @@ import { cn, formatRelativeTime } from '@/lib/utils';
 
 import type { AutomationRule } from '../api/automations.api';
 import { useSectionAutomations } from '../hooks/use-automations';
+import { useOpenedFromHere } from '../lib/rule-opener';
 
 import { RuleLibraryDialog } from './rule-library-dialog';
 
@@ -60,6 +61,39 @@ const TONE_CLASS: Record<string, string> = {
   failing: 'text-destructive',
 };
 
+const FOOTER_ACTION = 'min-w-0 grow justify-center';
+
+/** One rule's name, trigger and standing, as the card in the menu shows it. */
+function RuleSummary({ rule }: { rule: AutomationRule }) {
+  return (
+    <>
+      <p className="truncate text-sm font-medium group-hover/rule:underline">{rule.name}</p>
+      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+        {TRIGGER_LABEL[rule.triggerType as keyof typeof TRIGGER_LABEL] ?? rule.triggerType}
+      </p>
+      <div className="mt-1 flex items-center gap-1.5">
+        <SemanticBadge
+          color={{
+            colorToken:
+              AUTOMATION_STATE_COLOR[rule.status as keyof typeof AUTOMATION_STATE_COLOR] ?? 'gray',
+          }}
+        >
+          {rule.status.toLowerCase()}
+        </SemanticBadge>
+        <span className="text-[11px] text-muted-foreground">
+          {rule.lastRunAt ? `Last run ${formatRelativeTime(rule.lastRunAt)}` : 'Never run'}
+        </span>
+        {rule.failureCount > 0 && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
+            <AlertTriangle className="size-3" aria-hidden="true" />
+            {rule.failureCount}
+          </span>
+        )}
+      </div>
+    </>
+  );
+}
+
 /**
  * The rules that belong under one board or list section.
  *
@@ -99,6 +133,8 @@ export function SectionAutomationPopover({
   const canManage = useProjectAccess(project).canManage;
 
   const { data: rules, isLoading } = useSectionAutomations(workspace?.id, projectId, sectionId);
+  // A rule opened or started from here closes back to this board.
+  const openedFromHere = useOpenedFromHere();
 
   const summary = summarise(rules ?? []);
   const hasRules = (rules ?? []).length > 0;
@@ -134,7 +170,7 @@ export function SectionAutomationPopover({
           </Button>
         </PopoverTrigger>
 
-        <PopoverContent align="start" className="w-80 p-0">
+        <PopoverContent align="start" className="w-96 max-w-[calc(100vw-1rem)] p-0">
           <div className="border-b border-border px-3 py-2">
             <p className="text-sm font-medium">Rules for {sectionName}</p>
             <p className="text-xs text-muted-foreground">{summary.label}</p>
@@ -153,52 +189,41 @@ export function SectionAutomationPopover({
             ) : (
               <ul className="space-y-0.5">
                 {(rules ?? []).map((rule) => (
-                  <li key={rule.id} className="rounded-md px-2 py-1.5 hover:bg-muted">
+                  <li key={rule.id}>
+                    {/*
+                      The whole card is the link, not only the name: the card
+                      lights up under the pointer like something to click, and a
+                      click on its trigger or status used to do nothing. It opens
+                      the rule over this board, and closing it comes back here.
+                    */}
                     {canManage ? (
                       <Link
                         to="/projects/$projectId/automations/$ruleId"
                         params={{ projectId, ruleId: rule.id }}
-                        className="block truncate text-sm font-medium hover:underline"
+                        state={openedFromHere}
+                        className="group/rule block rounded-md px-2 py-1.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => setOpen(false)}
                       >
-                        {rule.name}
+                        <RuleSummary rule={rule} />
                       </Link>
                     ) : (
-                      <p className="truncate text-sm font-medium">{rule.name}</p>
+                      <div className="rounded-md px-2 py-1.5">
+                        <RuleSummary rule={rule} />
+                      </div>
                     )}
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {TRIGGER_LABEL[rule.triggerType as keyof typeof TRIGGER_LABEL] ??
-                        rule.triggerType}
-                    </p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <SemanticBadge
-                        color={{
-                          colorToken:
-                            AUTOMATION_STATE_COLOR[
-                              rule.status as keyof typeof AUTOMATION_STATE_COLOR
-                            ] ?? 'gray',
-                        }}
-                      >
-                        {rule.status.toLowerCase()}
-                      </SemanticBadge>
-                      <span className="text-[11px] text-muted-foreground">
-                        {rule.lastRunAt
-                          ? `Last run ${formatRelativeTime(rule.lastRunAt)}`
-                          : 'Never run'}
-                      </span>
-                      {rule.failureCount > 0 && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
-                          <AlertTriangle className="size-3" aria-hidden="true" />
-                          {rule.failureCount}
-                        </span>
-                      )}
-                    </div>
                   </li>
                 ))}
               </ul>
             )}
           </div>
 
+          {/*
+            Each action takes its own width plus a share of what is left, rather
+            than an equal third: equal thirds of the old 320px were narrower than
+            "From library", and "Manage all" was pushed out past the card's edge.
+            `min-w-0` and a truncating label keep a narrow screen from doing the
+            same — a label cut short, never one spilling out of the card.
+          */}
           <div className="flex items-center gap-1 border-t border-border p-1">
             {/*
             The section travels with the link, so the builder opens already
@@ -206,14 +231,15 @@ export function SectionAutomationPopover({
             something the click already said.
           */}
             {canManage && (
-              <Button asChild variant="ghost" size="sm" className="flex-1 justify-start">
+              <Button asChild variant="ghost" size="sm" className={FOOTER_ACTION}>
                 <Link
                   to="/projects/$projectId/automations/new"
                   params={{ projectId }}
                   search={{ sectionId }}
+                  state={openedFromHere}
                 >
                   <Plus className="size-4" aria-hidden="true" />
-                  Add rule
+                  <span className="truncate">Add rule</span>
                 </Link>
               </Button>
             )}
@@ -225,21 +251,21 @@ export function SectionAutomationPopover({
               <Button
                 variant="ghost"
                 size="sm"
-                className="flex-1 justify-start"
+                className={FOOTER_ACTION}
                 onClick={() => {
                   setOpen(false);
                   setLibraryOpen(true);
                 }}
               >
                 <LibraryBig className="size-4" aria-hidden="true" />
-                From library
+                <span className="truncate">From library</span>
               </Button>
             )}
 
-            <Button asChild variant="ghost" size="sm" className="flex-1 justify-start">
+            <Button asChild variant="ghost" size="sm" className={FOOTER_ACTION}>
               <Link to="/projects/$projectId/automations" params={{ projectId }}>
                 <Settings2 className="size-4" aria-hidden="true" />
-                Manage all
+                <span className="truncate">Manage all</span>
               </Link>
             </Button>
           </div>

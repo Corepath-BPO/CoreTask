@@ -1,5 +1,5 @@
 import type { AutomationDraft } from '@coretask/types';
-import { useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import {
@@ -13,6 +13,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+
+import { readOpener } from '../../lib/rule-opener';
 
 import { AutomationBuilderPage } from './automation-builder-page';
 
@@ -63,8 +65,28 @@ export function AutomationBuilderDialog({
   const [dirty, setDirty] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
-  const leave = () =>
-    void navigate({ to: '/projects/$projectId/automations', params: { projectId }, search: {} });
+  const router = useRouter();
+  const opener = useLocation({ select: (location) => readOpener(location.state.ruleOpener) });
+
+  const leave = () => {
+    if (!opener) {
+      void navigate({ to: '/projects/$projectId/automations', params: { projectId }, search: {} });
+      return;
+    }
+
+    /*
+     * Back to the board the rule was opened from — by going Back when that
+     * board is the entry right behind this one, so a later Back from the board
+     * goes where it always went instead of reopening the rule just closed. A
+     * push otherwise: something moved the history on in between.
+     */
+    if (router.history.location.state.__TSR_index === opener.index + 1) {
+      router.history.back();
+      return;
+    }
+
+    void navigate({ href: opener.href });
+  };
 
   const tryLeave = () => {
     if (dirty) {
