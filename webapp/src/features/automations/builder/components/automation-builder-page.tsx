@@ -37,6 +37,7 @@ import { useActiveWorkspace } from '@/features/workspaces/hooks/use-workspaces';
 import { RuleLibraryDialog } from '../../components/rule-library-dialog';
 import { SaveToLibraryDialog, type LibraryTarget } from '../../components/save-to-library-dialog';
 import { makeDraftNodes } from '../../lib/drafted-rule';
+import { keepOpener } from '../../lib/rule-opener';
 import { findStarter, makeStarterNodes } from '../../lib/starter-templates';
 import { collectRuleReferences } from '../../lib/template-references';
 import {
@@ -907,6 +908,9 @@ export function AutomationBuilderPage({
       to: '/projects/$projectId/automations/$ruleId',
       params: { projectId, ruleId: savedId },
       replace: true,
+      // A rule started from a section's lightning still closes back to that
+      // board once it has been saved; a replace starts the entry's state afresh.
+      state: keepOpener,
     });
 
   const saveDraft = async () => {
@@ -1175,7 +1179,8 @@ export function AutomationBuilderPage({
         of its own and the builder moves to it — which is why the button is off
         while this canvas has unsaved work. The section this rule watches, if it
         watches one, goes with it, so a section-scoped template lands on the
-        same column.
+        same column. So does the page this rule was opened from: the new draft
+        still closes back to the board, not to the rule list.
       */}
       <RuleLibraryDialog
         open={libraryOpen}
@@ -1183,6 +1188,7 @@ export function AutomationBuilderPage({
         workspaceId={workspaceId}
         projectId={projectId}
         canManage={canManage}
+        openedFrom={keepOpener}
         {...(watchedSectionId ? { sectionId: watchedSectionId } : {})}
         {...(watchedSectionName ? { sectionName: watchedSectionName } : {})}
       />

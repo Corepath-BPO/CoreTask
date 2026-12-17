@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import type { OpenedFrom } from '../lib/rule-opener';
 import { describeUnresolved } from '../lib/template-summary';
 
 import { useApplyTemplate } from './use-automation-templates';
@@ -17,6 +18,8 @@ export function useStartFromTemplate(
   workspaceId: string | undefined,
   projectId: string,
   sectionId?: string,
+  /** The page the new draft closes back to, when that is not the rule list. */
+  openedFrom?: OpenedFrom,
 ) {
   const navigate = useNavigate();
   const apply = useApplyTemplate(workspaceId, projectId);
@@ -52,6 +55,7 @@ export function useStartFromTemplate(
             to: '/projects/$projectId/automations/$ruleId',
             params: { projectId, ruleId: applied.rule.id },
             search: {},
+            ...(openedFrom ? { state: openedFrom } : {}),
           });
         },
         onSettled: () => setStartingId(null),
