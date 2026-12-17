@@ -127,6 +127,13 @@ const FIELD_FIELDS =
 const PROJECT_FIELDS =
   'name,archived,color,html_notes,owner,team,privacy_setting,start_on,due_on,completed,completed_at,created_at';
 const TAG_FIELDS = 'name,color';
+const PORTFOLIO_FIELDS = 'name,color,owner';
+/** What typeahead is asked with first: it matches the start of any word in a name. */
+const TYPEAHEAD_CHARACTERS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+/** Typeahead's largest page. A page this full may be holding more back. */
+const TYPEAHEAD_PAGE_SIZE = 100;
+/** How long a narrowed query may grow before a full page is taken as it is. */
+const MAX_TYPEAHEAD_QUERY = 3;
 const TASK_TEMPLATE_FIELDS = 'name,template,created_by';
 const STORY_FIELDS =
   'resource_subtype,text,html_text,created_at,created_by.name,created_by.email,is_pinned,likes.user';
@@ -1496,59 +1503,128 @@ export class AsanaImportRun {
     }
   }
 
+  /**
+   * Every portfolio the token can open, each with its projects.
+   *
+   * CoreTask's portfolios do not nest, so one inside another comes across as
+   * a portfolio of its own, holding its own projects.
+   */
   private async importPortfolios(): Promise<void> {
-    let portfolios: AsanaPortfolio[];
+    const found = await this.findPortfolios();
+    const counter = this.counter('portfolios');
+    counter.total = found.size;
+
+    const queue = [...found.values()];
+    for (let portfolio = queue.shift(); portfolio; portfolio = queue.shift()) {
+      for (const inner of await this.importPortfolio(portfolio)) {
+        if (found.has(inner.gid)) continue;
+        found.set(inner.gid, inner);
+        queue.push(inner);
+        counter.total = found.size;
+      }
+    }
+  }
+
+  /**
+   * Asana lists portfolios by owner, and only a service account may name
+   * someone else: a person's token is shown the ones its owner owns. The rest
+   * it can open, shared with it or with the whole workspace, are found through
+   * the workspace's typeahead, which returns every portfolio with a word
+   * starting with what it is given, up to a page. So it is asked once per
+   * letter and digit, and a page that comes back full is asked again a
+   * character longer. A portfolio the token cannot open is not found at all.
+   */
+  private async findPortfolios(): Promise<Map<string, AsanaPortfolio>> {
+    const found = new Map<string, AsanaPortfolio>();
+    const add = (portfolios: AsanaPortfolio[]) => {
+      for (const portfolio of portfolios) {
+        if (!found.has(portfolio.gid)) found.set(portfolio.gid, portfolio);
+      }
+    };
+
     try {
-      // Asana lists only the portfolios the token's owner owns.
-      portfolios = await this.asana.list<AsanaPortfolio>('/portfolios', {
-        workspace: this.asanaWorkspaceGid,
-        owner: 'me',
-        opt_fields: 'name,color,owner',
-      });
+      add(
+        await this.asana.list<AsanaPortfolio>('/portfolios', {
+          workspace: this.asanaWorkspaceGid,
+          owner: 'me',
+          opt_fields: PORTFOLIO_FIELDS,
+        }),
+      );
     } catch (error) {
       this.fail('portfolios', null, error);
-      return;
     }
 
-    for (const portfolio of portfolios) {
+    const queries = [...TYPEAHEAD_CHARACTERS];
+    for (let query = queries.shift(); query !== undefined; query = queries.shift()) {
+      let page: AsanaPortfolio[];
       try {
-        const owner = await this.personOf(portfolio.owner);
-        const data = {
-          name: clip(portfolio.name, LIMITS.portfolioName, 'Portfolio'),
-          color: projectColor(portfolio.color),
-          ownerId: owner?.id ?? this.starterId,
-        };
-        const portfolioId = await this.upsert(
-          'portfolio',
-          portfolio.gid,
-          (id) => this.prisma.portfolio.update({ where: { id }, data }),
-          () =>
-            this.prisma.portfolio.create({
-              data: { ...data, workspaceId: this.workspaceId },
-              select: { id: true },
-            }),
-          portfolio,
+        page = await this.asana.get<AsanaPortfolio[]>(
+          `/workspaces/${this.asanaWorkspaceGid}/typeahead`,
+          {
+            resource_type: 'portfolio',
+            query,
+            count: TYPEAHEAD_PAGE_SIZE,
+            opt_fields: PORTFOLIO_FIELDS,
+          },
         );
-
-        const items = await this.asana.list<AsanaRef>(`/portfolios/${portfolio.gid}/items`, {
-          opt_fields: 'name,resource_type',
-        });
-        const projectIds = items
-          .filter((item) => item.resource_type === 'project')
-          .map((item) => this.ref('project', item.gid))
-          .filter((id): id is string => Boolean(id));
-        await this.prisma.portfolioProject.createMany({
-          data: projectIds.map((projectId, index) => ({
-            portfolioId,
-            projectId,
-            position: (index + 1) * POSITION_STEP,
-          })),
-          skipDuplicates: true,
-        });
-        this.counter('portfolios').done += 1;
       } catch (error) {
-        this.fail('portfolio', portfolio, error);
+        // Said once: the ones already found still come across.
+        this.fail('portfolios', null, error);
+        break;
       }
+      add(page);
+      if (page.length >= TYPEAHEAD_PAGE_SIZE && query.length < MAX_TYPEAHEAD_QUERY) {
+        const prefix = query;
+        queries.push(...[...TYPEAHEAD_CHARACTERS].map((next) => prefix + next));
+      }
+    }
+
+    return found;
+  }
+
+  /** One portfolio and its projects. The portfolios inside it are handed back, to come across too. */
+  private async importPortfolio(portfolio: AsanaPortfolio): Promise<AsanaPortfolio[]> {
+    try {
+      const owner = await this.personOf(portfolio.owner);
+      const data = {
+        name: clip(portfolio.name, LIMITS.portfolioName, 'Portfolio'),
+        color: projectColor(portfolio.color),
+        ownerId: owner?.id ?? this.starterId,
+      };
+      const portfolioId = await this.upsert(
+        'portfolio',
+        portfolio.gid,
+        (id) => this.prisma.portfolio.update({ where: { id }, data }),
+        () =>
+          this.prisma.portfolio.create({
+            data: { ...data, workspaceId: this.workspaceId },
+            select: { id: true },
+          }),
+        portfolio,
+      );
+
+      // A portfolio's items are projects and portfolios both; the fields are
+      // a portfolio's, so one found here needs no second read.
+      const items = await this.asana.list<AsanaPortfolio>(`/portfolios/${portfolio.gid}/items`, {
+        opt_fields: `resource_type,${PORTFOLIO_FIELDS}`,
+      });
+      const projectIds = items
+        .filter((item) => item.resource_type === 'project')
+        .map((item) => this.ref('project', item.gid))
+        .filter((id): id is string => Boolean(id));
+      await this.prisma.portfolioProject.createMany({
+        data: projectIds.map((projectId, index) => ({
+          portfolioId,
+          projectId,
+          position: (index + 1) * POSITION_STEP,
+        })),
+        skipDuplicates: true,
+      });
+      this.counter('portfolios').done += 1;
+      return items.filter((item) => item.resource_type === 'portfolio');
+    } catch (error) {
+      this.fail('portfolio', portfolio, error);
+      return [];
     }
   }
 

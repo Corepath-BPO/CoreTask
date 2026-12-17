@@ -322,6 +322,7 @@ function organisation() {
         case '/projects/P2/custom_field_settings':
         case '/status_updates':
         case '/portfolios':
+        case `/workspaces/${WS}/typeahead`:
           return [];
         case '/task_templates':
           return params['project'] === 'P1'
@@ -404,6 +405,7 @@ function fakeAsana(routes: (path: string, params: AsanaParams) => unknown[], sea
       }
       // One task or field, asked for by gid: the organisation answers, or refuses.
       if (/^\/(tasks|custom_fields|tags|projects)\/[^/]+$/.test(path)) return routes(path, params);
+      if (path.endsWith('/typeahead')) return routes(path, params);
       // The contractor is not in the workspace, and Asana will not say who they are.
       throw new Error(`Not found: ${path}`);
     }),
@@ -1212,6 +1214,131 @@ describe('AsanaImportRun', () => {
     });
 
     expect(rows(context, 'taskTemplate')).toEqual([ours]);
+  });
+
+  describe('portfolios', () => {
+    const typeaheadQueries = (asana: ReturnType<typeof fakeAsana>) =>
+      asana.get.mock.calls
+        .filter(([path]) => path.endsWith('/typeahead'))
+        .map(([, params]) => params?.['query']);
+
+    it('brings every portfolio the token can open, not only the ones it owns', async () => {
+      const context = await setUp();
+      const org = organisation();
+      const routes = org.routes;
+      const { job, asana } = await runImport(context, {
+        ...org,
+        routes: (path: string, params: AsanaParams) => {
+          switch (path) {
+            // Asana lists a person's token its own portfolios, and no one else's.
+            case '/portfolios':
+              return [{ gid: 'PF1', name: 'Mine', color: 'dark-blue', owner: { gid: 'U1' } }];
+            // Typeahead finds a portfolio by the start of any word in its name.
+            case `/workspaces/${WS}/typeahead`:
+              if (params['query'] === 'l') {
+                return [{ gid: 'PF2', name: 'Leasing list', owner: { gid: 'U2' } }];
+              }
+              if (params['query'] === 'm') return [{ gid: 'PF1', name: 'Mine' }];
+              return [];
+            case '/portfolios/PF1/items':
+              return [{ gid: 'P1', resource_type: 'project' }];
+            // One inside another is found there, whatever its name.
+            case '/portfolios/PF2/items':
+              return [
+                { gid: 'PF3', name: 'Inside', resource_type: 'portfolio', owner: { gid: 'U2' } },
+                { gid: 'P1', resource_type: 'project' },
+                { gid: 'P2', resource_type: 'project' },
+              ];
+            case '/portfolios/PF3/items':
+              return [{ gid: 'PF2', name: 'Leasing list', resource_type: 'portfolio' }];
+            default:
+              return routes(path, params);
+          }
+        },
+      });
+
+      expect(job.snapshot().errors).toEqual([]);
+      const portfolios = rows(context, 'portfolio');
+      const named = (name: string) => portfolios.find((row) => row['name'] === name) as Row;
+      expect(portfolios.map((row) => row['name']).sort()).toEqual([
+        'Inside',
+        'Leasing list',
+        'Mine',
+      ]);
+      expect(named('Leasing list')['ownerId']).toBe(bobOf(context)['id']);
+      expect(named('Inside')['ownerId']).toBe(bobOf(context)['id']);
+
+      const projectOf = (name: string) =>
+        (rows(context, 'project').find((row) => row['name'] === name) as Row)['id'];
+      const projectsIn = (name: string) =>
+        rows(context, 'portfolioProject')
+          .filter((row) => row['portfolioId'] === named(name)['id'])
+          .map((row) => row['projectId']);
+      expect(projectsIn('Mine')).toEqual([projectOf('Maintenance')]);
+      expect(projectsIn('Leasing list')).toEqual([
+        projectOf('Maintenance'),
+        projectOf('Old leases'),
+      ]);
+      expect(projectsIn('Inside')).toEqual([]);
+
+      expect(job.snapshot().counts['portfolios']).toEqual({ done: 3, total: 3 });
+      // Once per letter and digit: no page came back full.
+      expect(typeaheadQueries(asana)).toHaveLength(36);
+    });
+
+    it('asks again a character longer when a typeahead page comes back full', async () => {
+      const context = await setUp();
+      const org = organisation();
+      const routes = org.routes;
+      const full = Array.from({ length: 100 }, (_, index) => ({
+        gid: `PFA${index}`,
+        name: `Area ${index}`,
+      }));
+      const { job, asana } = await runImport(context, {
+        ...org,
+        routes: (path: string, params: AsanaParams) => {
+          if (path === `/workspaces/${WS}/typeahead`) {
+            if (params['query'] === 'a') return full;
+            if (params['query'] === 'ab') return [{ gid: 'PFB', name: 'Abbey' }];
+            return [];
+          }
+          if (/^\/portfolios\/[^/]+\/items$/.test(path)) return [];
+          return routes(path, params);
+        },
+      });
+
+      expect(job.snapshot().errors).toEqual([]);
+      const queries = typeaheadQueries(asana);
+      expect(queries).toHaveLength(36 * 2);
+      expect(queries).toEqual(expect.arrayContaining(['ab', 'a9']));
+      expect(queries).not.toContain('ba');
+      expect(rows(context, 'portfolio')).toHaveLength(101);
+    });
+
+    it('still brings its own, and says what failed, when typeahead cannot be reached', async () => {
+      const context = await setUp();
+      const org = organisation();
+      const routes = org.routes;
+      const { status, job, asana } = await runImport(context, {
+        ...org,
+        routes: (path: string, params: AsanaParams) => {
+          if (path === '/portfolios') return [{ gid: 'PF1', name: 'Mine' }];
+          if (path === `/workspaces/${WS}/typeahead`) {
+            throw new AsanaApiError(path, 503, 'Asana is unavailable.');
+          }
+          if (path === '/portfolios/PF1/items') return [];
+          return routes(path, params);
+        },
+      });
+
+      expect(status).toBe('PARTIAL');
+      expect(rows(context, 'portfolio').map((row) => row['name'])).toEqual(['Mine']);
+      expect(job.snapshot().errors).toEqual([
+        expect.objectContaining({ kind: 'portfolios', externalId: null }),
+      ]);
+      // One refusal is enough: the run does not ask 35 more times.
+      expect(typeaheadQueries(asana)).toHaveLength(1);
+    });
   });
 
   it('keeps a task Asana still has that this run did not reach', async () => {
