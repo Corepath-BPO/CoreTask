@@ -66,7 +66,7 @@ vi.mock('@/features/projects/hooks/use-projects', () => ({
   useProjects: () => ({ data: { items: projects }, isLoading: false }),
 }));
 vi.mock('@/features/tasks/components/task-detail-dialog', () => ({
-  TaskDetailDialog: ({ taskId, onClose }: { taskId: string | null; onClose: () => void }) =>
+  TaskDetailPanel: ({ taskId, onClose }: { taskId: string | null; onClose: () => void }) =>
     taskId ? (
       <div role="dialog" aria-label="Task">
         {taskId}

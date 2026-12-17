@@ -1,6 +1,6 @@
 import type { MyTasksBucket } from '@coretask/contracts';
 
-import type { UserRef } from './work-items.js';
+import type { Task, UserRef } from './work-items.js';
 
 /** Who has liked a task — Asana's thumbs-up in the pane's top bar. */
 export interface TaskLikes {
@@ -73,6 +73,14 @@ export interface ProjectOrder {
 /** Replaces the caller's whole order; an empty list clears it. */
 export interface SetProjectOrderPayload {
   projectIds: string[];
+}
+
+/** My Tasks' nested rows: the parents asked for, and every open subtask of theirs. */
+export interface MyTaskFamilies {
+  /** Those the caller can see, whoever they are assigned to. */
+  parents: Task[];
+  /** In each parent's own order; whoever has them, or nobody. */
+  subtasks: Task[];
 }
 
 /** Where one of my tasks sits in My Tasks. Absent means "Recently assigned". */

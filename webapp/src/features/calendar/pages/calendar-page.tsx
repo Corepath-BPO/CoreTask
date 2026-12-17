@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useProjects } from '@/features/projects/hooks/use-projects';
-import { TaskDetailDialog } from '@/features/tasks/components/task-detail-dialog';
+import { TaskDetailPanel } from '@/features/tasks/components/task-detail-dialog';
 import { useTasks } from '@/features/tasks/hooks/use-tasks';
 import { TicketDetailDialog } from '@/features/tickets/components/ticket-detail-dialog';
 import { useTickets } from '@/features/tickets/hooks/use-tickets';
@@ -115,7 +115,10 @@ export function CalendarPage({ taskId = null, ticketKey = null }: CalendarPagePr
   const selectedItems = visibleItems.filter((item) => item.date === selectedDate);
   const isLoading = workspaceLoading || tasks.isLoading || tickets.isLoading || projects.isLoading;
 
-  /** Back to the bare month, without a history entry for the dialog closing. */
+  /** Another task in the same panel: a subtask, or its parent. */
+  const openTask = (id: string) =>
+    void navigate({ to: '/calendar', search: { task: id }, replace: true, resetScroll: false });
+  /** Back to the bare month, without a history entry for the panel closing. */
   const closeEntry = () =>
     void navigate({ to: '/calendar', search: {}, replace: true, resetScroll: false });
 
@@ -309,9 +312,10 @@ export function CalendarPage({ taskId = null, ticketKey = null }: CalendarPagePr
         </CardContent>
       </Card>
 
-      <TaskDetailDialog
+      <TaskDetailPanel
         workspaceId={workspace.id}
         taskId={taskId}
+        onOpenTask={openTask}
         onClose={closeEntry}
         role={role}
       />

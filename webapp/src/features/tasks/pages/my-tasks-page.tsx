@@ -7,7 +7,7 @@ import {
 } from '@coretask/contracts';
 import type { Task } from '@coretask/types';
 import { CalendarSync, CircleCheckBig, Search } from 'lucide-react';
-import { useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 
 import { PageHeader } from '@/components/common/page-header';
@@ -33,7 +33,7 @@ import { cn, formatDue, humanizeEnum, isOverdue } from '@/lib/utils';
 
 import { MyTasksRulesMenu } from '../components/my-tasks-rules-menu';
 import { MyTasksSections } from '../components/my-tasks-sections';
-import { TaskDetailDialog } from '../components/task-detail-dialog';
+import { TaskDetailPanel } from '../components/task-detail-dialog';
 import { useAllTasks, useTasks } from '../hooks/use-tasks';
 
 const ALL = '__all__';
@@ -67,19 +67,29 @@ export function MyTasksPage() {
    * lands on a list and leaves the reader to find the task it was about, which
    * is most of the notification's value gone.
    *
-   * Seeded into state rather than synchronised with the URL: arriving on a deep
-   * link is an entry condition, not an ongoing relationship. An effect that kept
-   * them in step would reopen the dialog every time the user closed it.
+   * The address is where the open task lives, as on a project's pages: the
+   * panel's "Copy link" copies it, and Back closes the panel.
    */
+  const navigate = useNavigate();
   const routeSearch: Partial<{ task: string; comment: string }> = useSearch({ strict: false });
-  const linkedTask =
+  const openTaskId =
     routeSearch.task && UUID_PATTERN.test(routeSearch.task) ? routeSearch.task : null;
   const linkedComment =
-    linkedTask && routeSearch.comment && UUID_PATTERN.test(routeSearch.comment)
+    openTaskId && routeSearch.comment && UUID_PATTERN.test(routeSearch.comment)
       ? routeSearch.comment
       : null;
 
-  const [openTaskId, setOpenTaskId] = useState<string | null>(linkedTask);
+  const openTask = (taskId: string) =>
+    void navigate({
+      to: '/my-tasks',
+      search: { task: taskId },
+      // One entry for the panel, however many tasks are looked at in it.
+      replace: openTaskId !== null,
+      // The list stays where it is behind the panel.
+      resetScroll: false,
+    });
+  const closeTask = () =>
+    void navigate({ to: '/my-tasks', search: {}, replace: true, resetScroll: false });
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -317,7 +327,7 @@ export function MyTasksPage() {
           workspaceId={workspaceId}
           tasks={tasks}
           canEdit={hasAtLeastRole(role, WorkspaceRole.MEMBER)}
-          onOpen={setOpenTaskId}
+          onOpen={openTask}
           layout={view === 'board' ? 'board' : 'list'}
         />
       )}
@@ -327,7 +337,7 @@ export function MyTasksPage() {
           <CardContent className="px-0 py-0">
             <ul className="divide-y">
               {tasks.map((task) => (
-                <TaskRow key={task.id} task={task} onOpen={setOpenTaskId} />
+                <TaskRow key={task.id} task={task} onOpen={openTask} />
               ))}
             </ul>
           </CardContent>
@@ -360,11 +370,12 @@ export function MyTasksPage() {
         </div>
       )}
 
-      <TaskDetailDialog
+      <TaskDetailPanel
         workspaceId={workspaceId}
         taskId={openTaskId}
-        linkedCommentId={openTaskId === linkedTask ? linkedComment : null}
-        onClose={() => setOpenTaskId(null)}
+        linkedCommentId={linkedComment}
+        onOpenTask={openTask}
+        onClose={closeTask}
         role={role}
       />
     </div>

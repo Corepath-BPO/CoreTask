@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CalendarSyncDialog } from '@/features/calendar-sync/components/calendar-sync-dialog';
 import { StatusUpdateComposer } from '@/features/portfolios/components/status-update-composer';
-import { TaskDetailDialog } from '@/features/tasks/components/task-detail-dialog';
 import { useProjectRealtime } from '@/features/work-items/hooks/use-project-realtime';
 import { useActiveWorkspace } from '@/features/workspaces/hooks/use-workspaces';
 import { ApiError } from '@/lib/api/api-error';
@@ -77,7 +76,6 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 
   /** Non-null while the status composer is open — the same one portfolios use. */
   const [composeStatus, setComposeStatus] = useState<ProjectStatusUpdateValue | null>(null);
@@ -287,13 +285,6 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
         project={project}
         access={access}
         onLeft={leftPrivateProject}
-      />
-
-      <TaskDetailDialog
-        workspaceId={workspaceId}
-        taskId={openTaskId}
-        onClose={() => setOpenTaskId(null)}
-        role={role}
       />
 
       {composeStatus && (

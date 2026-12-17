@@ -47,7 +47,7 @@ vi.mock('@/features/tags/hooks/use-tags', () => ({
 }));
 
 vi.mock('@/features/tasks/components/task-detail-dialog', () => ({
-  TaskDetailDialog: ({ taskId }: { taskId: string | null }) =>
+  TaskDetailPanel: ({ taskId }: { taskId: string | null }) =>
     taskId ? <div role="dialog" aria-label="Task panel" /> : null,
 }));
 
