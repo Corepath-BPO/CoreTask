@@ -92,6 +92,26 @@ describe('MyTasksSections', () => {
     expect(screen.getByRole('region', { name: 'Do today' })).toHaveTextContent('Replace the bulb');
   });
 
+  it('says whose subtask a row is, in both layouts', () => {
+    const step = task('t-4', 'Edit the custom field', {
+      parentTaskId: 't-9',
+      parent: { id: 't-9', title: '17007 Maravillas Cove Drive' },
+    });
+
+    const { unmount } = renderSections('list', [step]);
+    expect(
+      screen.getByRole('button', {
+        name: 'Edit the custom field, subtask of 17007 Maravillas Cove Drive',
+      }),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderSections('board', [step]);
+    expect(screen.getByRole('region', { name: 'Recently assigned' })).toHaveTextContent(
+      '‹, subtask of 17007 Maravillas Cove Drive',
+    );
+  });
+
   it('leaves a task due today where it is while the Do today rule is off', () => {
     const due = task('t-3', 'Pay the water bill', { dueDate: todayIso });
 

@@ -44,6 +44,7 @@ import {
 import { resolveTaskDrop, type TaskDropTarget } from '@/features/tasks/lib/resolve-task-drop';
 import { cn } from '@/lib/utils';
 
+import { useFitToWindow } from '../hooks/use-fit-to-window';
 import { useDeleteSection, useMoveSection, useRenameSection } from '../hooks/use-projects';
 import { resolveDropPlan } from '../lib/resolve-drop';
 
@@ -97,6 +98,7 @@ export function SectionBoard({
 
   const [pendingDelete, setPendingDelete] = useState<Section | null>(null);
   const [dragging, setDragging] = useState<Task | null>(null);
+  const boardRef = useFitToWindow('height');
 
   const groups = useMemo(
     () =>
@@ -182,7 +184,14 @@ export function SectionBoard({
         onDragEnd={handleDragEnd}
         onDragCancel={() => setDragging(null)}
       >
-        <div className="flex items-start gap-4 overflow-x-auto pb-4">
+        {/*
+          The row is sized to the bottom of the window, so each column's
+          `max-h-full` has a height to measure against: a long column scrolls
+          its cards between a header and footer that stay put, and the
+          sideways scrollbar sits at the foot of the screen instead of under
+          the longest column — see `useFitToWindow`.
+        */}
+        <div ref={boardRef} className="flex items-start gap-4 overflow-x-auto pb-4">
           <SortableContext
             items={sections.map((section) => section.id)}
             strategy={horizontalListSortingStrategy}

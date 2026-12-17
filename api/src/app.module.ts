@@ -42,6 +42,7 @@ import { StatusTemplatesModule } from './modules/status-templates/status-templat
 import { TaskTemplatesModule } from './modules/task-templates/task-templates.module';
 import { FormsModule } from './modules/forms/forms.module';
 import { ProjectEmailModule } from './modules/project-email/project-email.module';
+import { InboundWebhooksModule } from './modules/inbound-webhooks/inbound-webhooks.module';
 import { ProjectNotesModule } from './modules/project-notes/project-notes.module';
 import { CalendarFeedsModule } from './modules/calendar-feeds/calendar-feeds.module';
 import { ProjectExportModule } from './modules/project-export/project-export.module';
@@ -129,6 +130,7 @@ import { WebsocketModule } from './websocket/websocket.module';
     TaskTemplatesModule,
     FormsModule,
     ProjectEmailModule,
+    InboundWebhooksModule,
     TagsModule,
     ProjectNotesModule,
     CalendarFeedsModule,

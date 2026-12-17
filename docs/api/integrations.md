@@ -8,7 +8,13 @@ under **Integrations** in the app by a workspace admin.
 | Direction | Mechanism                                   | Typical use                                     |
 | --------- | ------------------------------------------- | ----------------------------------------------- |
 | Inbound   | Workspace API key on the existing REST API  | n8n creates a task, later completes it          |
+| Inbound   | A project's webhook URL, no key or header   | GoHighLevel turns each new lead into a task     |
 | Outbound  | Signed webhook `POST` to a URL you register | n8n reacts when a task is completed in CoreTask |
+
+A tool that can send headers and make several calls is best served by an API
+key. A tool that can only be given a URL, like GoHighLevel's **Webhook**
+action, uses a project's webhook URL: see
+[Inbound: a webhook URL](#inbound-a-webhook-url-gohighlevel-and-any-tool).
 
 ## Inbound: API keys
 
@@ -143,6 +149,126 @@ Idempotency-Key: {{ $execution.id }}-{{ $itemIndex }}
   gets 409 `IDEMPOTENCY_IN_PROGRESS`.
 - Keys are scoped to the caller: two API keys may use the same value.
 - A request that failed is not remembered, so the retry runs for real.
+
+## Inbound: a webhook URL (GoHighLevel and any tool)
+
+Some tools can call a URL but cannot sign in or set a header. GoHighLevel's
+**Webhook** workflow action is the common case. For them, a project hands out
+webhook URLs, and every request posted to one becomes a task in that project.
+
+Set one up under the project's **Customize → Webhooks**. Anyone who can edit
+the project (a workspace MEMBER or above with access to it) can do this. A
+project takes up to 10 webhooks. Each one has:
+
+- **A URL** of the form `/api/v1/inbound/webhooks/cth_…`. The token in the path
+  is the only credential, so treat the URL like a password. **Get a new URL**
+  replaces it, and the old one stops working at once. A switch turns the
+  webhook off without changing it.
+- **Task name** and **Task description**, templates over the request's fields
+  (described below).
+- **One task per**: an optional key. See [Repeats](#repeats-one-task-per-contact).
+- **Add new tasks to**: a section of the project, or the first section.
+- **Assign to** and **Due after (days)**: both optional.
+- **Recent requests**: the last 20 requests with what happened to each, and a
+  link to the task each one made.
+
+### Setting it up in GoHighLevel
+
+1. In CoreTask, open the project, then **Customize → Webhooks**. Add a webhook
+   named after what it receives, for example _GHL new leads_, and copy its URL.
+2. In GoHighLevel, open a workflow, add the **Webhook** action, paste the URL
+   and keep the method `POST`. GoHighLevel sends the contact's standard fields,
+   such as `full_name`, `email`, `phone` and `contact_id`. You can add your
+   own custom data fields there.
+3. Run the workflow once with a test contact. The request shows up under
+   **Recent requests** within a few seconds, and its fields appear as buttons.
+   Clicking one inserts it where the cursor was in the task name, description
+   or key.
+
+n8n, Zapier, Make and plain `curl` work the same way:
+
+```bash
+curl -X POST https://api.example.org/api/v1/inbound/webhooks/cth_… \
+  -H 'Content-Type: application/json' \
+  -d '{"full_name":"Ada Lovelace","email":"ada@example.com","contact_id":"c-123"}'
+```
+
+### Templates
+
+A template is text with `{{ field }}` placeholders, each replaced by the
+request's value:
+
+- Nested fields use dots, and list items use their index:
+  `{{ contact.email }}`, `{{ tags[0] }}`. A field whose whole name contains a
+  dot, such as `contact.email` sent as one key, is matched first.
+- `||` tries the next field when one is missing or empty, and a quoted
+  literal can come last: `{{ full_name || email || "New lead" }}`.
+- Lists are joined with commas, objects are written as JSON, and a missing
+  field becomes empty text.
+
+The default task name is
+`{{ full_name || name || title || subject || email || phone }}`. If that comes
+out empty, the task is named _Request from {webhook name}_. When the
+description is left empty, the task lists every field the request sent, one
+line each. Either way, the description ends by naming the webhook that added
+the task.
+
+### Repeats: one task per contact
+
+Tools retry, and a workflow can fire again for the same contact. Set
+**One task per** to a template that names what a request is about, usually
+`{{ contact_id }}`. A later request with the same key does not make a second
+task. Instead it is either:
+
+- **Ignored** (the default), recorded as `DUPLICATE`, or
+- **Commented** on the first task, with the request's fields as the comment,
+  recorded as `COMMENTED`.
+
+A key that renders empty means a new task for that request. Archiving or
+deleting the first task frees its key, so the next request makes a new one. Two requests
+with the same key arriving at once still make one task.
+
+### What counts as a request
+
+The body is a JSON object, or form fields
+(`application/x-www-form-urlencoded`), up to 100 KB. Anything else, such as a
+JSON array or an empty body, is refused and recorded. The task is credited to
+whoever created the webhook while they can still edit the project, and
+otherwise to the workspace's longest-standing owner. No API key or service
+account is involved.
+
+### Responses
+
+| Status | `outcome` or `error.code`    | Meaning                                                     |
+| ------ | ---------------------------- | ----------------------------------------------------------- |
+| 201    | `TASK_CREATED`               | `data.taskId` is the new task                               |
+| 200    | `DUPLICATE`                  | The key matched an earlier task, and the request is ignored |
+| 200    | `COMMENTED`                  | The key matched, and the request is a comment on that task  |
+| 403    | `INBOUND_WEBHOOK_TURNED_OFF` | The webhook is off, or its project is archived              |
+| 404    | `RESOURCE_NOT_FOUND`         | No webhook has this URL (it may have been given a new one)  |
+| 422    | `VALIDATION_FAILED`          | The body is not a JSON object or form fields                |
+| 422    | `INBOUND_WEBHOOK_REFUSED`    | No task could be made, for the reason in `error.message`    |
+| 429    | `RATE_LIMIT_EXCEEDED`        | Over 600 requests a minute to this URL                      |
+
+A success looks like `{ "success": true, "data": { "outcome": "TASK_CREATED",
+"taskId": "…" } }`. A refused request is kept under **Recent requests** with
+its reason, unless the URL was wrong (404), the limit was hit (429) or the body
+was over 100 KB. A 5xx is not recorded, so the
+tool's retry runs as if it were the first attempt.
+
+### Management endpoints
+
+All are under `/api/v1/workspaces/{workspaceId}/projects/{projectId}` and need
+edit access to the project:
+
+| Method   | Path                                | Does                                    |
+| -------- | ----------------------------------- | --------------------------------------- |
+| `GET`    | `/inbound-webhooks`                 | List the project's webhooks             |
+| `POST`   | `/inbound-webhooks`                 | Create one: `{ "name": "GHL leads" }`   |
+| `GET`    | `/inbound-webhooks/{webhookId}`     | One webhook with its 20 latest requests |
+| `PATCH`  | `/inbound-webhooks/{webhookId}`     | Change its settings or turn it off      |
+| `POST`   | `/inbound-webhooks/{webhookId}/url` | Give it a new URL                       |
+| `DELETE` | `/inbound-webhooks/{webhookId}`     | Delete it; the tasks it made stay       |
 
 ## Outbound: webhooks
 

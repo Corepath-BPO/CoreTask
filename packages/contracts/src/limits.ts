@@ -233,6 +233,9 @@ export const MAX_DEPENDENCIES_PER_TASK = 30;
 /** How many projects one person can star; past this the sidebar stops being a shortlist. */
 export const MAX_STARRED_PROJECTS = 50;
 
+/** How many projects one person's Browse projects order can hold — far past any workspace's list. */
+export const MAX_PROJECT_ORDER = 2000;
+
 /** Portfolios: a name like a project's, and room for a programme of work. */
 export const PORTFOLIO_NAME_MAX = 120;
 export const PORTFOLIO_DESCRIPTION_MAX = 2_000;

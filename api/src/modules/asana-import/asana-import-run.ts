@@ -355,6 +355,15 @@ export class AsanaImportRun {
    * imported under their parents, they show in those projects as rows too.
    */
   private readonly listedSubtasks = new Map<string, ListedTask>();
+  /**
+   * Live sync's `writtenTasks`: each task being synced right now, so one
+   * reached twice at once is written once. Kept only while it runs, as the
+   * next tick must read the task again.
+   */
+  private readonly syncingTasks = new Map<
+    string,
+    { history: boolean; done: Promise<LiveChange | null> }
+  >();
   /** Projects whose task list Asana refused this run: their tasks were not looked for. */
   private readonly unlistedProjects = new Set<string>();
   /** Projects whose task list Asana gave this run: a task missing from one has left it. */
@@ -3785,7 +3794,41 @@ export class AsanaImportRun {
     return failures;
   }
 
-  private async syncTask(gid: string, history: boolean, depth: number): Promise<LiveChange | null> {
+  /**
+   * One task, synced once however many reach for it at the same time.
+   *
+   * A task made in Asana from a template arrives in one tick with its
+   * subtasks, and each subtask that finds no parent here syncs the parent
+   * first, while the parent's own turn may be under way. Unshared, every one
+   * of them found no ref and made the task: the last ref written won, and the
+   * other copies sat in their section with no subtasks, never synced again.
+   *
+   * A sync already under way covers a later call, unless the later one wants
+   * the comments and files the first is not reading; that one runs after it.
+   */
+  private syncTask(gid: string, history: boolean, depth: number): Promise<LiveChange | null> {
+    const running = this.syncingTasks.get(gid);
+    if (running && (running.history || !history)) return running.done;
+
+    const done = (running ? running.done.catch(() => null) : Promise.resolve(null)).then(() =>
+      this.readAndSaveTask(gid, history, depth),
+    );
+    const entry = { history, done };
+    this.syncingTasks.set(gid, entry);
+    done
+      .finally(() => {
+        if (this.syncingTasks.get(gid) === entry) this.syncingTasks.delete(gid);
+      })
+      // The callers handle the failure; this chain only tidies up.
+      .catch(() => undefined);
+    return done;
+  }
+
+  private async readAndSaveTask(
+    gid: string,
+    history: boolean,
+    depth: number,
+  ): Promise<LiveChange | null> {
     let task: AsanaTask;
     try {
       task = await this.asana.get<AsanaTask>(`/tasks/${gid}`, { opt_fields: TASK_FIELDS });

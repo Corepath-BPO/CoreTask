@@ -42,6 +42,7 @@ import { cn, formatRelativeTime } from '@/lib/utils';
 
 import { useAutomationTemplates, useRemoveTemplate } from '../hooks/use-automation-templates';
 import { useStartFromTemplate } from '../hooks/use-start-from-template';
+import type { OpenedFrom } from '../lib/rule-opener';
 import { STARTER_TEMPLATES, type StarterTemplate } from '../lib/starter-templates';
 import { summariseTemplate } from '../lib/template-summary';
 
@@ -68,6 +69,7 @@ export function RuleLibraryDialog({
   canManage,
   sectionId,
   sectionName,
+  openedFrom,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -79,10 +81,15 @@ export function RuleLibraryDialog({
   sectionId?: string;
   /** The section's name, for the sentence that says so. */
   sectionName?: string;
+  /**
+   * The page a rule started here closes back to, when that is not the rule
+   * list: the board a section's lightning menu opened this from.
+   */
+  openedFrom?: OpenedFrom;
 }) {
   const navigate = useNavigate();
   const templates = useAutomationTemplates(workspaceId, open);
-  const startFrom = useStartFromTemplate(workspaceId, projectId, sectionId);
+  const startFrom = useStartFromTemplate(workspaceId, projectId, sectionId, openedFrom);
   const remove = useRemoveTemplate(workspaceId);
 
   const [query, setQuery] = useState('');
@@ -136,6 +143,7 @@ export function RuleLibraryDialog({
       to: '/projects/$projectId/automations/new',
       params: { projectId },
       search: { starter: starter.key, ...(sectionId ? { sectionId } : {}) },
+      ...(openedFrom ? { state: openedFrom } : {}),
     });
   };
 

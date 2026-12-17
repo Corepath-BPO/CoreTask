@@ -8,6 +8,7 @@ export * from './comment.js';
 export * from './custom-field-settings.js';
 export * from './custom-field-value.js';
 export * from './followers.js';
+export * from './inbound-webhook.js';
 export * from './common.js';
 export * from './invitation.js';
 export * from './project-view.js';

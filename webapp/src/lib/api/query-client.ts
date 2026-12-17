@@ -97,6 +97,8 @@ export const queryKeys = {
       [...queryKeys.projects.all(workspaceId), 'detail', projectId] as const,
     /** The reader's own stars; under the prefix so archiving a project drops it here too. */
     starred: (workspaceId: string) => [...queryKeys.projects.all(workspaceId), 'starred'] as const,
+    /** The reader's own Browse projects order; under the prefix for the same reason. */
+    order: (workspaceId: string) => [...queryKeys.projects.all(workspaceId), 'order'] as const,
     /** Under the project prefix on purpose: one invalidation reaches the roster too. */
     members: (workspaceId: string, projectId: string) =>
       [...queryKeys.projects.all(workspaceId), 'members', projectId] as const,
@@ -245,6 +247,13 @@ export const queryKeys = {
   projectEmail: {
     settings: (workspaceId: string, projectId: string) =>
       ['project-email', workspaceId, projectId] as const,
+  },
+  /** A project's incoming webhook URLs; `detail` adds the requests one last received. */
+  inboundWebhooks: {
+    list: (workspaceId: string, projectId: string) =>
+      ['inbound-webhooks', workspaceId, projectId] as const,
+    detail: (workspaceId: string, projectId: string, webhookId: string) =>
+      ['inbound-webhooks', workspaceId, projectId, webhookId] as const,
   },
   /** The caller's calendar link: `mine` for My Tasks, or a project's id. */
   calendarFeed: (workspaceId: string, projectId: string | null) =>

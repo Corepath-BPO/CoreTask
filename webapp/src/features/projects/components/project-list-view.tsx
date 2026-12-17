@@ -57,6 +57,7 @@ import {
   useSetCustomFieldValue,
   useSubtasks,
 } from '../hooks/use-project-views';
+import { useFitToWindow } from '../hooks/use-fit-to-window';
 import { useCreateSection, useProject, useRenameSection } from '../hooks/use-projects';
 import {
   ADD_COLUMN_WIDTH,
@@ -580,57 +581,11 @@ export function ProjectListView({
 
   /*
    * The grid is its own scrolling pane, sized to reach the bottom of the
-   * window.
-   *
-   * Letting the page scroll instead put the horizontal scrollbar at the bottom
-   * of the *content*, so seeing the right-hand columns of a long project meant
-   * first scrolling past every task to find the bar. Anchored here, the bar is
-   * always on screen and the column header can stay stuck to the top.
-   *
-   * The height is written straight to the node rather than held in state: this
-   * runs on every resize, and a state update per resize frame re-renders the
-   * whole grid for a number that only ever lands in one style property.
-   *
-   * A callback ref, not an effect watching some stand-in for "the pane exists
-   * yet". Field metadata is cached for a minute, so arriving from another page
-   * renders the section list before the tasks finish loading — any dependency
-   * derived from the data has already settled by the time the pane mounts, and
-   * the effect never runs again to size it. A callback ref fires on the one
-   * event that actually matters, which is the node appearing.
+   * window, so the horizontal scrollbar is always on screen and the column
+   * header can stay stuck to the top — see `useFitToWindow`. A max height, so
+   * a short project's grid ends where its rows do.
    */
-  const paneRef = useCallback((pane: HTMLDivElement | null) => {
-    if (!pane) return;
-
-    const fit = () => {
-      const { top } = pane.getBoundingClientRect();
-      // A floor, so a short window leaves something usable rather than a sliver.
-      const next = `${Math.max(240, window.innerHeight - top - 16)}px`;
-
-      /*
-       * Written only when it actually changes.
-       *
-       * The observer watches the body, and this writes a height that changes
-       * the body's — so an unconditional assignment feeds itself: set height,
-       * body resizes, observer fires, set height again. It never visibly
-       * settled, and anything positioned against the page (a popover, a
-       * tooltip) was repositioned on every pass.
-       */
-      if (pane.style.maxHeight !== next) pane.style.maxHeight = next;
-    };
-
-    fit();
-    window.addEventListener('resize', fit);
-
-    // The pane's top moves when anything above it changes height — the search
-    // row wrapping on a narrow window, for instance.
-    const observer = new ResizeObserver(fit);
-    observer.observe(document.body);
-
-    return () => {
-      window.removeEventListener('resize', fit);
-      observer.disconnect();
-    };
-  }, []);
+  const paneRef = useFitToWindow('maxHeight');
 
   /*
    * Handled by the same resolver the board uses, so a drop means the same thing

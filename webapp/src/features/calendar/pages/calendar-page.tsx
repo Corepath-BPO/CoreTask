@@ -1,7 +1,7 @@
-import { BOARD_TASK_LIMIT, PAGINATION_MAX_LIMIT } from '@coretask/contracts';
-import { Link } from '@tanstack/react-router';
+import { BOARD_TASK_LIMIT, PAGINATION_MAX_LIMIT, WorkspaceRole } from '@coretask/contracts';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, CircleCheckBig, FolderKanban, Ticket } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { PageHeader } from '@/components/common/page-header';
 import { EmptyState } from '@/components/feedback/empty-state';
@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useProjects } from '@/features/projects/hooks/use-projects';
+import { TaskDetailDialog } from '@/features/tasks/components/task-detail-dialog';
 import { useTasks } from '@/features/tasks/hooks/use-tasks';
+import { TicketDetailDialog } from '@/features/tickets/components/ticket-detail-dialog';
 import { useTickets } from '@/features/tickets/hooks/use-tickets';
 import { useActiveWorkspace } from '@/features/workspaces/hooks/use-workspaces';
 import { asLocalDate, cn } from '@/lib/utils';
@@ -21,19 +23,30 @@ type CalendarItem = {
   title: string;
   date: string;
   detail: string;
-  to: '/my-tasks' | '/tickets' | '/projects/$projectId/board';
-  search?: { task: string } | { ticket: string };
-  params?: { projectId: string };
+  /** What the link names: the task or project id, or the ticket's key. */
+  target: string;
 };
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/** Entries a day cell shows before it folds the rest into "+N more". */
+const CELL_ITEMS = 3;
 
-export function CalendarPage() {
+interface CalendarPageProps {
+  /** The task open over the month, from `?task=`. */
+  taskId?: string | null;
+  /** The ticket open over the month, from `?ticket=`. */
+  ticketKey?: string | null;
+}
+
+export function CalendarPage({ taskId = null, ticketKey = null }: CalendarPageProps = {}) {
   const { workspace, isLoading: workspaceLoading } = useActiveWorkspace();
+  const navigate = useNavigate();
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [filter, setFilter] = useState<'all' | ItemKind>('all');
   const range = useMemo(() => calendarRange(month), [month]);
   const [selectedDate, setSelectedDate] = useState(() => dayKey(new Date()));
+  const dayListRef = useRef<HTMLDivElement>(null);
+  const role = (workspace?.role ?? WorkspaceRole.GUEST) as WorkspaceRole;
 
   const tasks = useTasks(workspace?.id, {
     dueAfter: range.start.toISOString(),
@@ -60,8 +73,7 @@ export function CalendarPage() {
               // local time — which put every due date a day early in Texas.
               date: dayKey(asLocalDate(task.dueDate)),
               detail: task.status.replaceAll('_', ' '),
-              to: '/my-tasks',
-              search: { task: task.id },
+              target: task.id,
             },
           ]
         : [],
@@ -75,8 +87,7 @@ export function CalendarPage() {
               title: ticketItem.title,
               date: dayKey(asLocalDate(ticketItem.dueDate)),
               detail: `${ticketItem.key} · ${ticketItem.status.replaceAll('_', ' ')}`,
-              to: '/tickets',
-              search: { ticket: ticketItem.key },
+              target: ticketItem.key,
             },
           ]
         : [],
@@ -92,8 +103,7 @@ export function CalendarPage() {
           title: project.name,
           date: dayKey(due),
           detail: `${project.key} milestone`,
-          to: '/projects/$projectId/board',
-          params: { projectId: project.id },
+          target: project.id,
         },
       ];
     });
@@ -104,6 +114,16 @@ export function CalendarPage() {
   const days = useMemo(() => eachDay(range.start, range.end), [range]);
   const selectedItems = visibleItems.filter((item) => item.date === selectedDate);
   const isLoading = workspaceLoading || tasks.isLoading || tickets.isLoading || projects.isLoading;
+
+  /** Back to the bare month, without a history entry for the dialog closing. */
+  const closeEntry = () =>
+    void navigate({ to: '/calendar', search: {}, replace: true, resetScroll: false });
+
+  /** "+N more" picks the day and brings its full list, below the month, into view. */
+  const showDay = (key: string) => {
+    setSelectedDate(key);
+    dayListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
 
   if (isLoading) return <CalendarSkeleton />;
   if (!workspace)
@@ -189,51 +209,71 @@ export function CalendarPage() {
               const dayItems = visibleItems.filter((item) => item.date === key);
               const currentMonth = date.getMonth() === month.getMonth();
               const selected = selectedDate === key;
+              const hidden = dayItems.length - CELL_ITEMS;
               return (
-                <button
+                <div
                   key={key}
-                  type="button"
-                  onClick={() => setSelectedDate(key)}
                   className={cn(
-                    'min-h-24 border-b border-r p-2 text-left transition-colors hover:bg-muted/45 sm:min-h-32',
+                    'relative min-h-24 border-b border-r p-2 transition-colors hover:bg-muted/45 sm:min-h-32',
                     !currentMonth && 'bg-muted/20 text-muted-foreground',
                     selected && 'bg-primary/[0.07] ring-1 ring-inset ring-primary/40',
                   )}
                 >
+                  {/*
+                   * The whole cell picks the day, as before. It is a layer under
+                   * the entries rather than their parent, because a link inside a
+                   * button is not a link: the entries above it open themselves.
+                   */}
+                  <button
+                    type="button"
+                    aria-label={dayLabel(key, dayItems.length)}
+                    aria-pressed={selected}
+                    onClick={() => setSelectedDate(key)}
+                    className="absolute inset-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
                   <span
+                    aria-hidden="true"
                     className={cn(
-                      'inline-flex size-7 items-center justify-center rounded-full text-xs font-semibold',
+                      'pointer-events-none relative inline-flex size-7 items-center justify-center rounded-full text-xs font-semibold',
                       key === dayKey(new Date()) && 'bg-primary text-primary-foreground',
                     )}
                   >
                     {date.getDate()}
                   </span>
-                  <div className="mt-1 space-y-1">
-                    {dayItems.slice(0, 3).map((item) => (
-                      <div
+                  <div className="pointer-events-none relative mt-1 space-y-1">
+                    {dayItems.slice(0, CELL_ITEMS).map((item) => (
+                      <EntryLink
                         key={`${item.kind}-${item.id}`}
+                        item={item}
+                        title={item.title}
+                        onClick={() => setSelectedDate(key)}
                         className={cn(
-                          'truncate rounded-md border-l-2 px-1.5 py-1 text-[10px] font-medium sm:text-xs',
+                          'pointer-events-auto block truncate rounded-md border-l-2 px-1.5 py-1 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-xs',
                           itemTone(item.kind),
                         )}
                       >
                         {item.title}
-                      </div>
+                      </EntryLink>
                     ))}
-                    {dayItems.length > 3 && (
-                      <span className="block px-1 text-[10px] text-muted-foreground">
-                        +{dayItems.length - 3} more
-                      </span>
+                    {hidden > 0 && (
+                      <button
+                        type="button"
+                        aria-label={`+${hidden} more on ${formatSelectedDate(key)}`}
+                        onClick={() => showDay(key)}
+                        className="pointer-events-auto block cursor-pointer rounded px-1 text-[10px] text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        +{hidden} more
+                      </button>
                     )}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
         </CardContent>
       </Card>
 
-      <Card>
+      <Card ref={dayListRef} className="scroll-mt-6">
         <CardHeader>
           <CardTitle>{formatSelectedDate(selectedDate)}</CardTitle>
         </CardHeader>
@@ -248,7 +288,7 @@ export function CalendarPage() {
                 variant="outline"
                 className="h-auto justify-start whitespace-normal px-3 py-3 text-left"
               >
-                <Link to={item.to} search={item.search} params={item.params}>
+                <EntryLink item={item}>
                   {item.kind === 'task' ? (
                     <CircleCheckBig className="text-primary-strong" />
                   ) : item.kind === 'ticket' ? (
@@ -262,13 +302,46 @@ export function CalendarPage() {
                       {item.detail}
                     </span>
                   </span>
-                </Link>
+                </EntryLink>
               </Button>
             ))
           )}
         </CardContent>
       </Card>
+
+      <TaskDetailDialog
+        workspaceId={workspace.id}
+        taskId={taskId}
+        onClose={closeEntry}
+        role={role}
+      />
+      <TicketDetailDialog
+        workspaceId={workspace.id}
+        idOrKey={taskId ? null : ticketKey}
+        onClose={closeEntry}
+        role={role}
+      />
     </div>
+  );
+}
+
+/**
+ * Where a calendar entry goes. A task or ticket opens over the month, so the
+ * reader keeps their place in it; a project milestone is the project itself.
+ */
+function EntryLink({
+  item,
+  ...props
+}: { item: CalendarItem } & Omit<React.ComponentProps<'a'>, 'href'>) {
+  if (item.kind === 'project')
+    return <Link to="/projects/$projectId/board" params={{ projectId: item.target }} {...props} />;
+  return (
+    <Link
+      to="/calendar"
+      search={item.kind === 'task' ? { task: item.target } : { ticket: item.target }}
+      resetScroll={false}
+      {...props}
+    />
   );
 }
 
@@ -299,10 +372,10 @@ function eachDay(start: Date, end: Date) {
 }
 function itemTone(kind: ItemKind) {
   return kind === 'task'
-    ? 'border-primary bg-primary/10'
+    ? 'border-primary bg-primary/10 hover:bg-primary/20'
     : kind === 'ticket'
-      ? 'border-warning bg-warning/10'
-      : 'border-chart-5 bg-chart-5/10';
+      ? 'border-warning bg-warning/10 hover:bg-warning/20'
+      : 'border-chart-5 bg-chart-5/10 hover:bg-chart-5/20';
 }
 function formatSelectedDate(key: string) {
   const [year, month, day] = key.split('-').map(Number);
@@ -311,6 +384,12 @@ function formatSelectedDate(key: string) {
     month: 'long',
     day: 'numeric',
   });
+}
+/** The day button's name: the date, and how much is on it. */
+function dayLabel(key: string, count: number) {
+  const date = formatSelectedDate(key);
+  if (count === 0) return date;
+  return `${date}, ${count} ${count === 1 ? 'item' : 'items'}`;
 }
 function CalendarSkeleton() {
   return (

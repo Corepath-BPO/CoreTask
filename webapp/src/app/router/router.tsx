@@ -54,6 +54,7 @@ import { AutomationsPage } from '@/features/automations/pages/automations-page';
 import { AutomationBuilderDialog } from '@/features/automations/builder/components/automation-builder-dialog';
 import { AddAutomationDialog } from '@/features/automations/components/add-automation-dialog';
 import { readDraft } from '@/features/automations/lib/drafted-rule';
+import type { RuleOpener } from '@/features/automations/lib/rule-opener';
 import { ProjectBoardPage } from '@/features/projects/pages/project-board-page';
 import { ProjectActivityPage } from '@/features/projects/pages/project-activity-page';
 import { ProjectFilesPage } from '@/features/projects/pages/project-files-page';
@@ -915,7 +916,19 @@ const goalsRoute = createRoute({
 const calendarRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: '/calendar',
-  component: CalendarPage,
+  // `?task=` or `?ticket=` names the entry open over the month, so a click on
+  // the calendar opens the thing in place and the link to it can be shared.
+  validateSearch: (search: Record<string, unknown>): { task?: string; ticket?: string } => {
+    const task = search['task'];
+    if (typeof task === 'string' && UUID_PATTERN.test(task)) return { task };
+    const ticket = search['ticket'];
+    if (typeof ticket === 'string' && /^[A-Z]{2,8}-\d+$/i.test(ticket)) return { ticket };
+    return {};
+  },
+  component: function CalendarRoute() {
+    const { task, ticket } = calendarRoute.useSearch();
+    return <CalendarPage taskId={task ?? null} ticketKey={ticket ?? null} />;
+  },
 });
 
 const reportsRoute = createRoute({
@@ -1044,5 +1057,7 @@ declare module '@tanstack/react-router' {
   interface HistoryState {
     /** A rule drafted on the Add automation page, for the new-rule builder to open. */
     automationDraft?: AutomationDraft;
+    /** The page a rule was opened from, for the builder to close back to. */
+    ruleOpener?: RuleOpener;
   }
 }

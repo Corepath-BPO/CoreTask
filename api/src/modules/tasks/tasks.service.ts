@@ -71,8 +71,10 @@ import { spawnNextOccurrence } from './task-recurrence';
 import {
   taskDetailInclude,
   taskInclude,
+  taskListInclude,
   toTaskDetailDto,
   toTaskDto,
+  toTaskListDto,
   type TaskWithRelations,
 } from './task.mapper';
 
@@ -118,7 +120,7 @@ export class TasksService {
       this.prisma.task.count({ where }),
       this.prisma.task.findMany({
         where,
-        include: taskInclude,
+        include: taskListInclude,
         // Board order first (section, then position); createdAt breaks ties so
         // paging stays stable if two positions ever collide.
         orderBy: [{ sectionId: 'asc' }, { position: 'asc' }, { createdAt: 'asc' }],
@@ -132,7 +134,7 @@ export class TasksService {
     ]);
 
     return new PaginatedResult(
-      tasks.map((task) => toTaskDto(task, completed.get(task.id) ?? 0)),
+      tasks.map((task) => toTaskListDto(task, completed.get(task.id) ?? 0)),
       { ...buildPaginationMeta(query, total), summary },
     );
   }
@@ -1281,7 +1283,9 @@ export class TasksService {
           status: { notIn: [TaskStatus.DONE, TaskStatus.CANCELLED] },
         },
       }),
-      this.prisma.task.count({ where: { ...where, assigneeId: null } }),
+      // Under AND, not spread: spreading replaced an assignee filter, so a
+      // reader's own list counted every unassigned task in the workspace.
+      this.prisma.task.count({ where: { AND: [where, { assigneeId: null }] } }),
     ]);
 
     return { total, completed, overdue, unassigned };

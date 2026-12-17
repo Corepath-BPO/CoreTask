@@ -1,5 +1,5 @@
 import { ApiRoutes } from '@coretask/contracts';
-import type { StarredProject } from '@coretask/types';
+import type { ProjectOrder, SetProjectOrderPayload, StarredProject } from '@coretask/types';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -14,7 +14,44 @@ const starsApi = {
     apiClient.put<StarredProject[]>(ApiRoutes.projectStar(workspaceId, projectId)),
   unstar: (workspaceId: string, projectId: string) =>
     apiClient.delete<StarredProject[]>(ApiRoutes.projectStar(workspaceId, projectId)),
+  order: (workspaceId: string) => apiClient.get<ProjectOrder>(ApiRoutes.projectOrder(workspaceId)),
+  setOrder: (workspaceId: string, payload: SetProjectOrderPayload) =>
+    apiClient.put<ProjectOrder>(ApiRoutes.projectOrder(workspaceId), payload),
 };
+
+/** The reader's own Browse projects order — personal, like a star. */
+export function useProjectOrder(workspaceId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.projects.order(workspaceId ?? ''),
+    queryFn: () => starsApi.order(workspaceId as string),
+    enabled: Boolean(workspaceId),
+    // Only the reader changes it, and every change writes the cache first.
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * Saves a new order. The list moves at once, before the request lands, so a
+ * dropped row never jumps back while it saves; a refused save puts it back.
+ */
+export function useSetProjectOrder(workspaceId: string | undefined) {
+  const key = queryKeys.projects.order(workspaceId ?? '');
+
+  return useMutation({
+    mutationFn: (projectIds: string[]) => starsApi.setOrder(workspaceId as string, { projectIds }),
+    onMutate: async (projectIds) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<ProjectOrder>(key);
+      queryClient.setQueryData<ProjectOrder>(key, { projectIds });
+      return { previous };
+    },
+    onSuccess: (saved) => queryClient.setQueryData(key, saved),
+    onError: (error, _projectIds, context) => {
+      if (context?.previous) queryClient.setQueryData(key, context.previous);
+      toast.error(error instanceof ApiError ? error.message : 'Could not save the project order.');
+    },
+  });
+}
 
 export function useStarredProjects(workspaceId: string | undefined) {
   return useQuery({

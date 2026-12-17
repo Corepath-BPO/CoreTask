@@ -226,6 +226,16 @@ export const ApiRoutes = {
       `/workspaces/${workspaceId}/projects/${projectId}/email/address`,
     inbound: '/inbound/email',
   },
+  /** A project's incoming webhooks, and the URL each one receives at. */
+  inboundWebhooks: {
+    list: (workspaceId: string, projectId: string) =>
+      `/workspaces/${workspaceId}/projects/${projectId}/inbound-webhooks`,
+    detail: (workspaceId: string, projectId: string, webhookId: string) =>
+      `/workspaces/${workspaceId}/projects/${projectId}/inbound-webhooks/${webhookId}`,
+    resetUrl: (workspaceId: string, projectId: string, webhookId: string) =>
+      `/workspaces/${workspaceId}/projects/${projectId}/inbound-webhooks/${webhookId}/url`,
+    receive: (token: string) => `/inbound/webhooks/${token}`,
+  },
   /** Task templates: ready-made tasks a project's Add menu can create. */
   taskTemplates: {
     list: (workspaceId: string, projectId: string) =>
@@ -614,6 +624,8 @@ export const ApiRoutes = {
   },
   search: (workspaceId: string) => `/workspaces/${workspaceId}/search`,
   starredProjects: (workspaceId: string) => `/workspaces/${workspaceId}/starred-projects`,
+  /** The caller's own order for Browse projects: read it, or replace it whole. */
+  projectOrder: (workspaceId: string) => `/workspaces/${workspaceId}/project-order`,
   goals: {
     list: (workspaceId: string) => `/workspaces/${workspaceId}/goals`,
     detail: (workspaceId: string, goalId: string) => `/workspaces/${workspaceId}/goals/${goalId}`,

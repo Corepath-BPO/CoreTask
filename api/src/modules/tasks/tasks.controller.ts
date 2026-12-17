@@ -63,7 +63,7 @@ export class TasksController {
   @ApiOperation({
     summary: 'List tasks',
     description:
-      'Filter by project, section, assignee (`me` resolves to the caller), status, priority, due date or title. Returns a rollup in `meta.summary` computed over the whole filter, not just the page. Subtasks are excluded unless `includeSubtasks=true`.',
+      'Filter by project, section, assignee (`me` resolves to the caller), status, priority, due date or title. Returns a rollup in `meta.summary` computed over the whole filter, not just the page. Subtasks are excluded unless `includeSubtasks=true`; each listed task carries `parent`, the task or ticket it is a subtask of.',
   })
   @ApiPaginatedEnvelopeResponse(TaskDto)
   list(

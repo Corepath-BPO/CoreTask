@@ -1,5 +1,5 @@
 import { MAX_STARRED_PROJECTS } from '@coretask/contracts';
-import type { StarredProject } from '@coretask/types';
+import type { ProjectOrder, StarredProject } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
 
 import { AppException } from '../../common/exceptions/app.exception';
@@ -86,6 +86,51 @@ export class ProjectStarsService {
       where: { projectId, userId: actor.userId, project: { workspaceId } },
     });
     return this.list(workspaceId, actor);
+  }
+
+  /**
+   * The caller's own Browse projects order. Projects deleted since, or closed
+   * to the caller now, drop out, so the list never names one they cannot open.
+   */
+  async order(workspaceId: string, actor: ActorContext): Promise<ProjectOrder> {
+    const member = await this.prisma.workspaceMember.findUniqueOrThrow({
+      where: { workspaceId_userId: { workspaceId, userId: actor.userId } },
+      select: { projectOrder: true },
+    });
+    return { projectIds: await this.visibleInOrder(workspaceId, member.projectOrder, actor) };
+  }
+
+  /**
+   * Replaces the caller's whole order. Whole, not one move at a time: the
+   * client already holds the list, and one write cannot leave it half moved.
+   * Ids that are repeated, from another workspace, or closed to the caller are
+   * dropped rather than refused — a project can turn private mid-drag.
+   */
+  async setOrder(
+    workspaceId: string,
+    projectIds: string[],
+    actor: ActorContext,
+  ): Promise<ProjectOrder> {
+    const kept = await this.visibleInOrder(workspaceId, [...new Set(projectIds)], actor);
+    await this.prisma.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId, userId: actor.userId } },
+      data: { projectOrder: kept },
+    });
+    return { projectIds: kept };
+  }
+
+  private async visibleInOrder(
+    workspaceId: string,
+    projectIds: string[],
+    actor: ActorContext,
+  ): Promise<string[]> {
+    if (projectIds.length === 0) return [];
+    const rows = await this.prisma.project.findMany({
+      where: { id: { in: projectIds }, workspaceId, AND: [this.access.projectWhere(actor)] },
+      select: { id: true },
+    });
+    const visible = new Set(rows.map((row) => row.id));
+    return projectIds.filter((id) => visible.has(id));
   }
 
   private async requireVisible(
