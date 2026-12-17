@@ -178,7 +178,7 @@ export function TaskDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
         {/* The accessible name lives on the dialog chrome, so the body can be
             reused where there is no dialog — see TaskDetailPanel. */}
         <DialogTitle className="sr-only">{task?.title ?? 'Task details'}</DialogTitle>
@@ -446,7 +446,15 @@ export function TaskDetailPanel({
         className="min-h-0 flex-1 overflow-y-auto"
       >
         {task ? (
-          <div className={cn('grid gap-4 px-6 py-5', expanded && 'mx-auto w-full max-w-3xl')}>
+          /* `grid-cols-1` bounds the column at the pane's width. Left implicit it
+             grows to the longest subtask title, which then never truncates and
+             pushes every row's due date and assignee out of sight. */
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-4 px-6 py-5',
+              expanded && 'mx-auto w-full max-w-3xl',
+            )}
+          >
             <TaskDetailBody
               key={task.id}
               task={task}
@@ -1536,11 +1544,11 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 
 /**
  * The right edge of a subtask row — Asana's tail: the due date and assignee
- * where they are set, dashed ghost buttons where they are not. The ghosts only
- * surface while the row is hovered or holds focus, so an unscheduled list
- * reads as a list of names rather than a wall of empty controls.
+ * (by name) where they are set, dashed ghost buttons where they are not. The
+ * ghosts only surface while the row is hovered or holds focus, so an
+ * unscheduled list reads as a list of names rather than a wall of empty controls.
  */
-function SubtaskTail({
+export function SubtaskTail({
   subtask,
   canEdit,
   members,
@@ -1646,8 +1654,8 @@ function SubtaskTail({
           onClick={() => setPickingAssignee(true)}
           aria-label={`Assignee for "${subtask.title}": ${subtask.assignee.name}`}
           className={cn(
-            'shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
-            canEdit && 'cursor-pointer',
+            'flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
+            canEdit && 'cursor-pointer hover:bg-muted hover:text-foreground',
           )}
         >
           <PersonAvatar
@@ -1655,8 +1663,12 @@ function SubtaskTail({
             avatarUrl={subtask.assignee.avatarUrl}
             className="size-5"
             fallbackClassName="text-[9px]"
-            title={subtask.assignee.name}
           />
+          {/* Spelled out, not left to the avatar: whose step this is has to be
+              readable before anyone reaches for the check mark. */}
+          <span className="max-w-24 truncate sm:max-w-40" title={subtask.assignee.name}>
+            {subtask.assignee.name}
+          </span>
         </button>
       ) : canEdit ? (
         <button
