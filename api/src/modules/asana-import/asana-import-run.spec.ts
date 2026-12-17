@@ -1999,6 +1999,84 @@ describe('AsanaImportRun live sync', () => {
       const added = titled(context, 'Bleed the radiators');
       expect(added['position'] as number).toBeGreaterThan(first['position'] as number);
     });
+
+    describe('arriving in one tick with its subtasks, as one made from a template does', () => {
+      const subtask = (gid: string, name: string) => ({
+        gid,
+        name,
+        completed: false,
+        num_subtasks: 0,
+        parent: { gid: 'T3' },
+      });
+      const template = {
+        T3: () => ({ ...newTask, num_subtasks: 3 }),
+        ST31: () => subtask('ST31', 'Call the tenant'),
+        ST32: () => subtask('ST32', 'Book the plumber'),
+        ST33: () => subtask('ST33', 'Send the invoice'),
+      };
+      const copiesOf = (context: Awaited<ReturnType<typeof setUp>>, title: string) =>
+        rows(context, 'task').filter((row) => row['title'] === title);
+
+      it('makes the task once, with every subtask under it', async () => {
+        const context = await setUp();
+        await runImport(context);
+        const { run } = await liveRun(context, liveOrg(template));
+
+        await run.syncTasks(['T3', 'ST31', 'ST32', 'ST33'], new Set());
+
+        const copies = copiesOf(context, 'Bleed the radiators');
+        expect(copies).toHaveLength(1);
+        const parentId = copies[0]?.['id'];
+        const ref = rows(context, 'externalRef').find(
+          (row) => row['entityType'] === 'task' && row['externalId'] === 'T3',
+        ) as Row;
+        expect(ref['entityId']).toBe(parentId);
+        for (const title of ['Call the tenant', 'Book the plumber', 'Send the invoice']) {
+          expect(copiesOf(context, title)).toHaveLength(1);
+          expect(titled(context, title)['parentTaskId']).toBe(parentId);
+        }
+      });
+
+      it('makes the task once when only its subtasks are named', async () => {
+        const context = await setUp();
+        await runImport(context);
+        const { run } = await liveRun(context, liveOrg(template));
+
+        await run.syncTasks(['ST31', 'ST32', 'ST33'], new Set());
+
+        const copies = copiesOf(context, 'Bleed the radiators');
+        expect(copies).toHaveLength(1);
+        for (const title of ['Call the tenant', 'Book the plumber', 'Send the invoice']) {
+          expect(titled(context, title)['parentTaskId']).toBe(copies[0]?.['id']);
+        }
+      });
+
+      it('still reads the comments the events asked for when a subtask reached it first', async () => {
+        const context = await setUp();
+        await runImport(context);
+        const comment = {
+          gid: 'C31',
+          resource_subtype: 'comment_added',
+          text: 'Tenant prefers mornings',
+          created_at: '2026-10-06T08:00:00.000Z',
+          created_by: { gid: 'U1', name: 'Ada Lovelace' },
+        };
+        const { run } = await liveRun(
+          context,
+          liveOrg(template, (path) => (path === '/tasks/T3/stories' ? [comment] : null)),
+        );
+
+        // The subtask's reach for its parent starts before the parent's own turn.
+        await run.syncTasks(['ST31', 'T3'], new Set(['T3']));
+
+        const copies = copiesOf(context, 'Bleed the radiators');
+        expect(copies).toHaveLength(1);
+        const comments = rows(context, 'comment').filter(
+          (row) => row['taskId'] === copies[0]?.['id'],
+        );
+        expect(comments).toHaveLength(1);
+      });
+    });
   });
 
   it('keeps what is on its way to Asana as CoreTask has it', async () => {
