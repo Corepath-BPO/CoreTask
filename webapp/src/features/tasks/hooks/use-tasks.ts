@@ -30,6 +30,20 @@ export function useTasks(workspaceId: string | undefined, params: TaskListParams
   });
 }
 
+/** `useTasks` for every page of the filter at once; see `tasksApi.listAll`. */
+export function useAllTasks(
+  workspaceId: string | undefined,
+  params: Omit<TaskListParams, 'page' | 'limit'>,
+) {
+  return useQuery({
+    // Under the same list prefix, so every task change refreshes it too.
+    queryKey: queryKeys.tasks.list(workspaceId ?? '', { ...params, allPages: true }),
+    queryFn: () => tasksApi.listAll(workspaceId as string, params),
+    enabled: Boolean(workspaceId),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useTaskDetail(workspaceId: string | undefined, taskId: string | null) {
   return useQuery({
     queryKey: queryKeys.tasks.detail(workspaceId ?? '', taskId ?? ''),

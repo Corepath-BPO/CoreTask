@@ -157,6 +157,12 @@ export interface Task {
   parentTaskId: string | null;
   /** Set on a subtask of a ticket rather than of a task. */
   parentTicketId: string | null;
+  /**
+   * The task or ticket this is a subtask of, so a row can say whose it is.
+   * Carried by the task list, where My Tasks mixes subtasks in with
+   * top-level work; absent from responses that do not carry it.
+   */
+  parent?: { id: string; title: string } | null;
   title: string;
   description: string | null;
   status: TaskStatus;

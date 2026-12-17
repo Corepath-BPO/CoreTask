@@ -39,6 +39,27 @@ export const taskInclude = {
 
 export type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 
+/**
+ * Whose subtask a row is, for the task list. A list that takes in subtasks
+ * (My Tasks, where Asana shows a subtask assigned to you beside the rest of
+ * your work) would otherwise show "Edit the custom field" with no word of
+ * which of fifty properties it is for.
+ */
+export const taskListInclude = {
+  ...taskInclude,
+  parentTask: { select: { id: true, title: true } },
+  parentTicket: { select: { id: true, title: true } },
+} satisfies Prisma.TaskInclude;
+
+export type TaskListRow = Prisma.TaskGetPayload<{ include: typeof taskListInclude }>;
+
+export function toTaskListDto(task: TaskListRow, completedSubtaskCount = 0): Task {
+  return {
+    ...toTaskDto(task, completedSubtaskCount),
+    parent: task.parentTask ?? task.parentTicket ?? null,
+  };
+}
+
 export const taskDetailInclude = {
   ...taskInclude,
   createdBy: { select: USER_SELECT },
