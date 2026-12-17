@@ -1,5 +1,7 @@
-import type { StarredProject } from '@coretask/types';
+import { MAX_PROJECT_ORDER } from '@coretask/contracts';
+import type { ProjectOrder, StarredProject } from '@coretask/types';
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -11,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiProperty, ApiTags } from '@nestjs/swagger';
+import { ArrayMaxSize, IsArray, IsUUID } from 'class-validator';
 
 import {
   ApiEnvelopeResponse,
@@ -41,6 +44,19 @@ class StarredProjectDto {
 
   @ApiProperty({ example: 1024 })
   position!: number;
+}
+
+/** Swagger model mirroring `ProjectOrder` in `@coretask/types`, and its payload. */
+class ProjectOrderDto {
+  @ApiProperty({
+    type: [String],
+    format: 'uuid',
+    description: 'Project ids, first to last. Projects left out sort above these.',
+  })
+  @IsArray()
+  @ArrayMaxSize(MAX_PROJECT_ORDER)
+  @IsUUID('all', { each: true })
+  projectIds!: string[];
 }
 
 /**
@@ -87,6 +103,37 @@ export class ProjectStarsController {
     @Actor() actor: ActorContext,
   ): Promise<StarredProject[]> {
     return this.stars.star(workspaceId, projectId, actor);
+  }
+
+  @Get('project-order')
+  @ApiOperation({
+    summary: 'The caller’s own order for Browse projects',
+    description:
+      'Personal: nobody else’s list changes. Projects the caller cannot open any more are left out.',
+  })
+  @ApiEnvelopeResponse(ProjectOrderDto)
+  order(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Actor() actor: ActorContext,
+  ): Promise<ProjectOrder> {
+    return this.stars.order(workspaceId, actor);
+  }
+
+  @Put('project-order')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Reorder the caller’s Browse projects',
+    description:
+      'Replaces the whole order; an empty list clears it. Repeated ids, and projects the caller cannot open, are dropped.',
+  })
+  @ApiEnvelopeResponse(ProjectOrderDto)
+  @ApiErrorResponseDoc(400, 'Not a list of project ids, or too long')
+  setOrder(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Actor() actor: ActorContext,
+    @Body() dto: ProjectOrderDto,
+  ): Promise<ProjectOrder> {
+    return this.stars.setOrder(workspaceId, dto.projectIds, actor);
   }
 
   @Delete('projects/:projectId/star')

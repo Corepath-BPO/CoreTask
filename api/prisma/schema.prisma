@@ -824,6 +824,11 @@ model WorkspaceMember {
   invitedById     String?       @db.Uuid
   /// The person's My Tasks auto-sort rules here; contracts' `myTasksRulesOf` fills gaps.
   myTasksRules    Json          @default("{}")
+  /// The person's own order for Browse projects, first to last. Personal, like
+  /// a star: dragging a row changes nothing anyone else sees. Projects not
+  /// listed sort above the listed ones, so a new project shows where it can be
+  /// found and dragged into place.
+  projectOrder    String[]      @default([]) @db.Uuid
   /// Set while a super admin has cut this person's access off. The row stays,
   /// so their role, teams and projects come back on reactivation, and an
   /// Asana sync or SSO sign-in that would add them again finds it and stops.
