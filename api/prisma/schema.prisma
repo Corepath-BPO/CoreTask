@@ -959,6 +959,7 @@ model Project {
   calendarFeeds    CalendarFeed[]
   resources        ProjectResource[]
   inboundEmails    InboundEmail[]
+  inboundWebhooks  InboundWebhook[]
   messages         ProjectMessage[]
   goals            GoalProject[]
   sections         Section[]
@@ -1804,37 +1805,38 @@ model Task {
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 
-  workspace          Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project            Project?                @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  section            Section?                @relation(fields: [sectionId], references: [id], onDelete: SetNull)
-  parentTask         Task?                   @relation("TaskSubtasks", fields: [parentTaskId], references: [id], onDelete: Cascade)
-  parentTicket       Ticket?                 @relation("TicketSubtasks", fields: [parentTicketId], references: [id], onDelete: Cascade)
-  subtasks           Task[]                  @relation("TaskSubtasks")
-  assignee           User?                   @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  createdBy          User                    @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  team               Team?                   @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  checklists         TaskChecklist[]
-  comments           Comment[]
-  attachments        Attachment[]
-  followers          Follower[]
-  likes              TaskLike[]
-  myTaskPlacements   MyTaskPlacement[]
+  workspace              Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project                Project?                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  section                Section?                @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  parentTask             Task?                   @relation("TaskSubtasks", fields: [parentTaskId], references: [id], onDelete: Cascade)
+  parentTicket           Ticket?                 @relation("TicketSubtasks", fields: [parentTicketId], references: [id], onDelete: Cascade)
+  subtasks               Task[]                  @relation("TaskSubtasks")
+  assignee               User?                   @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy              User                    @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  team                   Team?                   @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  checklists             TaskChecklist[]
+  comments               Comment[]
+  attachments            Attachment[]
+  followers              Follower[]
+  likes                  TaskLike[]
+  myTaskPlacements       MyTaskPlacement[]
   /// Rows where this task waits on another.
-  blockedBy          TaskDependency[]        @relation("DependencyBlocked")
-  clockFirings       AutomationClockFiring[]
+  blockedBy              TaskDependency[]        @relation("DependencyBlocked")
+  clockFirings           AutomationClockFiring[]
   /// Rows where another task waits on this one.
-  blocking           TaskDependency[]        @relation("DependencyBlocking")
-  statusDefinition   StatusDefinition?       @relation(fields: [statusDefinitionId], references: [id], onDelete: SetNull)
-  priorityDefinition PriorityDefinition?     @relation(fields: [priorityDefinitionId], references: [id], onDelete: SetNull)
-  customFieldValues  TaskCustomFieldValue[]
-  projectLinks       TaskProject[]
-  timeEntries        TimeEntry[]
-  emailRecipients    TaskEmailRecipient[]
-  tags               TaskTag[]
-  duplicateOf        Task?                   @relation("TaskDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
-  duplicates         Task[]                  @relation("TaskDuplicates")
-  inboundEmails      InboundEmail[]
-  asanaWriteBacks    AsanaWriteBackChange[]
+  blocking               TaskDependency[]        @relation("DependencyBlocking")
+  statusDefinition       StatusDefinition?       @relation(fields: [statusDefinitionId], references: [id], onDelete: SetNull)
+  priorityDefinition     PriorityDefinition?     @relation(fields: [priorityDefinitionId], references: [id], onDelete: SetNull)
+  customFieldValues      TaskCustomFieldValue[]
+  projectLinks           TaskProject[]
+  timeEntries            TimeEntry[]
+  emailRecipients        TaskEmailRecipient[]
+  tags                   TaskTag[]
+  duplicateOf            Task?                   @relation("TaskDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates             Task[]                  @relation("TaskDuplicates")
+  inboundEmails          InboundEmail[]
+  inboundWebhookRequests InboundWebhookRequest[]
+  asanaWriteBacks        AsanaWriteBackChange[]
 
   @@index([statusDefinitionId])
   @@index([priorityDefinitionId])
@@ -3058,6 +3060,70 @@ model InboundEmail {
   @@unique([projectId, messageId])
   @@index([projectId, receivedAt])
   @@map("inbound_emails")
+}
+
+/// A URL a tool posts to, each request a task in a project: for tools that
+/// can call a URL but not sign in, like GoHighLevel's Webhook action. The token
+/// in the URL is the whole of the credential, as a calendar link's is; a new
+/// URL replaces it. Templates over the posted fields (contracts'
+/// inbound-webhooks.ts) say what the task is called and holds.
+model InboundWebhook {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  workspaceId         String    @db.Uuid
+  projectId           String    @db.Uuid
+  name                String    @db.VarChar(80)
+  /// `cth_` and 32 URL-safe characters.
+  token               String    @unique @db.VarChar(64)
+  /// Off, requests are answered 403 and recorded.
+  isActive            Boolean   @default(true)
+  /// Where new tasks land; the project's first section when null.
+  sectionId           String?   @db.Uuid
+  titleTemplate       String    @db.VarChar(500)
+  /// Null: every field posted, one per line.
+  descriptionTemplate String?   @db.VarChar(5000)
+  /// What makes two requests about the same thing, e.g. `{{ contact_id }}`.
+  keyTemplate         String?   @db.VarChar(200)
+  /// IGNORE or COMMENT: what a request does when its key already made a task.
+  onRepeat            String    @default("IGNORE") @db.VarChar(16)
+  assigneeId          String?   @db.Uuid
+  dueInDays           Int?
+  receivedCount       Int       @default(0)
+  lastReceivedAt      DateTime?
+  /// Whose name the tasks go under while they can still add tasks here.
+  createdById         String?   @db.Uuid
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  project  Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requests InboundWebhookRequest[]
+
+  @@index([projectId])
+  @@map("inbound_webhooks")
+}
+
+/// One request a webhook URL received, and what became of it. The row of a
+/// request that made a task under a key keeps the key, so a repeat finds that
+/// task, and is kept for as long as the task is; the rest go past the newest few.
+model InboundWebhookRequest {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  webhookId  String   @db.Uuid
+  /// TASK_CREATED, COMMENTED, DUPLICATE or REJECTED.
+  outcome    String   @db.VarChar(16)
+  reason     String?  @db.VarChar(300)
+  taskId     String?  @db.Uuid
+  key        String?  @db.VarChar(200)
+  /// What was posted, or as much of it as fits (`truncated`).
+  payload    Json
+  truncated  Boolean  @default(false)
+  receivedAt DateTime @default(now())
+
+  webhook InboundWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  task    Task?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@unique([webhookId, key])
+  @@index([webhookId, receivedAt])
+  @@index([taskId])
+  @@map("inbound_webhook_requests")
 }
 
 /// Someone outside the workspace who was on a task's email thread, and so is

@@ -226,6 +226,16 @@ export const ApiRoutes = {
       `/workspaces/${workspaceId}/projects/${projectId}/email/address`,
     inbound: '/inbound/email',
   },
+  /** A project's incoming webhooks, and the URL each one receives at. */
+  inboundWebhooks: {
+    list: (workspaceId: string, projectId: string) =>
+      `/workspaces/${workspaceId}/projects/${projectId}/inbound-webhooks`,
+    detail: (workspaceId: string, projectId: string, webhookId: string) =>
+      `/workspaces/${workspaceId}/projects/${projectId}/inbound-webhooks/${webhookId}`,
+    resetUrl: (workspaceId: string, projectId: string, webhookId: string) =>
+      `/workspaces/${workspaceId}/projects/${projectId}/inbound-webhooks/${webhookId}/url`,
+    receive: (token: string) => `/inbound/webhooks/${token}`,
+  },
   /** Task templates: ready-made tasks a project's Add menu can create. */
   taskTemplates: {
     list: (workspaceId: string, projectId: string) =>

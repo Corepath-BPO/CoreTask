@@ -6,6 +6,7 @@ import {
   Mail,
   Package,
   SlidersHorizontal,
+  Webhook,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ export type CustomizeRowId =
   | 'fields'
   | 'forms'
   | 'emails'
+  | 'webhooks'
   | 'apps'
   | 'task-templates'
   | 'bundles'
@@ -56,6 +58,7 @@ export const CUSTOMIZE_GROUPS: CustomizeGroupDescriptor[] = [
       { id: 'fields', label: 'Fields', icon: SlidersHorizontal, built: true },
       { id: 'forms', label: 'Forms', icon: ClipboardList, built: true },
       { id: 'emails', label: 'Emails', icon: Mail, built: true },
+      { id: 'webhooks', label: 'Webhooks', icon: Webhook, built: true },
       { id: 'apps', label: 'Apps', icon: Blocks, built: true },
       {
         id: 'task-templates',
