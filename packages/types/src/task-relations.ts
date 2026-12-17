@@ -62,6 +62,19 @@ export interface StarredProject {
   position: number;
 }
 
+/**
+ * Someone's own order for Browse projects, first to last. Projects missing
+ * from it have not been placed yet and sort above the ones that have.
+ */
+export interface ProjectOrder {
+  projectIds: string[];
+}
+
+/** Replaces the caller's whole order; an empty list clears it. */
+export interface SetProjectOrderPayload {
+  projectIds: string[];
+}
+
 /** Where one of my tasks sits in My Tasks. Absent means "Recently assigned". */
 export interface MyTaskPlacement {
   taskId: string;

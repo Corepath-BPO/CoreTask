@@ -624,6 +624,8 @@ export const ApiRoutes = {
   },
   search: (workspaceId: string) => `/workspaces/${workspaceId}/search`,
   starredProjects: (workspaceId: string) => `/workspaces/${workspaceId}/starred-projects`,
+  /** The caller's own order for Browse projects: read it, or replace it whole. */
+  projectOrder: (workspaceId: string) => `/workspaces/${workspaceId}/project-order`,
   goals: {
     list: (workspaceId: string) => `/workspaces/${workspaceId}/goals`,
     detail: (workspaceId: string, goalId: string) => `/workspaces/${workspaceId}/goals/${goalId}`,

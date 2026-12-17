@@ -97,6 +97,8 @@ export const queryKeys = {
       [...queryKeys.projects.all(workspaceId), 'detail', projectId] as const,
     /** The reader's own stars; under the prefix so archiving a project drops it here too. */
     starred: (workspaceId: string) => [...queryKeys.projects.all(workspaceId), 'starred'] as const,
+    /** The reader's own Browse projects order; under the prefix for the same reason. */
+    order: (workspaceId: string) => [...queryKeys.projects.all(workspaceId), 'order'] as const,
     /** Under the project prefix on purpose: one invalidation reaches the roster too. */
     members: (workspaceId: string, projectId: string) =>
       [...queryKeys.projects.all(workspaceId), 'members', projectId] as const,
