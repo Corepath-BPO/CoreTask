@@ -2,7 +2,13 @@ import { ServerEvent, type WorkItemEventPayload } from '@coretask/contracts';
 import { useEffect } from 'react';
 
 import { queryClient, queryKeys } from '@/lib/api/query-client';
-import { getSocket, joinProjectRoom, leaveProjectRoom } from '@/lib/socket/socket-client';
+import { projectWorkFilters, refreshSoon, taskFilters } from '@/lib/api/work-refresh';
+import {
+  getSocket,
+  isReconnect,
+  joinProjectRoom,
+  leaveProjectRoom,
+} from '@/lib/socket/socket-client';
 
 import { isOwnChange } from '../lib/correlation';
 
@@ -34,22 +40,13 @@ export function useProjectRealtime(workspaceId: string | undefined, projectId: s
      * would be faster — but the List and Board also show counts, section
      * rollups and a progress bar derived from the whole set, and none of
      * those can be recomputed from one row. Refetching is the honest answer
-     * to "something over there changed".
+     * to "something over there changed" — once per burst, and only what rows
+     * feed: see `projectWorkFilters` and `refreshSoon`.
      */
-    const refreshProject = () => {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.workItems.all(workspaceId, projectId),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.projectViews.all(workspaceId, projectId),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all(workspaceId) });
-    };
+    const refreshProject = () => refreshSoon(projectWorkFilters(workspaceId, projectId));
 
-    const refresh = () => {
-      refreshProject();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all(workspaceId) });
-    };
+    const refresh = () =>
+      refreshSoon([...projectWorkFilters(workspaceId, projectId), ...taskFilters(workspaceId)]);
 
     /*
      * Joined on every connect, not once on mount.
@@ -69,11 +66,12 @@ export function useProjectRealtime(workspaceId: string | undefined, projectId: s
     /*
      * A reconnect also refetches. Events that arrived while the socket was down
      * are gone for good, so the cache is of unknown age — rejoining the room
-     * only restores *future* events.
+     * only restores *future* events. The first connection is not one: on a
+     * cold load it comes a moment after the page's own reads.
      */
     const rejoin = () => {
       join();
-      refresh();
+      if (isReconnect()) refresh();
     };
 
     join();

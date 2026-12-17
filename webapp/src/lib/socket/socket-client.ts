@@ -5,6 +5,9 @@ import { env } from '@/app/config/env';
 
 let socket: Socket | null = null;
 
+/** How many times this socket has connected: the first, then every reconnect. */
+let connects = 0;
+
 /** A teardown queued by `disconnectSocketSoon`, cancelled by a reconnect. */
 let pendingTeardown: ReturnType<typeof setTimeout> | null = null;
 
@@ -24,7 +27,23 @@ export function connectSocket(getToken: () => string | null): Socket {
 
   if (socket?.connected) return socket;
 
-  socket ??= io(`${env.wsUrl}${SOCKET_NAMESPACE}`, {
+  if (!socket) {
+    socket = createSocket(getToken);
+    connects = 0;
+    // Registered before anything else can listen, so a `connect` listener
+    // elsewhere already sees this connection counted — see `isReconnect`.
+    socket.on('connect', () => {
+      connects += 1;
+    });
+  }
+
+  if (!socket.connected) socket.connect();
+
+  return socket;
+}
+
+function createSocket(getToken: () => string | null): Socket {
+  return io(`${env.wsUrl}${SOCKET_NAMESPACE}`, {
     autoConnect: false,
     transports: ['websocket', 'polling'],
     // A WebSocket a proxy or tunnel will not carry falls back to polling,
@@ -38,10 +57,18 @@ export function connectSocket(getToken: () => string | null): Socket {
     reconnectionDelayMax: 10_000,
     auth: (cb: (data: Record<string, unknown>) => void) => cb({ token: getToken() }),
   });
+}
 
-  if (!socket.connected) socket.connect();
-
-  return socket;
+/**
+ * Whether the connection just made is a *re*connect.
+ *
+ * A reconnect has to refetch: whatever was broadcast while the socket was down
+ * is gone. The first connection does not — the page read everything moments
+ * ago — and refetching there read every query on the page twice on each load.
+ * For `connect` listeners; true once the socket has connected more than once.
+ */
+export function isReconnect(): boolean {
+  return connects > 1;
 }
 
 export function disconnectSocket(): void {

@@ -36,6 +36,7 @@ import {
   type CustomFieldMap,
 } from '../project-views/lib/query-compiler';
 import { PaginatedResult, type ActorContext } from '../../common/types/api.types';
+import { withCorrelation } from '../../common/utils/correlation.util';
 import { buildPaginationMeta, toSkipTake } from '../../common/utils/pagination.util';
 import { planPlacement, type OrderedItem } from '../../common/utils/position.util';
 import { normalizeRichText } from '../../common/utils/rich-text.util';
@@ -483,7 +484,12 @@ export class TasksService {
     }
 
     const task = toTaskDto(created);
-    void this.broadcast.emit(workspaceId, created.projectId, ServerEvent.TASK_CREATED, task);
+    void this.broadcast.emit(
+      workspaceId,
+      created.projectId,
+      ServerEvent.TASK_CREATED,
+      withCorrelation(task, dto.correlationId),
+    );
 
     // The creator and the assignee follow from the start, as in Asana.
     await this.followers.ensure(workspaceId, taskLink(created.id), [userId, created.assigneeId]);
@@ -698,7 +704,7 @@ export class TasksService {
       updated.id,
       updated.projectId,
       ServerEvent.TASK_UPDATED,
-      task,
+      withCorrelation(task, dto.correlationId),
     );
 
     if (updated.assigneeId && updated.assigneeId !== existing.assigneeId) {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { fakeSocket, io } = vi.hoisted(() => {
   const fakeSocket = {
     connected: false,
+    on: vi.fn(),
     connect: vi.fn(),
     disconnect: vi.fn(),
     removeAllListeners: vi.fn(),

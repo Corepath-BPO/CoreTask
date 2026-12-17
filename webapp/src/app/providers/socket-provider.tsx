@@ -4,14 +4,17 @@ import { toast } from 'sonner';
 
 import { useProjectAccessRealtime } from '@/features/projects/hooks/use-project-access-realtime';
 import { useAutomationRealtime } from '@/features/work-items/hooks/use-automation-realtime';
+import { isOwnChange } from '@/features/work-items/lib/correlation';
 import { useActiveWorkspace } from '@/features/workspaces/hooks/use-workspaces';
 import { getAccessToken } from '@/lib/api/client';
 import { queryClient } from '@/lib/api/query-client';
+import { refreshSoon, workChangeFilters } from '@/lib/api/work-refresh';
 import {
   connectSocket,
   disconnectSocket,
   disconnectSocketSoon,
   getSocket,
+  isReconnect,
   joinWorkspaceRoom,
   leaveWorkspaceRoom,
 } from '@/lib/socket/socket-client';
@@ -70,28 +73,24 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
      * something else happened to refetch. Automations make that worse: a rule
      * reassigns a task seconds after the move, and nothing on screen knows.
      *
-     * Both prefixes are invalidated because the two views do not share a key —
-     * `tasks` backs the board, `project-views` backs the list. Only active
-     * queries refetch, so whichever view is closed costs nothing.
+     * Every family that keeps rows is refreshed — `tasks`, `work-items`, the
+     * older `project-views` rows — and the projects' task counts, which the
+     * header and Overview show. Editing through the task endpoints emits only
+     * `TASK_UPDATED`, so without `work-items` a second person watching the
+     * Board saw the old value for as long as they left the page open. Not the
+     * saved views, field metadata or stars under the same prefixes: no task
+     * edit changes those, and they were a third of every refetch.
+     *
+     * This tab's own change is skipped: its mutation has already written the
+     * answer into the cache and refreshed after it. The echo usually lands
+     * before the HTTP response does, and refreshing on it as well read the
+     * whole project two and three times per edit, each read slowing the others.
+     * Somebody else's change is refreshed once per burst (`refreshSoon`): one
+     * write arrives as two or three events, here and in the project's room.
      */
-    const onTaskChanged = () => {
-      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      void queryClient.invalidateQueries({ queryKey: ['project-views'] });
-      // A move or a status change alters the project's completed count, which
-      // the header and Overview both show.
-      void queryClient.invalidateQueries({ queryKey: ['projects'] });
-      /*
-       * And the Board, which reads work items rather than tasks.
-       *
-       * Editing a task through the task endpoints emits only `TASK_UPDATED`, so
-       * without this a second person watching the same board saw the old value
-       * for as long as they left the page open — there is no polling and no
-       * refetch on focus, so "for as long as" means forever. Only edits made
-       * through the work-item endpoints refreshed it, because those emit a
-       * second event the Board does listen for. Two doors to one room, and one
-       * of them did not ring the bell.
-       */
-      void queryClient.invalidateQueries({ queryKey: ['work-items'] });
+    const onTaskChanged = (payload?: { correlationId?: string }) => {
+      if (isOwnChange(payload?.correlationId)) return;
+      refreshSoon(workChangeFilters());
     };
 
     const TASK_EVENTS = [
@@ -148,6 +147,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
    * The refetch matters as much as the rejoin. Events sent while the socket was
    * down are gone — nothing replays them — so rejoining without refetching
    * leaves the screen confidently wrong until the next edit happens to arrive.
+   * Only on a *re*connect, though: the first connection comes a moment after
+   * the page read everything, and refetching there read it all twice.
    */
   useEffect(() => {
     if (!isAuthenticated || !workspaceId) return;
@@ -156,7 +157,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
     const rejoin = () => {
       joinWorkspaceRoom(workspaceId);
-      void queryClient.invalidateQueries();
+      if (isReconnect()) void queryClient.invalidateQueries();
     };
 
     joinWorkspaceRoom(workspaceId);
