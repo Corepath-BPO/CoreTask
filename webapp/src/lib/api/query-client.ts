@@ -38,6 +38,9 @@ export const queryKeys = {
       [...queryKeys.workspaces.all, 'members', workspaceId] as const,
     invitations: (workspaceId: string) =>
       [...queryKeys.workspaces.all, 'invitations', workspaceId] as const,
+    /** Members who have never signed in: an administrator's read, like invitations. */
+    awaitingSignIn: (workspaceId: string) =>
+      [...queryKeys.workspaces.all, 'awaiting-sign-in', workspaceId] as const,
     /**
      * The admin console's reads. Under `workspaces.all`, so every membership
      * change, which invalidates that, refreshes the console with it.

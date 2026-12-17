@@ -1,6 +1,6 @@
 import { WorkspaceRole, canManageMember, grantableRoles } from '@coretask/contracts';
 import type { WorkspaceMember } from '@coretask/types';
-import { Crown, LogOut, MoreHorizontal, UserMinus } from 'lucide-react';
+import { Crown, LogOut, MoreHorizontal, Send, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -17,6 +17,7 @@ import { OutOfOfficeHint } from '@/components/data-display/out-of-office';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,9 +31,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { formatDate, humanizeEnum, initials } from '@/lib/utils';
+import { formatDate, formatRelativeTime, humanizeEnum, initials } from '@/lib/utils';
 
 import { useRemoveMember, useTransferOwnership, useUpdateMemberRole } from '../hooks/use-members';
+
+/**
+ * For someone who has never signed in, shown to an administrator: they can be
+ * sent a link to set up their account, alone or with others.
+ */
+export interface MemberInvite {
+  /** When the last link went to them; null when none has. */
+  lastSentAt: string | null;
+  selected: boolean;
+  onSelectedChange: (selected: boolean) => void;
+  onResend: () => void;
+  busy: boolean;
+}
 
 interface MemberRowProps {
   member: WorkspaceMember;
@@ -41,11 +55,22 @@ interface MemberRowProps {
   actorRole: WorkspaceRole;
   isSelf: boolean;
   onLeave: (member: WorkspaceMember) => void;
+  /** Keeps a column for the checkbox, so rows with one and rows without line up. */
+  selectColumn?: boolean;
+  invite?: MemberInvite;
 }
 
 type Confirmation = 'remove' | 'transfer' | null;
 
-export function MemberRow({ member, workspaceId, actorRole, isSelf, onLeave }: MemberRowProps) {
+export function MemberRow({
+  member,
+  workspaceId,
+  actorRole,
+  isSelf,
+  onLeave,
+  selectColumn = false,
+  invite,
+}: MemberRowProps) {
   const updateRole = useUpdateMemberRole(workspaceId);
   const removeMember = useRemoveMember(workspaceId);
   const transferOwnership = useTransferOwnership(workspaceId);
@@ -66,6 +91,18 @@ export function MemberRow({ member, workspaceId, actorRole, isSelf, onLeave }: M
 
   return (
     <li className="flex flex-wrap items-center gap-3 px-5 py-3">
+      {selectColumn && (
+        <div className="flex w-4 shrink-0 justify-center">
+          {invite && (
+            <Checkbox
+              checked={invite.selected}
+              onCheckedChange={(checked) => invite.onSelectedChange(checked === true)}
+              aria-label={`Select ${member.user.name}`}
+            />
+          )}
+        </div>
+      )}
+
       <Avatar className="size-8 shrink-0">
         {member.user.avatarUrl && <AvatarImage src={member.user.avatarUrl} alt="" />}
         <AvatarFallback className="text-[11px]">{initials(member.user.name)}</AvatarFallback>
@@ -82,9 +119,28 @@ export function MemberRow({ member, workspaceId, actorRole, isSelf, onLeave }: M
             .join(' · ')}
         </p>
         <OutOfOfficeHint period={member.user.outOfOffice} />
+        {invite && (
+          <p className="truncate text-xs text-amber-600 dark:text-amber-400">
+            Has not signed in yet
+            {invite.lastSentAt && ` · invite sent ${formatRelativeTime(invite.lastSentAt)}`}
+          </p>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        {invite && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={invite.busy}
+            onClick={invite.onResend}
+            aria-label={`Resend the invite to ${member.user.name}`}
+          >
+            <Send className="size-4" aria-hidden="true" />
+            Resend invite
+          </Button>
+        )}
+
         <span className="hidden text-xs text-muted-foreground sm:inline">
           Joined {formatDate(member.joinedAt)}
         </span>

@@ -5,6 +5,7 @@ import type { Job } from 'bullmq';
 import { AppConfigService } from '../../config/app-config.service';
 import { EmailService } from '../../integrations/email/email.service';
 import {
+  accountSetupEmail,
   emailChangeEmail,
   emailVerificationEmail,
   invitationEmail,
@@ -13,6 +14,7 @@ import {
 import {
   EmailJob,
   QueueName,
+  type AccountSetupEmailJobData,
   type EmailChangeJobData,
   type EmailJobData,
   type EmailVerificationJobData,
@@ -97,6 +99,21 @@ export class EmailProcessor extends WorkerHost {
             to: data.email,
             name: data.name,
             token: data.token,
+            expiresAt: data.expiresAt,
+            webUrl: this.config.webOrigin,
+          }),
+        );
+        return;
+      }
+      case EmailJob.ACCOUNT_SETUP: {
+        const data = job.data as AccountSetupEmailJobData;
+        await this.email.send(
+          accountSetupEmail({
+            to: data.email,
+            name: data.name,
+            token: data.token,
+            workspaceName: data.workspaceName,
+            invitedByName: data.invitedByName,
             expiresAt: data.expiresAt,
             webUrl: this.config.webOrigin,
           }),

@@ -95,6 +95,35 @@ export interface CreateInvitationPayload {
   teamId?: string | null;
 }
 
+/**
+ * A member who has never signed in: an account made for them — by the Asana
+ * import, say — that nobody has set up yet. An invitation cannot reach them,
+ * since they are already members; a set-up link can.
+ */
+export interface MemberAwaitingSignIn {
+  memberId: string;
+  /** When the newest unused set-up or reset link went to them; null when none has. */
+  lastSentAt: string | null;
+}
+
+/** Who to send to again. Either list may be empty, but not both. */
+export interface ResendInvitesPayload {
+  /** Members who have never signed in: each gets a link to set up their account. */
+  memberIds?: string[];
+  /** Pending invitations: each gets its e-mail again, with a new link. */
+  invitationIds?: string[];
+}
+
+export interface ResendInvitesResult {
+  /** How many e-mails went out. */
+  sent: number;
+  /**
+   * How many got nothing: signed in since, sent one under a minute ago, no
+   * longer pending, or at a role the sender may not grant.
+   */
+  skipped: number;
+}
+
 export interface UpdateMemberRolePayload {
   role: WorkspaceRole;
 }

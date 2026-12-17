@@ -111,6 +111,8 @@ export const EmailJob = {
   PASSWORD_RESET: 'password-reset',
   /** "Confirm your new address", to the address the account is moving to. */
   EMAIL_CHANGE: 'email-change',
+  /** "Set up your account", to a member who has never signed in. */
+  ACCOUNT_SETUP: 'account-setup',
 } as const;
 export type EmailJob = (typeof EmailJob)[keyof typeof EmailJob];
 
@@ -182,6 +184,21 @@ export interface PasswordResetEmailJobData {
   expiresAt: string;
 }
 
+/**
+ * A set-up link for a member who has never signed in. The token is a reset
+ * token — choosing a password is what sets the account up — so it is raw here
+ * for the same reason, and removed on completion.
+ */
+export interface AccountSetupEmailJobData {
+  email: string;
+  name: string;
+  token: string;
+  workspaceName: string;
+  /** Whoever sent it: the e-mail says they invited them. */
+  invitedByName: string;
+  expiresAt: string;
+}
+
 /** Carries the *raw* token, like a reset; removed on completion. */
 export interface EmailChangeJobData {
   userId: string;
@@ -193,6 +210,7 @@ export interface EmailChangeJobData {
 }
 
 export type EmailJobData =
+  | AccountSetupEmailJobData
   | EmailChangeJobData
   | EmailVerificationJobData
   | InvitationEmailJobData

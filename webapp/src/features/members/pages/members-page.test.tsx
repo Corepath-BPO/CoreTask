@@ -14,6 +14,8 @@ const ME = '019fc880-0000-7000-8000-00000000aaaa';
 const listInvitations = vi.fn();
 const createInvitation = vi.fn();
 const revokeInvitation = vi.fn();
+const resendInvites = vi.fn();
+const listAwaitingSignIn = vi.fn();
 const updateRole = vi.fn();
 const removeMember = vi.fn();
 const transferOwnership = vi.fn();
@@ -25,6 +27,8 @@ vi.mock('../api/invitations.api', () => ({
     list: (...args: unknown[]) => listInvitations(...args),
     create: (...args: unknown[]) => createInvitation(...args),
     revoke: (...args: unknown[]) => revokeInvitation(...args),
+    awaitingSignIn: (...args: unknown[]) => listAwaitingSignIn(...args),
+    resend: (...args: unknown[]) => resendInvites(...args),
     preview: vi.fn(),
     accept: vi.fn(),
   },
@@ -96,12 +100,16 @@ describe('MembersPage', () => {
     listInvitations.mockReset();
     createInvitation.mockReset();
     revokeInvitation.mockReset();
+    resendInvites.mockReset();
+    listAwaitingSignIn.mockReset();
     updateRole.mockReset();
     removeMember.mockReset();
     transferOwnership.mockReset();
     activeRole = WorkspaceRole.OWNER;
 
     listInvitations.mockResolvedValue([]);
+    listAwaitingSignIn.mockResolvedValue([]);
+    resendInvites.mockResolvedValue({ sent: 1, skipped: 0 });
     useAuthStore.setState({
       status: 'authenticated',
       user: {
@@ -325,6 +333,114 @@ describe('MembersPage', () => {
       expect(
         screen.queryByRole('button', { name: /actions for demo owner/i }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  /**
+   * "Resend invite": a pending invitation's e-mail again, or — for someone the
+   * Asana import made a member, who has never signed in — a set-up link. One at
+   * a time from the row, or many at once by ticking them.
+   */
+  describe('resending invites', () => {
+    it('marks a member who has never signed in and resends to them from the row', async () => {
+      const user = setupUser();
+      listAwaitingSignIn.mockResolvedValue([{ memberId: 'm2', lastSentAt: null }]);
+      renderPage();
+
+      expect(await screen.findByText(/has not signed in yet/i)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /resend the invite to jonas feld/i }));
+
+      await waitFor(() =>
+        expect(resendInvites).toHaveBeenCalledWith(WORKSPACE, { memberIds: ['m2'] }),
+      );
+    });
+
+    it('offers nothing to resend to someone who has signed in', async () => {
+      renderPage();
+
+      await screen.findByText('Jonas Feld');
+      await waitFor(() => expect(listAwaitingSignIn).toHaveBeenCalled());
+      expect(
+        screen.queryByRole('checkbox', { name: /select jonas feld/i }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /resend the invite/i })).not.toBeInTheDocument();
+    });
+
+    it('sends to everyone ticked at once, members and invitations together', async () => {
+      const user = setupUser();
+      listAwaitingSignIn.mockResolvedValue([{ memberId: 'm2', lastSentAt: null }]);
+      listInvitations.mockResolvedValue([invitation()]);
+      resendInvites.mockResolvedValue({ sent: 2, skipped: 0 });
+      renderPage();
+
+      await user.click(await screen.findByRole('checkbox', { name: /select jonas feld/i }));
+      await user.click(
+        await screen.findByRole('checkbox', { name: /select the invitation to ada@example.com/i }),
+      );
+
+      const bar = screen.getByRole('toolbar', { name: /selected people/i });
+      expect(within(bar).getByText('2 selected')).toBeInTheDocument();
+      await user.click(within(bar).getByRole('button', { name: /resend 2 invites/i }));
+
+      await waitFor(() =>
+        expect(resendInvites).toHaveBeenCalledWith(WORKSPACE, {
+          memberIds: ['m2'],
+          invitationIds: ['inv-1'],
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole('toolbar', { name: /selected people/i })).not.toBeInTheDocument(),
+      );
+    });
+
+    it('ticks everyone who has not signed in from the header', async () => {
+      const user = setupUser();
+      listAwaitingSignIn.mockResolvedValue([{ memberId: 'm2', lastSentAt: null }]);
+      renderPage();
+
+      await user.click(
+        await screen.findByRole('checkbox', { name: /select everyone who has not signed in/i }),
+      );
+
+      expect(screen.getByRole('checkbox', { name: /select jonas feld/i })).toBeChecked();
+      expect(screen.getByRole('toolbar', { name: /selected people/i })).toHaveTextContent(
+        '1 selected',
+      );
+    });
+
+    it('clears the selection without sending anything', async () => {
+      const user = setupUser();
+      listAwaitingSignIn.mockResolvedValue([{ memberId: 'm2', lastSentAt: null }]);
+      renderPage();
+
+      await user.click(await screen.findByRole('checkbox', { name: /select jonas feld/i }));
+      await user.click(screen.getByRole('button', { name: /clear the selection/i }));
+
+      expect(screen.queryByRole('toolbar', { name: /selected people/i })).not.toBeInTheDocument();
+      expect(resendInvites).not.toHaveBeenCalled();
+    });
+
+    it('resends a pending invitation from its row', async () => {
+      const user = setupUser();
+      listInvitations.mockResolvedValue([invitation()]);
+      renderPage();
+
+      await user.click(
+        await screen.findByRole('button', { name: /resend the invitation to ada@example.com/i }),
+      );
+
+      await waitFor(() =>
+        expect(resendInvites).toHaveBeenCalledWith(WORKSPACE, { invitationIds: ['inv-1'] }),
+      );
+    });
+
+    it('never asks a plain member who has not signed in', async () => {
+      activeRole = WorkspaceRole.MEMBER;
+      renderPage();
+
+      await screen.findByText('Jonas Feld');
+      expect(listAwaitingSignIn).not.toHaveBeenCalled();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     });
   });
 

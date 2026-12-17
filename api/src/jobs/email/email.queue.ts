@@ -5,6 +5,7 @@ import { Queue } from 'bullmq';
 import {
   EmailJob,
   QueueName,
+  type AccountSetupEmailJobData,
   type EmailChangeJobData,
   type InvitationEmailJobData,
   type MessageEmailJobData,
@@ -118,6 +119,25 @@ export class EmailQueue {
       });
     } catch (error) {
       this.logger.error({ err: error }, 'Failed to enqueue a password reset e-mail');
+    }
+  }
+
+  /**
+   * Enqueues "set up your account" for a member who has never signed in.
+   * Load-bearing like an invitation, and never thrown for the same reason: the
+   * link is recorded, and an admin can send it again.
+   */
+  async enqueueAccountSetup(data: AccountSetupEmailJobData): Promise<void> {
+    try {
+      await this.queue.add(EmailJob.ACCOUNT_SETUP, data, {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 5_000 },
+        // Removed on completion so the raw token does not linger in Redis.
+        removeOnComplete: true,
+        removeOnFail: { age: 86_400 },
+      });
+    } catch (error) {
+      this.logger.error({ err: error, email: data.email }, 'Failed to enqueue a set-up e-mail');
     }
   }
 }
