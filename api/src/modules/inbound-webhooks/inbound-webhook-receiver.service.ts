@@ -21,6 +21,7 @@ import type { ActorContext } from '../../common/types/api.types';
 import { escapeHtml, plainTextToHtml } from '../../common/utils/rich-text.util';
 import { PrismaService } from '../../database/prisma.service';
 import { CommentsService } from '../comments/comments.service';
+import { isAssignable } from '../project-access/assignable';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { TasksService } from '../tasks/tasks.service';
 
@@ -261,13 +262,24 @@ export class InboundWebhookReceiver {
     return { userId: owner.userId, role: owner.role } as ActorContext;
   }
 
-  /** The chosen assignee, while they may still be given the project's tasks. */
+  /**
+   * The chosen assignee, while they may still be given the project's tasks —
+   * else nobody, so someone who has left the project costs a lead its
+   * assignee, not its task.
+   */
   private async assigneeFor(webhook: Webhook): Promise<string | null> {
     if (!webhook.assigneeId) return null;
     const member = await this.memberActor(webhook, webhook.assigneeId);
     if (!member) return null;
     const access = await this.access.findAccess(webhook.workspaceId, webhook.projectId, member);
-    return access ? member.userId : null;
+    if (!access) return null;
+    const assignable = await isAssignable(
+      this.prisma,
+      webhook.workspaceId,
+      [webhook.projectId],
+      member.userId,
+    );
+    return assignable ? member.userId : null;
   }
 
   private async memberActor(webhook: Webhook, userId: string): Promise<ActorContext | null> {

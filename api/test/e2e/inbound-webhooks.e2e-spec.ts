@@ -146,6 +146,10 @@ describe('Incoming webhooks (e2e)', () => {
     const section = await context.prisma.section.create({
       data: { workspaceId, projectId, name: 'New leads', position: 99_000 },
     });
+    // Work goes only to the project's members (and the workspace's owner).
+    await context.prisma.projectMember.create({
+      data: { workspaceId, projectId, userId: member.userId },
+    });
     const webhook = await createWebhook(setup, {
       name: 'GHL leads',
       titleTemplate: 'New lead: {{ full_name }} ({{ company || "no company" }})',
@@ -169,6 +173,14 @@ describe('Incoming webhooks (e2e)', () => {
     expect(task.description).not.toContain('<strong>email</strong>');
     const due = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     expect(task.dueDate?.toISOString().slice(0, 10)).toBe(due);
+
+    // Once the assignee leaves the project, a lead still makes its task, unassigned.
+    await context.prisma.projectMember.deleteMany({ where: { projectId, userId: member.userId } });
+    const later = await request(server()).post(pathOf(webhook.url)).send(contact()).expect(201);
+    const unassigned = await context.prisma.task.findUniqueOrThrow({
+      where: { id: later.body.data.taskId as string },
+    });
+    expect(unassigned.assigneeId).toBeNull();
   });
 
   it('makes one task per key, ignoring repeats or commenting on the first task', async () => {
@@ -303,6 +315,15 @@ describe('Incoming webhooks (e2e)', () => {
       .set(member.auth)
       .send({ name: 'Wrong section', sectionId: otherSection.id })
       .expect(422);
+    // Nor to someone outside the project, though they can see it.
+    const outsider = await request(server())
+      .post(listUrl)
+      .set(member.auth)
+      .send({ name: 'Wrong assignee', assigneeId: member.userId })
+      .expect(422);
+    expect(outsider.body.error.details.issues).toEqual([
+      expect.objectContaining({ path: 'assigneeId' }),
+    ]);
 
     for (let index = 1; index < 10; index += 1) {
       await request(server())

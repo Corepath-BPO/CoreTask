@@ -29,6 +29,7 @@ import { AppException } from '../../common/exceptions/app.exception';
 import type { ActorContext } from '../../common/types/api.types';
 import { AppConfigService } from '../../config/app-config.service';
 import { PrismaService } from '../../database/prisma.service';
+import { isAssignable } from '../project-access/assignable';
 import { ProjectAccessService } from '../project-access/project-access.service';
 
 export const newInboundWebhookToken = () =>
@@ -245,11 +246,14 @@ export class InboundWebhooksService {
             role: member.role,
           } as ActorContext)
         : null;
-      if (!access) {
+      // Held to the line every other way in is: a member of the project, or
+      // the workspace's owner. Anyone else, and the task API would refuse
+      // every request this webhook brings.
+      if (!access || !(await isAssignable(this.prisma, workspaceId, [projectId], assigneeId))) {
         throw AppException.unprocessable(
           'VALIDATION_FAILED',
           'That person cannot be given this project’s tasks.',
-          { issues: [{ path: 'assigneeId', message: 'Choose someone who can see this project.' }] },
+          { issues: [{ path: 'assigneeId', message: 'Choose a member of this project.' }] },
         );
       }
     }
