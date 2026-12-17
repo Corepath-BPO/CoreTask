@@ -17,9 +17,6 @@ import { taskToWorkItem, workItemTaskInclude } from '../lib/work-item.mapper';
 
 type TaskRow = Prisma.TaskGetPayload<{ include: typeof workItemTaskInclude }>;
 
-/** How many rows of one kind an ordered read considers. */
-export const ORDER_CANDIDATE_LIMIT = 2000;
-
 /**
  * The task half of a work item.
  *
@@ -32,28 +29,13 @@ export const ORDER_CANDIDATE_LIMIT = 2000;
 export class TaskWorkItemRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(
-    workspaceId: string,
-    projectId: string,
-    query: ProjectWorkItemQuery,
-    filters: readonly Prisma.TaskWhereInput[] = [],
-  ): Promise<TaskRow[]> {
-    return this.prisma.task.findMany({
-      where: this.buildWhere(workspaceId, projectId, query, filters),
-      include: workItemTaskInclude,
-      orderBy: [{ position: 'asc' }, { id: 'asc' }],
-      // Capped independently of the page size so one kind cannot use up the
-      // whole budget and hide the other entirely.
-      take: (query.limit ?? 200) + 1,
-    });
-  }
-
   /**
-   * The ids that match, for the ordered path.
+   * The ids of every row that matches.
    *
    * Predicates stay here, in Prisma; only the ordering goes to SQL, over this
-   * allowlist. Capped well above a page so a sort can see past the first
-   * two hundred rows, but not unbounded.
+   * allowlist. Not capped: a cap here drops rows no later page can reach, and
+   * nothing tells the reader they exist. Ids only, so a project of thousands
+   * is a small read; the rows themselves are fetched a page at a time.
    */
   async listIds(
     workspaceId: string,
@@ -64,7 +46,6 @@ export class TaskWorkItemRepository {
     const rows = await this.prisma.task.findMany({
       where: this.buildWhere(workspaceId, projectId, query, filters),
       select: { id: true },
-      take: ORDER_CANDIDATE_LIMIT,
     });
     return rows.map((row) => row.id);
   }
@@ -81,8 +62,7 @@ export class TaskWorkItemRepository {
   }
 
   /**
-   * One `where` for both the default and the ordered path, so a filter that
-   * works without a sort works with one.
+   * The one `where` for reading a project's rows.
    */
   private buildWhere(
     workspaceId: string,

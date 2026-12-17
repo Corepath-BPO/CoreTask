@@ -10,6 +10,7 @@ import type {
   ReplaceAssigneeResult,
   UpdateWorkItemPayload,
 } from '@coretask/types';
+import { WORK_ITEM_PAGE_MAX } from '@coretask/validation';
 
 import { apiClient } from '@/lib/api/client';
 
@@ -54,14 +55,36 @@ function toSearchParams(query: ProjectWorkItemQuery): Record<string, string> {
  * differently in the first place.
  */
 export const workItemsApi = {
-  list: (
+  /**
+   * Every item that matches, however many pages that takes.
+   *
+   * The views draw the whole project — a column's count, a chart, a month —
+   * so a first page alone is a wrong answer that looks like a right one. The
+   * largest page the API gives, so most projects are still one request.
+   *
+   * A list that changes between two pages can send a row twice; the later copy
+   * is the newer one, and wins.
+   */
+  listAll: async (
     workspaceId: string,
     projectId: string,
-    query: ProjectWorkItemQuery = {},
-  ): Promise<ProjectWorkItemPage> =>
-    apiClient.get<ProjectWorkItemPage>(base(workspaceId, projectId), {
-      params: toSearchParams(query),
-    }),
+    query: Omit<ProjectWorkItemQuery, 'cursor' | 'limit'> = {},
+  ): Promise<ProjectWorkItemPage> => {
+    const items = new Map<string, ProjectWorkItem>();
+    let cursor: string | null = null;
+
+    do {
+      const page: ProjectWorkItemPage = await apiClient.get<ProjectWorkItemPage>(
+        base(workspaceId, projectId),
+        { params: toSearchParams({ ...query, limit: WORK_ITEM_PAGE_MAX, cursor }) },
+      );
+      for (const item of page.items) items.set(item.id, item);
+      // The same cursor again would ask the same question forever.
+      cursor = page.nextCursor === cursor ? null : page.nextCursor;
+    } while (cursor);
+
+    return { items: [...items.values()], nextCursor: null };
+  },
 
   get: (workspaceId: string, projectId: string, workItemId: string): Promise<ProjectWorkItem> =>
     apiClient.get<ProjectWorkItem>(`${base(workspaceId, projectId)}/${workItemId}`),

@@ -382,6 +382,167 @@ describe('Project work items (e2e)', () => {
   });
 
   // -------------------------------------------------------------------------
+  /*
+   * A project larger than a page. Every view draws the whole project, so a row
+   * no page ever carries is a task somebody believes they lost.
+   */
+  describe('paging', () => {
+    interface Row {
+      id: string;
+      title: string;
+      position: number;
+    }
+
+    const seed = (scope: Scope, count: number, from = 0) =>
+      context.prisma.task.createManyAndReturn({
+        data: Array.from({ length: count }, (_, index) => ({
+          workspaceId: scope.workspaceId,
+          projectId: scope.projectId,
+          sectionId: scope.sectionId,
+          createdById: scope.owner.userId,
+          // Titles run against positions, so the two orders cannot be confused.
+          title: `T${String(9_999 - from - index)}`,
+          position: from + index + 1,
+        })),
+        select: { id: true, position: true },
+      });
+
+    const readPage = async (scope: Scope, query: Record<string, string>) => {
+      const response = await request(server())
+        .get(itemsUrl(scope))
+        .query(query)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      return response.body.data as { items: Row[]; nextCursor: string | null };
+    };
+
+    const readAll = async (scope: Scope, query: Record<string, string>) => {
+      const rows: Row[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const page = await readPage(scope, { ...query, ...(cursor ? { cursor } : {}) });
+        rows.push(...page.items);
+        cursor = page.nextCursor;
+        pages += 1;
+      } while (cursor && pages < 50);
+      return { rows, pages };
+    };
+
+    it('reaches every task and ticket once, in order, across pages', async () => {
+      const scope = await setupScope();
+      await seed(scope, 11);
+      for (const title of ['First ticket', 'Second ticket']) {
+        await create(scope, { type: 'TICKET', title, sectionId: scope.sectionId }).expect(201);
+      }
+
+      const { rows, pages } = await readAll(scope, { limit: '4' });
+
+      expect(pages).toBe(4);
+      expect(rows).toHaveLength(13);
+      expect(new Set(rows.map((row) => row.id)).size).toBe(13);
+      const positions = rows.map((row) => row.position);
+      expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    });
+
+    it('ends without a cursor when the last page is exactly full', async () => {
+      const scope = await setupScope();
+      await seed(scope, 4);
+
+      const { rows, pages } = await readAll(scope, { limit: '2' });
+
+      expect(rows).toHaveLength(4);
+      expect(pages).toBe(2);
+    });
+
+    it("draws the page boundary on a linked task's place here, not at home", async () => {
+      const scope = await setupScope();
+      await seed(scope, 5);
+      // Last in its own project, first in this one.
+      const linked = await context.prisma.task.create({
+        data: {
+          workspaceId: scope.workspaceId,
+          projectId: scope.otherProjectId,
+          sectionId: scope.otherProjectSectionId,
+          createdById: scope.owner.userId,
+          title: 'Linked in',
+          position: 5_000,
+          projectLinks: {
+            create: { projectId: scope.projectId, sectionId: scope.sectionId, position: 0.5 },
+          },
+        },
+      });
+
+      const first = await readPage(scope, { limit: '2' });
+
+      expect(first.items[0]).toMatchObject({ id: linked.id, position: 0.5 });
+      const { rows } = await readAll(scope, { limit: '2' });
+      expect(rows).toHaveLength(6);
+      expect(new Set(rows.map((row) => row.id)).size).toBe(6);
+    });
+
+    it('sorts and groups over the whole of a project of thousands', async () => {
+      const scope = await setupScope();
+      await seed(scope, 2_100);
+
+      const sorts = JSON.stringify([{ field: 'title', direction: 'ASC' }]);
+      const sorted = await readAll(scope, { limit: '500', sorts });
+
+      expect(sorted.rows).toHaveLength(2_100);
+      // The lowest title is the last row by position.
+      expect(sorted.rows[0]?.position).toBe(2_100);
+      expect(sorted.rows.at(-1)?.position).toBe(1);
+
+      const grouped = await readAll(scope, { limit: '500', groupBy: 'assigneeId' });
+      expect(new Set(grouped.rows.map((row) => row.id)).size).toBe(2_100);
+    });
+
+    it('skips nobody when rows go, or the last one read moves, between pages', async () => {
+      const scope = await setupScope();
+      const seeded = await seed(scope, 9);
+      const ids = seeded.sort((a, b) => a.position - b.position).map((row) => row.id);
+      const unread = ids.slice(3);
+
+      const first = await readPage(scope, { limit: '3' });
+      expect(first.items.map((row) => row.id)).toEqual(ids.slice(0, 3));
+      const rest = async () => {
+        const seen: string[] = [];
+        let cursor = first.nextCursor;
+        for (let page = 0; cursor && page < 20; page += 1) {
+          const next = await readPage(scope, { limit: '3', cursor });
+          seen.push(...next.items.map((row) => row.id));
+          cursor = next.nextCursor;
+        }
+        return seen;
+      };
+
+      // The last row read is dragged to the bottom, past everything unread.
+      await context.prisma.task.update({ where: { id: ids[2] }, data: { position: 100 } });
+      expect(await rest()).toEqual(expect.arrayContaining(unread));
+
+      // Then it is deleted.
+      await context.prisma.task.deleteMany({ where: { id: { in: [ids[2]!] } } });
+      expect(await rest()).toEqual(expect.arrayContaining(unread));
+
+      // A row added above the cursor pushes everything down one.
+      await context.prisma.task.update({ where: { id: ids[0] }, data: { position: 0.1 } });
+      await seed(scope, 1, -0.5);
+      expect(await rest()).toEqual(expect.arrayContaining(unread));
+    });
+
+    it('refuses a cursor it did not give', async () => {
+      const scope = await setupScope();
+
+      for (const cursor of ['nonsense', '0.0198f0b0-0000-7000-8000-000000000000', '5']) {
+        await request(server())
+          .get(itemsUrl(scope))
+          .query({ cursor })
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .expect(400);
+      }
+    });
+  });
+
   describe('updating', () => {
     it('accepts back the status id it handed out for a ticket', async () => {
       /*

@@ -44,10 +44,11 @@ function invalidateProjectWork(workspaceId: string, projectId: string): void {
   void refreshWork(workChangeFilters(workspaceId, projectId));
 }
 
+/** Every item of the project that matches, not a first page: see `listAll`. */
 export function useProjectWorkItems(
   workspaceId: string | undefined,
   projectId: string,
-  query: ProjectWorkItemQuery = {},
+  query: Omit<ProjectWorkItemQuery, 'cursor' | 'limit'> = {},
 ) {
   return useQuery<ProjectWorkItemPage>({
     queryKey: queryKeys.workItems.list(
@@ -55,7 +56,7 @@ export function useProjectWorkItems(
       projectId,
       query as Record<string, unknown>,
     ),
-    queryFn: () => workItemsApi.list(workspaceId as string, projectId, query),
+    queryFn: () => workItemsApi.listAll(workspaceId as string, projectId, query),
     enabled: Boolean(workspaceId && projectId),
   });
 }

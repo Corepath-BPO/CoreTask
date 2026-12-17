@@ -268,16 +268,3 @@ export function ticketToWorkItem(ticket: TicketRow): ProjectWorkItem {
     updatedAt: ticket.updatedAt.toISOString(),
   };
 }
-
-/**
- * One ordering across both kinds.
- *
- * Tasks and tickets share a section's position space, so a board column shows
- * one sequence rather than two interleaved ones. Ties fall back to id, which is
- * uuid v7 and therefore time-ordered — without it, two items created in the same
- * millisecond could swap places between requests.
- */
-export function compareWorkItems(a: ProjectWorkItem, b: ProjectWorkItem): number {
-  if (a.position !== b.position) return a.position - b.position;
-  return a.id.localeCompare(b.id);
-}
