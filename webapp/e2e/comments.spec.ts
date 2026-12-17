@@ -193,24 +193,24 @@ test.describe('mentions', () => {
 test.describe('task comments', () => {
   test('posts on a task from My Tasks', async ({ page }) => {
     await page.goto('/my-tasks');
-    await page.getByRole('button', { name: /wire the dashboard/i }).click();
+    await page.getByRole('button', { name: /^wire the dashboard/i }).click();
 
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
+    const panel = page.getByRole('complementary', { name: 'Task details' });
+    await expect(panel).toBeVisible();
 
     const body = `Task comment ${stamp()}`;
-    await dialog.getByLabel(/write a comment/i).fill(body);
-    await dialog.getByRole('button', { name: /^comment$/i }).click();
+    await panel.getByLabel(/write a comment/i).fill(body);
+    await panel.getByRole('button', { name: /^comment$/i }).click();
 
-    await expect(dialog.getByText(body)).toBeVisible();
+    await expect(panel.getByText(body)).toBeVisible();
 
-    await dialog
+    await panel
       .getByRole('listitem')
       .filter({ hasText: body })
       .getByRole('button', { name: /delete/i })
       .click();
 
     await confirmDelete(page);
-    await expect(dialog.getByText(body)).toHaveCount(0);
+    await expect(panel.getByText(body)).toHaveCount(0);
   });
 });

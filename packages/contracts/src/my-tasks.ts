@@ -15,6 +15,9 @@ export const MyTasksBucket = {
 export type MyTasksBucket = (typeof MyTasksBucket)[keyof typeof MyTasksBucket];
 export const MY_TASKS_BUCKETS = Object.values(MyTasksBucket);
 
+/** The most parents one request for My Tasks' nested rows may name. */
+export const MY_TASKS_FAMILIES_MAX = 50;
+
 export const MY_TASKS_BUCKET_LABEL: Record<MyTasksBucket, string> = {
   RECENTLY_ASSIGNED: 'Recently assigned',
   TODAY: 'Do today',

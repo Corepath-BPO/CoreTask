@@ -1,6 +1,6 @@
 import { WorkspaceRole, hasAtLeastRole } from '@coretask/contracts';
-import { Link, useParams } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { useMemo } from 'react';
 import { CalendarDays, CheckCircle2, Columns3, History, Target, Users } from 'lucide-react';
 
 import { PersonAvatar } from '@/components/data-display/person-avatar';
@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useProjectActivity } from '@/features/activity/hooks/use-activity';
 import { describeStory } from '@/features/activity/lib/story-text';
 import { ConnectedGoals } from '@/features/goals/components/connected-goals';
-import { TaskDetailDialog } from '@/features/tasks/components/task-detail-dialog';
+import { TaskDetailPanel } from '@/features/tasks/components/task-detail-dialog';
 import { useProjectWorkItems } from '@/features/work-items/hooks/use-project-work-items';
 import { useActiveWorkspace } from '@/features/workspaces/hooks/use-workspaces';
 import { cn, formatDate, formatRelativeTime, humanizeEnum } from '@/lib/utils';
@@ -24,6 +24,9 @@ import {
 import { useProjectMembers } from '../hooks/use-project-members';
 import { useProject } from '../hooks/use-projects';
 import { useProjectAccess } from '../lib/project-access';
+
+/** A hand-edited address names no task rather than asking for a bad one. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * A project at a glance.
@@ -39,7 +42,28 @@ export function ProjectOverviewPage() {
   const { data: activity } = useProjectActivity(workspace?.id, projectId);
   const me = useCurrentUser();
   const access = useProjectAccess(project);
-  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+
+  // The open task lives in the address, as on the project's other tabs.
+  const navigate = useNavigate();
+  const routeSearch: Partial<{ task: string }> = useSearch({ strict: false });
+  const openTaskId =
+    routeSearch.task && UUID_PATTERN.test(routeSearch.task) ? routeSearch.task : null;
+  const openTask = (taskId: string) =>
+    void navigate({
+      to: '/projects/$projectId/overview',
+      params: { projectId },
+      search: { task: taskId },
+      replace: openTaskId !== null,
+      resetScroll: false,
+    });
+  const closeTask = () =>
+    void navigate({
+      to: '/projects/$projectId/overview',
+      params: { projectId },
+      search: {},
+      replace: true,
+      resetScroll: false,
+    });
 
   const recentActivity = (activity?.pages[0]?.items ?? []).slice(0, 5);
   // Names for the lines, which otherwise read "created this task" with no task
@@ -139,11 +163,7 @@ export function ProjectOverviewPage() {
           projectId={projectId}
           canEdit={access.canEdit && !project.archivedAt}
         />
-        <MilestonesCard
-          workspaceId={workspace?.id}
-          projectId={projectId}
-          onOpenTask={setOpenTaskId}
-        />
+        <MilestonesCard workspaceId={workspace?.id} projectId={projectId} onOpenTask={openTask} />
         <ProjectPortfoliosCard workspaceId={workspace?.id} projectId={projectId} />
       </div>
 
@@ -253,7 +273,7 @@ export function ProjectOverviewPage() {
                         {' · '}
                         <button
                           type="button"
-                          onClick={() => setOpenTaskId(entry.entityId)}
+                          onClick={() => openTask(entry.entityId)}
                           className="cursor-pointer font-medium hover:underline focus-visible:underline focus-visible:outline-none"
                         >
                           {titles.get(entry.entityId)}
@@ -271,11 +291,13 @@ export function ProjectOverviewPage() {
           )}
         </CardContent>
       </Card>
-      <TaskDetailDialog
+      <TaskDetailPanel
         workspaceId={workspace?.id}
         taskId={openTaskId}
         role={access.effectiveRole}
-        onClose={() => setOpenTaskId(null)}
+        projectId={projectId}
+        onOpenTask={openTask}
+        onClose={closeTask}
       />
     </div>
   );

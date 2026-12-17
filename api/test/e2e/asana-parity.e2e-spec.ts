@@ -308,6 +308,67 @@ describe('Asana parity (e2e)', () => {
       ).toEqual({ dueToday: true, dueThisWeek: false });
       await request(server()).put(rules).set(as(scope.owner)).send({ dueToday: 'yes' }).expect(422);
     });
+
+    it('names the parents with their open subtasks, leaving out what the reader cannot see', async () => {
+      const scope = await setupScope();
+      const families = url(`/workspaces/${scope.workspaceId}/my-tasks/families`);
+      const parentId = await createTask(scope, scope.owner, {
+        title: 'Renewal',
+        sectionId: scope.sectionId,
+      });
+      const mine = await createTask(scope, scope.owner, {
+        title: 'Call the tenant',
+        parentTaskId: parentId,
+        assigneeId: scope.member.userId,
+      });
+      const theirs = await createTask(scope, scope.owner, {
+        title: 'Draft the lease',
+        parentTaskId: parentId,
+        assigneeId: scope.owner.userId,
+      });
+      const finished = await createTask(scope, scope.owner, {
+        title: 'Send the offer',
+        parentTaskId: parentId,
+      });
+      await context.prisma.task.update({ where: { id: finished }, data: { status: 'DONE' } });
+
+      const secretParent = await createTask(scope, scope.owner, {
+        title: 'Merger',
+        projectId: scope.privateProjectId,
+      });
+      await createTask(scope, scope.owner, { title: 'Due diligence', parentTaskId: secretParent });
+
+      const ids = (tasks: { id: string }[]) => tasks.map((task) => task.id);
+      const read = async (actor: Actor) =>
+        (
+          await request(server())
+            .get(families)
+            .query({ parentId: [parentId, secretParent] })
+            .set(as(actor))
+            .expect(200)
+        ).body.data;
+
+      const member = await read(scope.member);
+      expect(ids(member.parents)).toEqual([parentId]);
+      expect(ids(member.subtasks).sort()).toEqual([mine, theirs].sort());
+      expect(member.parents[0]).toMatchObject({ subtaskCount: 3, completedSubtaskCount: 1 });
+
+      const owner = await read(scope.owner);
+      expect(ids(owner.parents).sort()).toEqual([parentId, secretParent].sort());
+      expect(owner.subtasks).toHaveLength(3);
+
+      // One parent is a plain value rather than a list; none at all is refused.
+      const single = await request(server())
+        .get(families)
+        .query({ parentId })
+        .set(as(scope.member))
+        .expect(200);
+      expect(ids(single.body.data.parents)).toEqual([parentId]);
+      await request(server()).get(families).set(as(scope.member)).expect(422);
+
+      const outsider = await registerUser('Cy Outsider');
+      await request(server()).get(families).query({ parentId }).set(as(outsider)).expect(403);
+    });
   });
 
   describe('inbox archive and bookmarks', () => {

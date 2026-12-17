@@ -639,6 +639,8 @@ export const ApiRoutes = {
   myTaskPlacements: (workspaceId: string) => `/workspaces/${workspaceId}/my-tasks/placements`,
   myTaskPlacement: (workspaceId: string, taskId: string) =>
     `/workspaces/${workspaceId}/my-tasks/placements/${taskId}`,
+  /** Parents and their open subtasks, by repeated `parentId`: My Tasks' nested rows. */
+  myTaskFamilies: (workspaceId: string) => `/workspaces/${workspaceId}/my-tasks/families`,
   /** The caller's My Tasks auto-sort rules, in this workspace. */
   myTasksRules: (workspaceId: string) => `/workspaces/${workspaceId}/my-tasks/rules`,
   projectStar: (workspaceId: string, projectId: string) =>

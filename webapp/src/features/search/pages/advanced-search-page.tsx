@@ -78,7 +78,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { useProjects } from '@/features/projects/hooks/use-projects';
 import { useTags } from '@/features/tags/hooks/use-tags';
-import { TaskDetailDialog } from '@/features/tasks/components/task-detail-dialog';
+import { TaskDetailPanel } from '@/features/tasks/components/task-detail-dialog';
 import {
   useActiveWorkspace,
   useWorkspaceMembers,
@@ -143,6 +143,8 @@ export function AdvancedSearchPage({ params }: { params: SearchParams }) {
         ...extra,
       },
       replace: true,
+      // The results stay where they are behind the task's panel.
+      resetScroll: false,
     });
   const set = (patch: Partial<TaskSearchFilters>) =>
     go({ ...filters, ...patch }, params.task ? { task: params.task } : {});
@@ -338,10 +340,11 @@ export function AdvancedSearchPage({ params }: { params: SearchParams }) {
         )}
       </section>
 
-      <TaskDetailDialog
+      <TaskDetailPanel
         workspaceId={workspaceId}
         taskId={params.task ?? null}
         role={role}
+        onOpenTask={(task) => go(filters, { task })}
         onClose={() => go(filters)}
       />
 

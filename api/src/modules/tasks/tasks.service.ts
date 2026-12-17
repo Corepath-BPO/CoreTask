@@ -13,6 +13,7 @@ import {
   type StoryRef,
 } from '@coretask/contracts';
 import type {
+  MyTaskFamilies,
   Task,
   TaskCustomFieldValue,
   TaskDetail,
@@ -376,6 +377,38 @@ export class TasksService {
     // A subtask can have its own, so each carries how many of those are done.
     const completed = await this.completedSubtaskCounts(subtasks.map((subtask) => subtask.id));
     return subtasks.map((subtask) => toTaskDto(subtask, completed.get(subtask.id) ?? 0));
+  }
+
+  /**
+   * Several parents and every open subtask of theirs, in one read: My Tasks
+   * nests subtasks under their parents, and asking per parent would be a
+   * request per row. Finished subtasks are only counted, on the parent: a
+   * property here can have ninety of them and two still to do.
+   */
+  async families(
+    workspaceId: string,
+    parentIds: string[],
+    actor: ActorContext,
+  ): Promise<MyTaskFamilies> {
+    const visible = { workspaceId, archivedAt: null, AND: [this.access.taskWhere(actor)] };
+    const parents = await this.prisma.task.findMany({
+      where: { ...visible, id: { in: parentIds } },
+      include: taskListInclude,
+    });
+    const subtasks = await this.prisma.task.findMany({
+      where: {
+        ...visible,
+        parentTaskId: { in: parents.map((parent) => parent.id) },
+        status: { notIn: [TaskStatus.DONE, TaskStatus.CANCELLED] },
+      },
+      include: taskListInclude,
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+    });
+
+    const rows = [...parents, ...subtasks];
+    const completed = await this.completedSubtaskCounts(rows.map((task) => task.id));
+    const dto = (task: (typeof rows)[number]) => toTaskListDto(task, completed.get(task.id) ?? 0);
+    return { parents: parents.map(dto), subtasks: subtasks.map(dto) };
   }
 
   async create(workspaceId: string, actor: ActorContext, dto: CreateTaskDto): Promise<Task> {

@@ -22,11 +22,12 @@ import {
   AsanaImportRun,
   pool,
   readableError,
+  type BesideRun,
   type CatchUpResult,
   type DefinitionChanges,
   type LiveChange,
 } from './asana-import-run';
-import { addWork, emptyWork } from './asana-live-events';
+import { addWork, emptyWork, type LiveWork } from './asana-live-events';
 import { AsanaWebhooksService } from './asana-webhooks.service';
 
 /** A run that has written nothing for this long has lost its worker. */
@@ -43,6 +44,9 @@ const ANNOUNCE_EACH_UP_TO = 25;
  */
 const NIGHTLY_WINDOW_MS = 25 * 3_600_000;
 
+/** How often a full run's live sync looks for a project a webhook said changed. */
+const BESIDE_POLL_MS = 2_000;
+
 interface Prepared {
   run: AsanaImportRun;
   /** When it read the refs; a full run that finished later changed them. */
@@ -54,8 +58,11 @@ interface Prepared {
  * stream is read from where the last tick left it, and the tasks the events
  * name are read again and written the way a full run writes them.
  *
- * It runs on the import queue, whose one-at-a-time worker keeps it from ever
- * writing alongside a full run: a tick waits for a run, and a run for a tick.
+ * It runs on the import queue, one job at a time, so a tick never overlaps a
+ * full run: a tick waits for a run, and a run for a tick. A full run takes
+ * most of an hour, though, and what Asana's rules do with a change made here
+ * comes back only by live sync. So a run brings its own (`beside`): the same
+ * rounds, through the run's own refs, for as long as it writes tasks.
  *
  * Where Asana can reach this API, each project also has a webhook, and a
  * delivery queues a tick for that project alone, at once: the change is here
@@ -189,15 +196,7 @@ export class AsanaLiveSyncService {
 
     // The run is kept between full runs; who has been removed since is not.
     await run.readMembers();
-    const work = emptyWork();
-    for (const [projectGid, events] of streams.events) addWork(work, projectGid, events);
-    await this.findStoryTasks(work.stories, work.tasks, work.history, work.deletedStories);
-
-    for (const projectGid of work.sections) await run.syncSections(projectGid);
-    const changes = work.tasks.size > 0 ? await run.syncTasks([...work.tasks], work.history) : [];
-    if (work.deletedStories.size > 0) {
-      changes.push(...(await run.removeComments([...work.deletedStories])));
-    }
+    const { work, changes } = await this.applyEvents(run, streams.events);
 
     // A nudge stays quick: the next scheduled tick catches up. One that fails
     // stays due, and what the events brought is still announced.
@@ -220,11 +219,7 @@ export class AsanaLiveSyncService {
       caughtUp?.reorderedProjectIds ?? [],
     );
 
-    const updated: string[] = [];
-    for (const [projectGid, parts] of work.projects) {
-      const projectId = await run.syncProject(projectGid, parts);
-      if (projectId) updated.push(projectId);
-    }
+    const updated = await this.applyProjects(run, work);
     // The slower look-rounds belong to the scheduled tick; a nudge stays quick.
     const definitions =
       !only && this.definitionsDue(workspaceId)
@@ -237,8 +232,6 @@ export class AsanaLiveSyncService {
 
     const failures = run.takeFailures();
     const now = new Date();
-    const today = now.toISOString().slice(0, 10);
-    const sameDay = sync.countedOn?.toISOString().slice(0, 10) === today;
     await this.prisma.asanaLiveSync.update({
       where: { workspaceId },
       data: {
@@ -247,13 +240,7 @@ export class AsanaLiveSyncService {
         // tick began is left unread. A nudge reads only some streams.
         ...(!only && (!catchUpFrom || caughtUp) ? { caughtUpAt: startedAt } : {}),
         ...(caughtUp ? { catchUpFrom: null, lastCatchUpAt: now } : {}),
-        ...(count > 0
-          ? {
-              lastChangeAt: now,
-              changesToday: (sameDay ? sync.changesToday : 0) + count,
-              countedOn: new Date(today),
-            }
-          : {}),
+        ...counted(sync, count, now),
         lastError: catchUpError
           ? clipError(`Catching up: ${catchUpError}`)
           : failures[0]
@@ -268,6 +255,136 @@ export class AsanaLiveSyncService {
       );
     }
     return count;
+  }
+
+  /** What the streams' events ask for, read again from Asana and written. */
+  private async applyEvents(
+    run: AsanaImportRun,
+    events: ReadonlyMap<string, AsanaEvent[]>,
+  ): Promise<{ work: LiveWork; changes: LiveChange[] }> {
+    const work = emptyWork();
+    for (const [projectGid, read] of events) addWork(work, projectGid, read);
+    await this.findStoryTasks(work.stories, work.tasks, work.history, work.deletedStories);
+
+    for (const projectGid of work.sections) await run.syncSections(projectGid);
+    const changes = work.tasks.size > 0 ? await run.syncTasks([...work.tasks], work.history) : [];
+    if (work.deletedStories.size > 0) {
+      changes.push(...(await run.removeComments([...work.deletedStories])));
+    }
+    return { work, changes };
+  }
+
+  /** The projects whose own details, fields or members the events said changed. */
+  private async applyProjects(run: AsanaImportRun, work: LiveWork): Promise<string[]> {
+    const updated: string[] = [];
+    for (const [projectGid, parts] of work.projects) {
+      const projectId = await run.syncProject(projectGid, parts);
+      if (projectId) updated.push(projectId);
+    }
+    return updated;
+  }
+
+  /**
+   * Live sync for as long as a full run is writing its tasks, through that
+   * run: a project at once when its webhook says it changed, and every
+   * project on the usual interval.
+   *
+   * The run's lists were read before these changes, so the workspace is also
+   * left due a catch-up from `startedAt`, which the first tick after the run
+   * does: anything the run wrote from an older list is put right then.
+   */
+  beside(run: AsanaImportRun, workspaceId: string, startedAt: Date): BesideRun {
+    let stopped = false;
+    let wake: () => void = () => undefined;
+    const stopping = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    const loop = (async () => {
+      let heard = await this.webhooksHeard(workspaceId);
+      let everyAt = 0;
+      while (!stopped) {
+        try {
+          // Noted before the streams are read: one heard meanwhile is read again.
+          const now = await this.webhooksHeard(workspaceId);
+          const named = [...now].filter(([gid, at]) => at > (heard.get(gid) ?? 0));
+          heard = now;
+          if (Date.now() >= everyAt) {
+            everyAt = Date.now() + this.config.asana.liveSyncIntervalMs;
+            await this.besideRound(run, workspaceId, startedAt, null);
+          } else if (named.length > 0) {
+            const gids = new Set(named.map(([gid]) => gid));
+            await this.besideRound(run, workspaceId, startedAt, gids);
+          }
+        } catch (error) {
+          // The run goes on, and the catch-up after it reads what this missed.
+          this.logger.warn({ err: error, workspaceId }, 'Live sync beside a full run failed');
+        }
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          stopping,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, BESIDE_POLL_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+      }
+    })().catch((error: unknown) => {
+      this.logger.warn({ err: error, workspaceId }, 'Live sync beside a full run stopped');
+    });
+
+    return {
+      stop: async () => {
+        stopped = true;
+        wake();
+        await loop;
+      },
+    };
+  }
+
+  private async besideRound(
+    run: AsanaImportRun,
+    workspaceId: string,
+    startedAt: Date,
+    only: Set<string> | null,
+  ): Promise<void> {
+    const sync = await this.prisma.asanaLiveSync.findUnique({ where: { workspaceId } });
+    if (!sync?.enabled) return;
+    // Before the streams move on: a worker stopped here must still catch up.
+    const catchUpFrom = earliest(sync.catchUpFrom, startedAt);
+    if (catchUpFrom && catchUpFrom.getTime() !== sync.catchUpFrom?.getTime()) {
+      await this.prisma.asanaLiveSync.update({ where: { workspaceId }, data: { catchUpFrom } });
+    }
+
+    const followed = run.liveProjectGids();
+    const streams = await this.readStreams(
+      workspaceId,
+      only ? followed.filter((gid) => only.has(gid)) : followed,
+    );
+    const { work, changes } = await this.applyEvents(run, streams.events);
+    await this.announce(workspaceId, changes, work.sections, run);
+    const updated = await this.applyProjects(run, work);
+    const count = changes.length + (await this.announceProjects(workspaceId, updated, null));
+
+    const now = new Date();
+    await this.prisma.asanaLiveSync.update({
+      where: { workspaceId },
+      data: { lastPolledAt: now, ...counted(sync, count, now) },
+    });
+    if (count > 0) {
+      this.logger.log(
+        { workspaceId, changes: count },
+        'Asana live sync applied changes beside a full run',
+      );
+    }
+  }
+
+  /** When each project's webhook last said something changed, in milliseconds. */
+  private async webhooksHeard(workspaceId: string): Promise<Map<string, number>> {
+    const rows = await this.prisma.asanaWebhook.findMany({
+      where: { workspaceId },
+      select: { projectGid: true, lastEventAt: true },
+    });
+    return new Map(rows.map((row) => [row.projectGid, row.lastEventAt?.getTime() ?? 0]));
   }
 
   /** The workspace's prepared run, made again when a full run has changed the refs since. */
@@ -542,6 +659,22 @@ export class AsanaLiveSyncService {
       }
     }
   }
+}
+
+/** The day's count of changes, started again on a new day; nothing when none. */
+function counted(
+  sync: Pick<AsanaLiveSync, 'countedOn' | 'changesToday'>,
+  count: number,
+  now: Date,
+) {
+  if (count === 0) return {};
+  const today = now.toISOString().slice(0, 10);
+  const sameDay = sync.countedOn?.toISOString().slice(0, 10) === today;
+  return {
+    lastChangeAt: now,
+    changesToday: (sameDay ? sync.changesToday : 0) + count,
+    countedOn: new Date(today),
+  };
 }
 
 function clipError(message: string): string {

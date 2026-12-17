@@ -1,5 +1,5 @@
 import { myTasksRulesOf, type MyTasksBucket, type MyTasksRules } from '@coretask/contracts';
-import type { MyTaskPlacement } from '@coretask/types';
+import type { MyTaskFamilies, MyTaskPlacement } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
 
 import type { ActorContext } from '../../common/types/api.types';
@@ -31,6 +31,11 @@ export class MyTasksService {
       bucket: row.bucket,
       placedAt: row.updatedAt.toISOString(),
     }));
+  }
+
+  /** The parents My Tasks nests subtasks under, with every open subtask of each. */
+  families(workspaceId: string, parentIds: string[], actor: ActorContext): Promise<MyTaskFamilies> {
+    return this.tasks.families(workspaceId, parentIds, actor);
   }
 
   /** The caller's auto-sort rules in this workspace, defaults filling gaps. */

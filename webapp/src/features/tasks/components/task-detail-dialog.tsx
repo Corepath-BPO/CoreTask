@@ -54,7 +54,6 @@ import {
 import { RichTextEditor } from '@/components/forms/rich-text-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -149,7 +148,7 @@ const UNASSIGNED = '__unassigned__';
 const NO_TEAM = '__no_team__';
 const NO_SECTION = '__none__';
 
-interface TaskDetailDialogProps {
+interface TaskDetailPanelProps {
   workspaceId: string | undefined;
   taskId: string | null;
   /** A comment the link named: the thread scrolls to it and lights it up. */
@@ -159,63 +158,12 @@ interface TaskDetailDialogProps {
 }
 
 /**
- * Task detail, edited in place.
+ * Task detail, slid in from the right edge and edited in place: flush with the
+ * window, internally scrollable, and the list stays visible and usable behind.
  *
  * Fields save on blur or on change rather than behind a Save button: a task
- * panel is a place you poke at one field at a time, and a modal form would make
+ * panel is a place you poke at one field at a time, and a form would make
  * every tweak a two-step transaction.
- */
-export function TaskDetailDialog({
-  workspaceId,
-  taskId,
-  linkedCommentId,
-  onClose,
-  role,
-}: TaskDetailDialogProps) {
-  const { data: task, isLoading } = useTaskDetail(workspaceId, taskId);
-
-  if (!taskId) return null;
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
-        {/* The accessible name lives on the dialog chrome, so the body can be
-            reused where there is no dialog — see TaskDetailPanel. */}
-        <DialogTitle className="sr-only">{task?.title ?? 'Task details'}</DialogTitle>
-        <DialogDescription className="sr-only">
-          Edit this task's fields and subtasks.
-        </DialogDescription>
-
-        {isLoading || !task ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
-            <span className="sr-only">Loading task</span>
-          </div>
-        ) : (
-          /*
-           * Keyed by task id so opening a different task remounts with fresh
-           * field state. That replaces an effect that copied props into state —
-           * and it also means a background refetch of the *same* task cannot
-           * overwrite what the user is currently typing.
-           */
-          <TaskDetailBody
-            key={task.id}
-            task={task}
-            workspaceId={workspaceId}
-            role={role}
-            onClose={onClose}
-            linkedCommentId={linkedCommentId}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/**
- * The same task detail slid in from the right edge instead of opened over the
- * page — the panel the portfolio pages established: flush with the window,
- * internally scrollable, and the list stays visible and usable behind it.
  */
 export function TaskDetailPanel({
   workspaceId,
@@ -223,10 +171,13 @@ export function TaskDetailPanel({
   linkedCommentId,
   onClose,
   role,
-  projectId,
+  projectId: pageProjectId,
   onOpenTask,
-}: TaskDetailDialogProps & {
-  /** Known by the project pages; what lets the panel serve tickets too. */
+}: TaskDetailPanelProps & {
+  /**
+   * Known by the project pages; what lets the panel serve tickets too. A page
+   * over many projects (My Tasks) leaves it out, and the task's own is used.
+   */
   projectId?: string | undefined;
   /** Swaps the panel to another task — how a subtask opens from the menu. */
   onOpenTask?: ((taskId: string) => void) | undefined;
@@ -249,6 +200,7 @@ export function TaskDetailPanel({
    * query the List's expander uses.
    */
   const taskQuery = useTaskDetail(workspaceId, shownId);
+  const projectId = pageProjectId ?? taskQuery.data?.projectId ?? undefined;
   const wantFallback = Boolean(taskQuery.isError && projectId && shownId);
   // Fetched alongside, not only as the fallback: this is where the custom
   // field values live, for tasks and tickets alike.
@@ -287,8 +239,7 @@ export function TaskDetailPanel({
       : undefined);
   const isLoading = taskQuery.isLoading || (wantFallback && workItemQuery.isLoading);
 
-  // The dialog's Escape, kept: the panel is not modal, but the key should
-  // still put it away.
+  // The panel is not modal, but Escape should still put it away.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {

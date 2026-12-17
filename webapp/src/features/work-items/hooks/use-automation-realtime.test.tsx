@@ -11,7 +11,7 @@ vi.mock('@/lib/socket/socket-client', () => ({
   getSocket: () => ({ on, off }),
 }));
 
-import { useAutomationRealtime } from './use-automation-realtime';
+import { ASANA_REFRESH_MS, useAutomationRealtime } from './use-automation-realtime';
 
 const WORKSPACE = 'ws-1';
 const PROJECT = 'proj-1';
@@ -66,6 +66,28 @@ describe('useAutomationRealtime', () => {
     handlerFor(ServerEvent.WORK_ITEM_UPDATED)({ ...ruleChange, source: undefined });
 
     for (const key of panelKeys) expect(isStale(key)).toBe(false);
+  });
+
+  it('refreshes for a change from Asana at once, and gathers the burst behind it', () => {
+    vi.useFakeTimers();
+    try {
+      renderHook(() => useAutomationRealtime(WORKSPACE));
+      const asanaChange = { ...ruleChange, source: 'asana' };
+
+      handlerFor(ServerEvent.WORK_ITEM_UPDATED)(asanaChange);
+      vi.advanceTimersByTime(1);
+      for (const key of panelKeys) expect(isStale(key), JSON.stringify(key)).toBe(true);
+
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+      for (let i = 0; i < 20; i += 1) handlerFor(ServerEvent.WORK_ITEM_UPDATED)(asanaChange);
+      vi.advanceTimersByTime(ASANA_REFRESH_MS - 100);
+      expect(invalidate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(200);
+      expect(invalidate).toHaveBeenCalledTimes(4);
+      invalidate.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores a rule in another workspace', () => {

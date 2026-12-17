@@ -125,6 +125,11 @@ export const queryKeys = {
     /** Under `tasks` so any task change — completing the far end — refreshes it. */
     dependencies: (workspaceId: string, taskId: string) =>
       [...queryKeys.tasks.all(workspaceId), 'dependencies', taskId] as const,
+    /** My Tasks' nested rows: these parents and their open subtasks. */
+    families: (workspaceId: string, parentIds: string[]) =>
+      [...queryKeys.tasks.all(workspaceId), 'families', parentIds] as const,
+    subtasks: (workspaceId: string, taskId: string) =>
+      [...queryKeys.tasks.all(workspaceId), 'subtasks', taskId] as const,
     /** Logged time; under `tasks` so an estimate change refreshes its total line. */
     time: (workspaceId: string, taskId: string) =>
       [...queryKeys.tasks.all(workspaceId), 'time', taskId] as const,

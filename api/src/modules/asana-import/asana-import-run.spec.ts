@@ -445,6 +445,7 @@ async function runImport(
   org = organisation(),
   storage = fakeStorage(),
   search?: Search,
+  beside?: Parameters<AsanaImportRun['execute']>[0],
 ) {
   const asana = fakeAsana(org.routes, search);
   const job = new AsanaImportRun(
@@ -460,7 +461,7 @@ async function runImport(
     WS,
     context.starterId,
   );
-  const status = await job.execute();
+  const status = await job.execute(beside);
   return { status, job, asana, storage };
 }
 
@@ -1954,6 +1955,73 @@ describe('AsanaImportRun live sync', () => {
     expect(changes[0]?.projectIds).toContain(before['projectId']);
   });
 
+  it('names the project a task has left, so a board open on it lets go of the task', async () => {
+    const context = await setUp();
+    await runImport(context);
+    const before = { ...titled(context, 'Order parts') };
+    const org = organisation();
+    const moved = { ...org.tasks['T2'], memberships: [{ project: { gid: 'P2' }, section: null }] };
+    const { run } = await liveRun(context, liveOrg({ T2: () => moved }));
+
+    const [change] = await run.syncTasks(['T2'], new Set());
+
+    const after = titled(context, 'Order parts');
+    expect(after['projectId']).not.toBe(before['projectId']);
+    expect(change?.projectIds).toEqual(
+      expect.arrayContaining([before['projectId'], after['projectId']]),
+    );
+  });
+
+  describe('beside a full run', () => {
+    /** Live sync of `gids` through the run itself, started when `when` is asked for. */
+    function besideRun(gids: string[], when?: string) {
+      let syncing: Promise<unknown> = Promise.resolve();
+      let run: AsanaImportRun | undefined;
+      const go = () => {
+        syncing = (run as AsanaImportRun).syncTasks(gids, new Set());
+      };
+      return {
+        asked: (path: string) => {
+          if (run && path === when) go();
+        },
+        start: (running: AsanaImportRun) => {
+          run = running;
+          if (!when) go();
+          return { stop: async () => void (await syncing) };
+        },
+      };
+    }
+
+    it.each([
+      ['before its lists are read', undefined],
+      ['while its tasks are being written', '/tasks/T1/subtasks'],
+    ])('keeps what live sync wrote %s, and makes no task twice', async (_name, when) => {
+      const context = await setUp();
+      const org = organisation();
+      const changed = { ...org.tasks['T1'], name: 'Fix the boiler today' };
+      const fresh = {
+        gid: 'T9',
+        name: 'Call the plumber',
+        memberships: [{ project: { gid: 'P1' }, section: { gid: 'S1' } }],
+      };
+      const beside = besideRun(['T1', 'T9'], when);
+      const live = liveOrg({ T1: () => changed, T9: () => fresh }, (path) => {
+        beside.asked(path);
+        return null;
+      });
+
+      const { status } = await runImport(context, live, fakeStorage(), undefined, beside.start);
+
+      expect(status).toBe('SUCCEEDED');
+      const titles = rows(context, 'task').map((row) => row['title']);
+      expect(titles.filter((title) => title === 'Fix the boiler today')).toHaveLength(1);
+      expect(titles).not.toContain('Fix the boiler');
+      expect(titles.filter((title) => title === 'Call the plumber')).toHaveLength(1);
+      // The run's own end still links what each task waits for.
+      expect(rows(context, 'taskDependency')).toHaveLength(1);
+    });
+  });
+
   it('puts a new subtask under its parent, last', async () => {
     const context = await setUp();
     await runImport(context);
@@ -3085,6 +3153,7 @@ describe('AsanaLiveSyncService', () => {
         asana: {
           enabled: true,
           concurrency: 3,
+          liveSyncIntervalMs: 60_000,
           liveDefinitionsIntervalMs: options.definitionsEvery,
         },
       } as never,
@@ -3157,6 +3226,63 @@ describe('AsanaLiveSyncService', () => {
     expect(liveSync(context)['lastChangeAt']).toBeInstanceOf(Date);
     const p1 = rows(context, 'asanaEventStream').find((row) => row['projectGid'] === 'P1') as Row;
     expect(p1['syncToken']).toBe('P1-token+1');
+  });
+
+  it('goes on beside a full run: a webhook’s project at once, and a catch-up left due', async () => {
+    const context = await setUpLive({ needsFullSync: false, tokens: true });
+    const hook = await context.db.table('asanaWebhook').create({
+      data: { workspaceId: context.workspaceId, projectGid: 'P1', lastEventAt: null },
+    });
+    const org = organisation();
+    let moved = false;
+    const { live, relay, asana } = service(
+      context,
+      (resource, sync) => ({
+        events:
+          resource === 'P1' && moved
+            ? [{ action: 'changed', resource: { gid: 'T1', resource_type: 'task' } }]
+            : [],
+        sync: `${sync}+1`,
+        hasMore: false,
+        lapsed: false,
+      }),
+      { T1: () => ({ ...org.tasks['T1'], name: 'Fix the boiler today' }) },
+    );
+    const run = new AsanaImportRun(
+      {
+        prisma: context.db.prisma,
+        asana: asana as unknown as AsanaApiClient,
+        storage: fakeStorage() as unknown as StorageService,
+        logger: logger as never,
+        concurrency: 3,
+      },
+      null,
+      context.workspaceId,
+      WS,
+      context.starterId,
+    );
+    await run.prepareLive();
+
+    const startedAt = new Date();
+    const beside = live.beside(run, context.workspaceId, startedAt);
+    const until = async (ready: () => boolean) => {
+      for (let tries = 0; tries < 100 && !ready(); tries += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    };
+    await until(() => asana.events.mock.calls.length === 2);
+    expect(liveSync(context)['catchUpFrom']).toEqual(startedAt);
+
+    moved = true;
+    (rows(context, 'asanaWebhook').find((row) => row['id'] === hook['id']) as Row)['lastEventAt'] =
+      new Date();
+    await until(() => relay.toProjectAudience.mock.calls.length > 0);
+    await beside.stop();
+
+    // Only the project the webhook named was read again, long before the interval.
+    expect(asana.events.mock.calls.map(([resource]) => resource)).toEqual(['P1', 'P2', 'P1']);
+    expect(rows(context, 'task').some((row) => row['title'] === 'Fix the boiler today')).toBe(true);
+    expect(liveSync(context)['changesToday']).toBe(1);
   });
 
   it('gives nothing back to someone removed since the run was prepared', async () => {
