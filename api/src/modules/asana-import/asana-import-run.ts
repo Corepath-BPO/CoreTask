@@ -257,8 +257,13 @@ export type ProjectPart = 'details' | 'fields' | 'members';
 
 export interface LiveChange {
   taskId: string;
-  /** Every project the task shows in: home and linked. */
+  /** Every project the task shows in, home and linked, and any it has just left. */
   projectIds: string[];
+}
+
+/** Live sync going on beside a full run; `stop` waits for the round under way. */
+export interface BesideRun {
+  stop(): Promise<void>;
 }
 
 /** What a catch-up found in Asana and did here. */
@@ -364,6 +369,13 @@ export class AsanaImportRun {
     string,
     { history: boolean; done: Promise<LiveChange | null> }
   >();
+  /** A full run is writing its tasks, and live sync may be writing beside it. */
+  private importing = false;
+  /**
+   * Tasks live sync wrote while this full run was under way. What the run
+   * listed of them is older, so it leaves them as they are.
+   */
+  private readonly syncedBeside = new Set<string>();
   /** Projects whose task list Asana refused this run: their tasks were not looked for. */
   private readonly unlistedProjects = new Set<string>();
   /** Projects whose task list Asana gave this run: a task missing from one has left it. */
@@ -411,7 +423,13 @@ export class AsanaImportRun {
   // The run
   // -------------------------------------------------------------------------
 
-  async execute(): Promise<ImportRunStatus> {
+  /**
+   * `beside` is started once the people, fields, sections and projects are
+   * here, and stopped once the tasks and their history are: live sync, going
+   * on through the long part of the run. It syncs through this same run, so
+   * the two share one set of refs (see `importTask` and `syncTask`).
+   */
+  async execute(beside?: (run: AsanaImportRun) => BesideRun): Promise<ImportRunStatus> {
     await this.loadRefs();
 
     await this.step('people', () => this.importPeople());
@@ -420,11 +438,18 @@ export class AsanaImportRun {
     await this.step('tags', () => this.importTags());
     const projects = await this.step('projects', () => this.importProjects());
     await this.step('portfolios', () => this.importPortfolios());
-    const listed = await this.step('tasks', () => this.listTasks(projects ?? []));
-    const topLevel = await this.step('tasks', () => this.importTopLevel(listed ?? new Map()));
-    const items = await this.step('subtasks', () => this.importSubtasks(topLevel ?? []));
-    await this.step('deleted', () => this.archiveDeleted());
-    await this.step('history', () => this.importHistory(items ?? []));
+    this.importing = true;
+    const live = beside?.(this);
+    try {
+      const listed = await this.step('tasks', () => this.listTasks(projects ?? []));
+      const topLevel = await this.step('tasks', () => this.importTopLevel(listed ?? new Map()));
+      const items = await this.step('subtasks', () => this.importSubtasks(topLevel ?? []));
+      await this.step('deleted', () => this.archiveDeleted());
+      await this.step('history', () => this.importHistory(items ?? []));
+    } finally {
+      await live?.stop();
+      this.importing = false;
+    }
     await this.step('dependencies', () => this.importDependencies());
     await this.step('access', () => this.grantAssigneesAccess());
 
@@ -1783,10 +1808,26 @@ export class AsanaImportRun {
   ): Promise<string> {
     let written = this.writtenTasks.get(task.gid);
     if (!written) {
-      written = this.writeTask(task, parent, listed);
+      // Live sync beside this run may be writing it now. Whichever of the two
+      // took it first goes first (`syncTask` looks the other way), so a task
+      // new in Asana is never made twice.
+      const syncing = this.syncingTasks.get(task.gid)?.done;
+      written = syncing
+        ? syncing.catch(() => null).then(() => this.writeUnlessSynced(task, parent, listed))
+        : this.writeUnlessSynced(task, parent, listed);
       this.writtenTasks.set(task.gid, written);
     }
     return written;
+  }
+
+  /** A task live sync read since this run listed it is here already, and newer. */
+  private async writeUnlessSynced(
+    task: AsanaTask,
+    parent: { taskId: string; projectId: string | null; position: number } | null,
+    listed: ListedTask | null,
+  ): Promise<string> {
+    const synced = this.syncedBeside.has(task.gid) ? this.ref('task', task.gid) : undefined;
+    return synced ?? this.writeTask(task, parent, listed);
   }
 
   private async writeTask(
@@ -3034,7 +3075,8 @@ export class AsanaImportRun {
         this.fail('live_task', { gid }, error);
       }
     });
-    if (this.dependencies.size > 0) {
+    // Beside a full run, they wait with the run's own, which it writes at its end.
+    if (this.dependencies.size > 0 && !this.importing) {
       await this.importDependencies();
       this.dependencies.clear();
     }
@@ -3810,9 +3852,15 @@ export class AsanaImportRun {
     const running = this.syncingTasks.get(gid);
     if (running && (running.history || !history)) return running.done;
 
-    const done = (running ? running.done.catch(() => null) : Promise.resolve(null)).then(() =>
-      this.readAndSaveTask(gid, history, depth),
-    );
+    // A full run beside this one may be writing it: that goes first. Looked up
+    // now, not when this one's turn comes, or each could end up waiting for
+    // the other (`importTask`).
+    const writing = this.importing ? this.writtenTasks.get(gid) : undefined;
+    const done = Promise.allSettled([running?.done, writing]).then(async () => {
+      const change = await this.readAndSaveTask(gid, history, depth);
+      if (change && this.importing) this.syncedBeside.add(gid);
+      return change;
+    });
     const entry = { history, done };
     this.syncingTasks.set(gid, entry);
     done
@@ -3845,6 +3893,9 @@ export class AsanaImportRun {
     const placement = await this.livePlacement(task, depth);
     if (!placement) return null;
 
+    // Read first: a project the task leaves must be told too, or a board open
+    // on it would go on showing the task.
+    const projectIds = await this.projectsShowing(gid);
     const taskId = await this.saveTask(task, placement, () => null);
     // Its comments and files when the events were about those; what changed always.
     await this.readHistory(
@@ -3853,13 +3904,25 @@ export class AsanaImportRun {
     );
     await this.grantAssigneeAccess(taskId);
 
-    const projectIds = new Set<string>();
     if (placement.projectId) projectIds.add(placement.projectId);
     for (const membership of task.memberships ?? []) {
       const projectId = membership.project ? this.ref('project', membership.project.gid) : null;
       if (projectId) projectIds.add(projectId);
     }
     return { taskId, projectIds: [...projectIds] };
+  }
+
+  /** The projects a task shows in here now: its home, and those it is linked into. */
+  private async projectsShowing(gid: string): Promise<Set<string>> {
+    const taskId = this.ref('task', gid);
+    if (!taskId) return new Set();
+    const [task, links] = await Promise.all([
+      this.prisma.task.findUnique({ where: { id: taskId }, select: { projectId: true } }),
+      this.prisma.taskProject.findMany({ where: { taskId }, select: { projectId: true } }),
+    ]);
+    const ids = new Set(links.map((link) => link.projectId));
+    if (task?.projectId) ids.add(task.projectId);
+    return ids;
   }
 
   /**

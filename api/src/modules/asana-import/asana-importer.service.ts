@@ -8,6 +8,7 @@ import { StorageService } from '../../integrations/storage/storage.service';
 import { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
 
 import { AsanaImportRun, MAX_RECORDED_ERRORS } from './asana-import-run';
+import { AsanaLiveSyncService } from './asana-live-sync.service';
 
 /** Statuses a run does not leave; a job for one is a stale duplicate. */
 const FINISHED: ImportRunStatus[] = [
@@ -29,6 +30,7 @@ export class AsanaImporter {
     private readonly config: AppConfigService,
     private readonly asana: AsanaApiClient,
     private readonly storage: StorageService,
+    private readonly live: AsanaLiveSyncService,
     @Optional() private readonly writeBack?: AsanaWriteBackLedger,
   ) {}
 
@@ -47,9 +49,10 @@ export class AsanaImporter {
       return ImportRunStatus.FAILED;
     }
 
+    const startedAt = new Date();
     await this.prisma.importRun.update({
       where: { id: runId },
-      data: { status: ImportRunStatus.RUNNING, startedAt: new Date(), finishedAt: null },
+      data: { status: ImportRunStatus.RUNNING, startedAt, finishedAt: null },
     });
     this.logger.log({ runId, workspaceId: run.workspaceId }, 'Asana import started');
 
@@ -69,7 +72,9 @@ export class AsanaImporter {
     );
 
     try {
-      const status = await job.execute();
+      const status = await job.execute((running) =>
+        this.live.beside(running, run.workspaceId, startedAt),
+      );
       const snapshot = job.snapshot();
       await this.finish(runId, status, {
         phase: snapshot.phase,

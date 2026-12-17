@@ -279,9 +279,16 @@ A catch-up:
 
 A catch-up that fails (a project's list could not be read) stays due, and the
 next tick tries it again; until one finishes, Integrations › Asana says it is
-catching up, and after, when it last did. Ticks and full runs share the
-import queue, which does one job at a time, so live sync never writes while
-a full run does.
+catching up, and after, when it last did.
+
+Ticks and full runs share the import queue, which does one job at a time, so a
+tick waits for a full run. A full run takes most of an hour, so it brings live
+sync along while it writes tasks and their history (`AsanaLiveSyncService.beside`):
+a project whose webhook says it changed is read within seconds, and every
+project on the usual interval. Both write through the same run, which never
+writes one task twice at once, and leaves alone a task live sync has read since
+the run listed it. The first tick after the run catches up from when the run
+started, which puts right anything written from an older list.
 
 What a catch-up cannot see: a comment added while events were missed to a
 task nothing else changed on (Asana does not count a comment as modifying

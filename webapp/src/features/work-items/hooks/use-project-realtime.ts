@@ -83,11 +83,11 @@ export function useProjectRealtime(workspaceId: string | undefined, projectId: s
       if (payload.projectId !== projectId) return;
       if (isOwnChange(payload.correlationId)) return;
 
-      // A rule's change reaches every screen, not just this one, and
+      // A rule's change, or one from Asana, reaches every screen, not just this one, and
       // `useAutomationRealtime` refreshes the task, its comments, collaborators
       // and history wherever it is open. Doing it here as well would fetch the
       // open panel twice.
-      if (payload.source === 'automation') {
+      if (payload.source === 'automation' || payload.source === 'asana') {
         refreshProject();
         return;
       }
