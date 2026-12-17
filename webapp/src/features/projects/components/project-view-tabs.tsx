@@ -1,4 +1,5 @@
 import { Link, useLocation } from '@tanstack/react-router';
+import { useLayoutEffect, useRef } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -33,17 +34,46 @@ const TABS: ProjectTab[] = [
  * Links rather than buttons over local state, so the choice lives in the URL:
  * it survives a refresh, works with back and forward, and can be pasted to a
  * colleague. A project is not a board — the board is one of these.
+ *
+ * `folded` packs the tabs tighter, for the slim header where they share a row
+ * with the project's name.
  */
-export function ProjectViewTabs({ projectId }: { projectId: string }) {
+export function ProjectViewTabs({
+  projectId,
+  folded = false,
+}: {
+  projectId: string;
+  folded?: boolean;
+}) {
   const { pathname } = useLocation();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  /*
+   * Keep the open tab in sight. The row scrolls sideways when it runs out of
+   * width — folded, it shares that width with the name and actions — and a
+   * row scrolled to its start can hide the very tab you are on. Set on the
+   * row itself, not with `scrollIntoView`, which would scroll the page too.
+   */
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !active) return;
+
+    const start = active.offsetLeft;
+    const end = start + active.offsetWidth;
+    if (start < list.scrollLeft) list.scrollLeft = start;
+    else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth;
+  }, [pathname, folded]);
 
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label="Project views"
       // Scrolls rather than wraps on a narrow screen: a wrapped tab row pushes
-      // the content down unpredictably as the label lengths change.
-      className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-px"
+      // the content down unpredictably as the label lengths change. Relative,
+      // so each tab's offsetLeft is measured from the row.
+      className={cn('relative -mx-1 flex overflow-x-auto px-1 pb-px', folded ? 'gap-0.5' : 'gap-1')}
     >
       {TABS.map((tab) => {
         const to = `/projects/${projectId}/${tab.segment}`;
@@ -64,7 +94,8 @@ export function ProjectViewTabs({ projectId }: { projectId: string }) {
             role="tab"
             aria-selected={isActive}
             className={cn(
-              'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors',
+              'inline-flex shrink-0 items-center gap-1.5 rounded-md py-1 text-sm transition-colors',
+              folded ? 'px-2' : 'px-2.5',
               'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
               isActive
                 ? 'bg-primary/10 font-medium text-primary-strong'

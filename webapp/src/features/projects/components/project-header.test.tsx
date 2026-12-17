@@ -50,6 +50,7 @@ const baseProject: ProjectSummary = {
 async function renderHeader(
   overrides: Partial<ProjectSummary> = {},
   workspaceRole: WorkspaceRole = WorkspaceRole.OWNER,
+  { folded = false }: { folded?: boolean } = {},
 ) {
   const project = { ...baseProject, ...overrides };
   const handlers = {
@@ -68,6 +69,7 @@ async function renderHeader(
       access={resolveProjectAccess(project, workspaceRole)}
       statusUpdate={null}
       customizeOpen={false}
+      folded={folded}
       {...handlers}
     />
   ));
@@ -134,6 +136,36 @@ describe('ProjectHeader', () => {
 
     expect(screen.getByText('Admin access')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^join$/i })).not.toBeInTheDocument();
+  });
+
+  it('folds to the name, its status and the key actions', async () => {
+    const handlers = await renderHeader({}, WorkspaceRole.OWNER, { folded: true });
+    const user = setupUser();
+
+    expect(screen.getByRole('heading', { name: 'Leadership Planning' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /set status/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /actions for leadership planning/i }),
+    ).toBeInTheDocument();
+
+    // Customize keeps its name with only its icon showing.
+    await user.click(screen.getByRole('button', { name: 'Customize' }));
+    await user.click(screen.getByRole('button', { name: /^share$/i }));
+    expect(handlers.onCustomize).toHaveBeenCalledTimes(1);
+    expect(handlers.onShare).toHaveBeenCalledTimes(1);
+
+    // The rest steps aside until the view is back at the top.
+    expect(screen.queryByRole('link', { name: 'Projects' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: '2 members. Open sharing' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the breadcrumb and members unfolded', async () => {
+    await renderHeader();
+
+    expect(screen.getByRole('link', { name: 'Projects' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '2 members. Open sharing' })).toBeInTheDocument();
   });
 
   it('gives a viewer a read-only row: no actions caret beyond Leave', async () => {

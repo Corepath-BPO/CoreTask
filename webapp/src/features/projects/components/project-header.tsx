@@ -32,6 +32,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { StatusUpdateChip, StatusUpdateMenu } from '@/features/portfolios/components/status-update';
 import type { ProjectStatusUpdateValue } from '@/features/projects/hooks/use-project-updates';
+import { cn } from '@/lib/utils';
 
 import type { ProjectAccess } from '../lib/project-access';
 
@@ -65,6 +66,13 @@ interface ProjectHeaderProps {
   onRequestStatus?: () => void;
   /** Open the update a rule's AI step drafted; present only while one waits. */
   onReviewDraft?: () => void;
+  /**
+   * The slim form shown while the view is scrolled: the name, its status and
+   * the actions caret on the left; Join, Share and Customize on the right.
+   * The breadcrumb, star, bell, members and badges step aside until the view
+   * is back at the top.
+   */
+  folded?: boolean;
 }
 
 /**
@@ -72,6 +80,15 @@ interface ProjectHeaderProps {
  * breadcrumb over an icon tile, the name with its padlock and actions caret,
  * star and "Set status", then on the right the members, Join or Share, and
  * Customize.
+ *
+ * Three pieces — breadcrumb, title, actions — each naming its area of the
+ * page header's grid (`.project-head-grid`), which places them and the view
+ * tabs differently folded and unfolded. Outside that grid they simply stack.
+ *
+ * Folding hides with the `hidden` attribute rather than unmounting, so the
+ * star and bell keep their state and nothing refetches as the list scrolls.
+ * The attribute, not a class: Tailwind's preflight makes it win over the
+ * wrappers' `contents`, and it hides them from screen readers as well.
  *
  * Everything gated here reads the reader's standing *in this project*, not
  * their workspace role — a workspace manager who is a viewer here gets a
@@ -97,6 +114,7 @@ export function ProjectHeader({
   onExportCsv,
   onRequestStatus,
   onReviewDraft,
+  folded = false,
 }: ProjectHeaderProps) {
   const archived = project.archivedAt !== null;
   const TileIcon = project.defaultWorkItemType === WorkItemType.TICKET ? Ticket : List;
@@ -115,21 +133,36 @@ export function ProjectHeader({
       <Link
         to="/projects"
         search={project.team ? { teamId: project.team.id } : {}}
-        className="inline-block text-[11px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+        hidden={folded}
+        className="inline-block justify-self-start text-[11px] font-medium uppercase tracking-wider text-muted-foreground transition-colors [grid-area:crumb] hover:text-foreground"
       >
         {project.team?.name ?? 'Projects'}
       </Link>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-2 [grid-area:title]',
+          // Folded, one line: the name gives way before anything wraps.
+          folded ? 'flex-nowrap' : 'flex-wrap',
+        )}
+      >
         <span
           aria-hidden="true"
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-white"
+          className={cn(
+            'flex shrink-0 items-center justify-center text-white',
+            folded ? 'size-7 rounded-md' : 'size-9 rounded-lg',
+          )}
           style={{ backgroundColor: project.color }}
         >
-          <TileIcon className="size-4" />
+          <TileIcon className={folded ? 'size-3.5' : 'size-4'} />
         </span>
 
-        <h1 className="max-w-[40rem] truncate text-xl font-semibold tracking-tight">
+        <h1
+          className={cn(
+            'min-w-0 truncate font-semibold tracking-tight',
+            folded ? 'max-w-[16rem] text-base' : 'max-w-[40rem] text-xl',
+          )}
+        >
           {project.name}
         </h1>
 
@@ -193,20 +226,23 @@ export function ProjectHeader({
           </DropdownMenu>
         )}
 
-        <ProjectStarButton
-          workspaceId={project.workspaceId}
-          projectId={project.id}
-          projectName={project.name}
-        />
-
-        {/* Only members hear from a project, so only they choose what. */}
-        {access.isMember && (
-          <ProjectNotificationsButton
+        {/* `contents` so the wrapper adds no box of its own. */}
+        <span hidden={folded} className="contents">
+          <ProjectStarButton
             workspaceId={project.workspaceId}
             projectId={project.id}
             projectName={project.name}
           />
-        )}
+
+          {/* Only members hear from a project, so only they choose what. */}
+          {access.isMember && (
+            <ProjectNotificationsButton
+              workspaceId={project.workspaceId}
+              projectId={project.id}
+              projectName={project.name}
+            />
+          )}
+        </span>
 
         {/* Asana's "Set status" — the portfolios status machinery, from the
             project itself. Picking a status opens the composer. */}
@@ -227,16 +263,18 @@ export function ProjectHeader({
           }
         />
 
+        {/* A draft waiting is worth keeping in reach folded; the label goes
+            to screen readers only, so the button keeps its name. */}
         {onReviewDraft && (
-          <Button variant="outline" size="sm" onClick={onReviewDraft}>
+          <Button variant="outline" size={folded ? 'icon-sm' : 'sm'} onClick={onReviewDraft}>
             <Sparkles className="text-primary-strong" />
-            Review AI draft
+            <span className={cn(folded && 'sr-only')}>Review AI draft</span>
           </Button>
         )}
 
         {archived && <Badge variant="muted">Archived</Badge>}
 
-        {access.isAdminOverride && (
+        {access.isAdminOverride && !folded && (
           <Tooltip>
             <TooltipTrigger asChild>
               <Badge variant="muted" className="cursor-default">
@@ -248,35 +286,43 @@ export function ProjectHeader({
             </TooltipContent>
           </Tooltip>
         )}
+      </div>
 
-        <div className="ml-auto flex items-center gap-2">
+      <div className="flex items-center gap-2 justify-self-end [grid-area:actions]">
+        <span hidden={folded} className="contents">
           <ProjectMembersStack
             members={project.members}
             memberCount={project.memberCount}
             leadId={project.leadId}
             onClick={onShare}
           />
-          {access.canJoin && (
-            <Button variant="secondary" size="sm" loading={joinPending} onClick={onJoin}>
-              <UserPlus />
-              Join
+        </span>
+        {access.canJoin && (
+          <Button variant="secondary" size="sm" loading={joinPending} onClick={onJoin}>
+            <UserPlus />
+            Join
+          </Button>
+        )}
+        <Button size="sm" onClick={onShare}>
+          <Users />
+          Share
+        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="outline"
+              size={folded ? 'icon-sm' : 'sm'}
+              aria-expanded={customizeOpen}
+              onClick={onCustomize}
+              className="hidden sm:inline-flex"
+            >
+              <LayoutGrid />
+              <span className={cn(folded && 'sr-only')}>Customize</span>
             </Button>
-          )}
-          <Button size="sm" onClick={onShare}>
-            <Users />
-            Share
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-expanded={customizeOpen}
-            onClick={onCustomize}
-            className="hidden sm:inline-flex"
-          >
-            <LayoutGrid />
-            Customize
-          </Button>
-        </div>
+          </TooltipTrigger>
+          {/* Folded, the icon stands alone, so it says what it is on hover. */}
+          {folded && <TooltipContent>Customize</TooltipContent>}
+        </Tooltip>
       </div>
     </>
   );

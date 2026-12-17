@@ -384,6 +384,67 @@
   .rich-text hr {
     @apply my-3 border-border;
   }
+
+  /*
+   * The project page's header — see `ProjectDetailPage`. Breadcrumb, title,
+   * actions and view tabs are named areas, so folding the header as the view
+   * scrolls swaps the template rather than the markup: nothing remounts, and
+   * a menu opened from the header is not torn down by the scroll that folds
+   * it. `data-folded` sits on the sticky header around all of this.
+   *
+   * Folded on a wide header, the title, tabs and actions share one row. A
+   * narrower one keeps the tabs on a row of their own — they need the width.
+   * Measured against the header (a container query) rather than the window,
+   * since the sidebar takes a different share of the window open and closed.
+   * The container is this bar alone, not the whole header: a container is the
+   * containing block for anything `fixed` inside it, and the view's toolbar
+   * below is filled by whichever view is open.
+   */
+  .project-head-bar {
+    container: project-head / inline-size;
+  }
+
+  .project-head-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'crumb crumb'
+      'title actions'
+      'tabs tabs';
+    align-items: center;
+    column-gap: 0.5rem;
+    row-gap: 0.75rem;
+  }
+
+  [data-folded] .project-head-grid {
+    grid-template-areas:
+      'title actions'
+      'tabs tabs';
+    row-gap: 0.5rem;
+  }
+
+  /* The rule under the tabs, as Asana draws it. */
+  .project-head-tabs {
+    border-bottom: 1px solid var(--border);
+  }
+
+  @container project-head (min-width: 64rem) {
+    [data-folded] .project-head-grid {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: 'title tabs actions';
+      column-gap: 1rem;
+    }
+
+    /* One slim bar: no rule mid-row, and the tabs scroll without a bar of
+       their own — the open one is kept in view (`ProjectViewTabs`). */
+    [data-folded] .project-head-tabs {
+      border-bottom-width: 0;
+    }
+
+    [data-folded] .project-head-tabs [role='tablist'] {
+      scrollbar-width: none;
+    }
+  }
 }
 
 @layer utilities {

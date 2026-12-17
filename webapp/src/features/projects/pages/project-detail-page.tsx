@@ -1,5 +1,5 @@
 import { WorkspaceRole, hasAtLeastRole } from '@coretask/contracts';
-import { Link, Outlet, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, Outlet, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, FolderKanban } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -13,6 +13,7 @@ import { TaskDetailDialog } from '@/features/tasks/components/task-detail-dialog
 import { useProjectRealtime } from '@/features/work-items/hooks/use-project-realtime';
 import { useActiveWorkspace } from '@/features/workspaces/hooks/use-workspaces';
 import { ApiError } from '@/lib/api/api-error';
+import { cn } from '@/lib/utils';
 import { useCurrentUser } from '@/stores/auth.store';
 import {
   useProjectStatusDraft,
@@ -28,6 +29,7 @@ import { ProjectHeader } from '../components/project-header';
 import { ProjectViewTabs } from '../components/project-view-tabs';
 import { ShareProjectDialog } from '../components/sharing/share-project-dialog';
 import { ViewToolbarProvider, ViewToolbarSlot } from '../components/view-toolbar-slot';
+import { useFoldingHeader } from '../hooks/use-folding-header';
 import { useJoinProject, useLeaveProject } from '../hooks/use-project-members';
 import { useArchiveProject, useProject } from '../hooks/use-projects';
 import { downloadProjectCsv } from '../lib/download-project-csv';
@@ -40,6 +42,10 @@ import { useProjectAccess } from '../lib/project-access';
  * strip is gone — progress and dates are the Overview tab's job — so the
  * views get the height back.
  *
+ * All of that rides in a sticky header that folds to one slim bar — name,
+ * status, tabs, Share and Customize, then the view's toolbar — once the view
+ * is scrolled, and unfolds back at the top (`useFoldingHeader`).
+ *
  * Everything below reads the reader's standing *in this project* off the
  * summary's `access`, never the workspace role: a viewer here gets a read-only
  * project whatever they may do elsewhere.
@@ -50,6 +56,10 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
 
   const { data: project, isLoading, isError, error } = useProject(workspaceId, projectId);
   const access = useProjectAccess(project);
+
+  // Keyed on the path, so every tab opens under the whole header.
+  const { pathname } = useLocation();
+  const { folded, stuck, headerRef, regionRef } = useFoldingHeader(pathname);
 
   /*
    * Mounted on the page that owns the project rather than in each view, so
@@ -140,73 +150,103 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   const role = access.effectiveRole;
 
   return (
-    <div className="space-y-3">
-      <ProjectHeader
-        project={project}
-        access={access}
-        statusUpdate={statusUpdate}
-        customizeOpen={customizeOpen}
-        joinPending={joinProject.isPending}
-        onEdit={() => setEditOpen(true)}
-        canStartProjects={hasAtLeastRole(
-          workspace?.role ?? WorkspaceRole.GUEST,
-          WorkspaceRole.MEMBER,
-        )}
-        onDuplicate={() => setDuplicateOpen(true)}
-        onSyncCalendar={() => setCalendarOpen(true)}
-        onRequestStatus={
-          project.lead && project.lead.id !== currentUser?.id
-            ? () => requestStatus.mutate(project.id)
-            : undefined
-        }
-        onExportCsv={() =>
-          workspaceId &&
-          downloadProjectCsv(workspaceId, project.id).catch(() =>
-            toast.error('Could not export the project.'),
-          )
-        }
-        onSaveTemplate={() => setSaveTemplateOpen(true)}
-        onArchive={() => archiveProject.mutate({ projectId: project.id, archived })}
-        onShare={() => setShareOpen(true)}
-        onJoin={() => joinProject.mutate({ projectId: project.id, name: project.name })}
-        onLeave={() =>
-          access.isPrivate
-            ? setShareOpen(true)
-            : leaveProject.mutate({ projectId: project.id, name: project.name })
-        }
-        onSetStatus={(status) => {
-          setComposeFromDraft(false);
-          setComposeStatus(status);
-        }}
-        onReviewDraft={
-          statusDraft
-            ? () => {
-                setComposeFromDraft(true);
-                setComposeStatus(statusDraft.status.toLowerCase() as ProjectStatusUpdateValue);
-              }
-            : undefined
-        }
-        onCustomize={openCustomize}
-      />
-
+    <div>
       {/*
-        The provider spans the rows and the view below them, because the slot is
+        The provider spans the header and the view below it, because the slot is
         up here and whatever fills it renders down there — see
         `view-toolbar-slot`. Tabs and toolbar are separate rows, as in Asana.
       */}
       <ViewToolbarProvider>
-        <div className="border-b">
-          <ProjectViewTabs projectId={project.id} />
-        </div>
+        {/*
+          Sticky to the top of the page, so the views that scroll the page
+          (board, overview, messages…) keep their header in reach; the list
+          scrolls a pane of its own beneath it. Full-bleed across the layout's
+          gutters, so what scrolls under it is covered edge to edge, with a
+          rule drawn only while something is.
 
-        <ViewToolbarSlot />
+          Folded, it rises into the layout's top padding (AppLayout's `py-6`)
+          and trims its gaps: the slim bar is about half the height.
+        */}
+        <header
+          ref={headerRef}
+          data-folded={folded || undefined}
+          data-stuck={stuck || undefined}
+          className={cn(
+            'sticky top-0 z-30 -mx-4 border-b border-transparent bg-background px-4 sm:-mx-6 sm:px-6',
+            'data-[stuck]:border-border',
+            folded ? '-mt-4 space-y-2 py-2' : 'space-y-3',
+          )}
+        >
+          <div className="project-head-bar">
+            <div className="project-head-grid">
+              <ProjectHeader
+                folded={folded}
+                project={project}
+                access={access}
+                statusUpdate={statusUpdate}
+                customizeOpen={customizeOpen}
+                joinPending={joinProject.isPending}
+                onEdit={() => setEditOpen(true)}
+                canStartProjects={hasAtLeastRole(
+                  workspace?.role ?? WorkspaceRole.GUEST,
+                  WorkspaceRole.MEMBER,
+                )}
+                onDuplicate={() => setDuplicateOpen(true)}
+                onSyncCalendar={() => setCalendarOpen(true)}
+                onRequestStatus={
+                  project.lead && project.lead.id !== currentUser?.id
+                    ? () => requestStatus.mutate(project.id)
+                    : undefined
+                }
+                onExportCsv={() =>
+                  workspaceId &&
+                  downloadProjectCsv(workspaceId, project.id).catch(() =>
+                    toast.error('Could not export the project.'),
+                  )
+                }
+                onSaveTemplate={() => setSaveTemplateOpen(true)}
+                onArchive={() => archiveProject.mutate({ projectId: project.id, archived })}
+                onShare={() => setShareOpen(true)}
+                onJoin={() => joinProject.mutate({ projectId: project.id, name: project.name })}
+                onLeave={() =>
+                  access.isPrivate
+                    ? setShareOpen(true)
+                    : leaveProject.mutate({ projectId: project.id, name: project.name })
+                }
+                onSetStatus={(status) => {
+                  setComposeFromDraft(false);
+                  setComposeStatus(status);
+                }}
+                onReviewDraft={
+                  statusDraft
+                    ? () => {
+                        setComposeFromDraft(true);
+                        setComposeStatus(
+                          statusDraft.status.toLowerCase() as ProjectStatusUpdateValue,
+                        );
+                      }
+                    : undefined
+                }
+                onCustomize={openCustomize}
+              />
+
+              <div className="project-head-tabs [grid-area:tabs]">
+                <ProjectViewTabs projectId={project.id} folded={folded} />
+              </div>
+            </div>
+          </div>
+
+          <ViewToolbarSlot />
+        </header>
 
         {/*
           Each tab renders here. The board is one representation of the project,
           not the project itself — which is why it lives on its own route rather
-          than being the page.
+          than being the page. Scrolling anything in here folds the header.
         */}
-        <Outlet />
+        <div ref={regionRef} className={folded ? 'mt-1' : 'mt-3'}>
+          <Outlet />
+        </div>
       </ViewToolbarProvider>
 
       <ProjectFormDialog
