@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { Injectable, Logger } from '@nestjs/common';
 import {
   ActivityAction,
@@ -37,6 +39,9 @@ const STUCK_AFTER_MS = 10 * 60_000;
 const KEEP_SETTLED_MS = 30 * 86_400_000;
 /** Tasks one sweep queues at most; the next sweep takes the rest. */
 const SWEEP_BATCH = 200;
+/** How often a sweep looks for tasks Asana has never had, and how many it queues at once. */
+const STRAYS_EVERY_MS = 10 * 60_000;
+const STRAYS_BATCH = 20;
 
 const NOT_IN_ASANA = 'This task is not in Asana: it was made in CoreTask before sending was on.';
 const UNCERTAIN =
@@ -99,6 +104,8 @@ type MineField =
 @Injectable()
 export class AsanaWriteBackSender {
   private readonly logger = new Logger(AsanaWriteBackSender.name);
+  /** When the last sweep looked for tasks Asana has never had. */
+  private straysAt = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -130,6 +137,8 @@ export class AsanaWriteBackSender {
     // A project taken off the list holds its changes, as switching off does.
     const changes = due.filter((_, index) => inScope[index]);
     if (changes.length === 0) return 0;
+    const adopted = await this.adopt(taskId, changes);
+    if (adopted) changes.push(adopted);
 
     const ids = changes.map((change) => change.id);
     await this.prisma.asanaWriteBackChange.updateMany({
@@ -196,6 +205,15 @@ export class AsanaWriteBackSender {
         updatedAt: { lt: new Date(now - KEEP_SETTLED_MS) },
       },
     });
+    try {
+      await this.queueStrays(now);
+    } catch (error) {
+      // Looked for again next time; the changes already due still go.
+      this.logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'Could not look for tasks Asana has never had',
+      );
+    }
 
     const due = await this.prisma.asanaWriteBackChange.findMany({
       where: {
@@ -208,6 +226,116 @@ export class AsanaWriteBackSender {
       take: SWEEP_BATCH,
     });
     return due.map((row) => row.taskId);
+  }
+
+  /**
+   * Tasks in a sending project that Asana has never had, made here before
+   * sending was on or while their project was left out, each get a create of
+   * their own: every task there ends up in Asana too, whether or not anyone
+   * edits it again. A subtask waits until its parent is in Asana; a task
+   * whose earlier create failed (Asana may have it) or was put aside is left
+   * to a person. At most every few minutes, a few at a time.
+   */
+  private async queueStrays(now: number): Promise<number> {
+    if (now - this.straysAt < STRAYS_EVERY_MS) return 0;
+    this.straysAt = now;
+
+    const settings = await this.prisma.asanaWriteBack.findMany({
+      where: { enabled: true },
+      select: { workspaceId: true },
+    });
+    let queued = 0;
+    for (const { workspaceId } of settings) {
+      const rows = await this.prisma.$queryRaw<{ id: string; projectId: string }[]>`
+        SELECT t.id, t."projectId"
+        FROM tasks t
+        WHERE t."workspaceId" = ${workspaceId}::uuid
+          AND t."archivedAt" IS NULL
+          AND t."parentTicketId" IS NULL
+          AND t."projectId" IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM external_refs p
+            WHERE p."workspaceId" = t."workspaceId" AND p.source = 'ASANA'
+              AND p."entityType" = 'project' AND p."entityId" = t."projectId")
+          AND NOT EXISTS (
+            SELECT 1 FROM external_refs r
+            WHERE r."workspaceId" = t."workspaceId" AND r.source = 'ASANA'
+              AND r."entityType" = 'task' AND r."entityId" = t.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM asana_write_backs w
+            WHERE w."taskId" = t.id AND w.kind = 'CREATE_TASK'
+              AND (w.status <> 'SKIPPED' OR w."createdAt" > now() - interval '1 day'))
+          AND (t."parentTaskId" IS NULL OR EXISTS (
+            SELECT 1 FROM external_refs pr
+            WHERE pr."workspaceId" = t."workspaceId" AND pr.source = 'ASANA'
+              AND pr."entityType" = 'task' AND pr."entityId" = t."parentTaskId"))
+        ORDER BY t."createdAt"
+        LIMIT ${STRAYS_BATCH}`;
+      for (const row of rows) {
+        if (!(await this.ledger.covers(workspaceId, row.projectId))) continue;
+        await this.prisma.asanaWriteBackChange.create({
+          data: {
+            workspaceId,
+            projectId: row.projectId,
+            taskId: row.id,
+            kind: AsanaWriteBackKind.CREATE_TASK,
+            eventId: randomUUID(),
+            // Due in this sweep, which reads what is due as of when it began.
+            nextAttemptAt: new Date(now),
+          },
+        });
+        queued += 1;
+      }
+      if (rows.length > 0) this.ledger.forget(workspaceId);
+    }
+    if (queued > 0) this.logger.log({ queued }, 'Queued tasks Asana has never had');
+    return queued;
+  }
+
+  /**
+   * A create to go with the changes of a task Asana has never had, made here
+   * before sending was on: it is made in Asana now, as it is, and what
+   * changed since is in it already. A create of its own, so a failure is kept
+   * and seen, and live sync, reading the new task back, waits for it rather
+   * than bringing it across a second time. Not for a task that has had a
+   * create, whatever became of it (a failed one may have reached Asana),
+   * unless that one was skipped: its parent or project was not in Asana then.
+   */
+  private async adopt(
+    taskId: string,
+    changes: readonly AsanaWriteBackChange[],
+  ): Promise<AsanaWriteBackChange | null> {
+    const first = changes[0];
+    const settled = changes.some(
+      (change) =>
+        change.kind === AsanaWriteBackKind.CREATE_TASK ||
+        change.kind === AsanaWriteBackKind.ARCHIVE_TASK,
+    );
+    if (!first || settled) return null;
+    if (await this.gidOf(first.workspaceId, 'task', taskId)) return null;
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { archivedAt: true, parentTicketId: true },
+    });
+    if (!task || task.archivedAt || task.parentTicketId) return null;
+    const earlier = await this.prisma.asanaWriteBackChange.findFirst({
+      where: {
+        taskId,
+        kind: AsanaWriteBackKind.CREATE_TASK,
+        status: { not: AsanaWriteBackStatus.SKIPPED },
+      },
+      select: { id: true },
+    });
+    if (earlier) return null;
+    return this.prisma.asanaWriteBackChange.create({
+      data: {
+        workspaceId: first.workspaceId,
+        projectId: first.projectId,
+        taskId,
+        kind: AsanaWriteBackKind.CREATE_TASK,
+        eventId: randomUUID(),
+      },
+    });
   }
 
   private async sendChanges(

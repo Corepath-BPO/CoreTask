@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { API_PREFIX, AutomationTrigger, WorkspaceRole } from '@coretask/contracts';
 import { getQueueToken } from '@nestjs/bullmq';
 import {
@@ -687,6 +689,136 @@ describe('Asana write-back (e2e)', () => {
         conflict: 0,
         skipped: 0,
       });
+    });
+  });
+
+  describe('tasks Asana has never had', () => {
+    /** A task made here while nothing was sent: no change was recorded for it. */
+    const madeBeforeSending = async (scope: Scope, body: object) => {
+      const made = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks`, { sectionId: scope.sectionId, ...body })
+        .expect(201);
+      await automation.drain(true);
+      return made.body.data.id as string;
+    };
+
+    const renamed = async (
+      scope: Scope,
+      capture: AsanaWriteBackCapture,
+      taskId: string,
+      title: string,
+    ) => {
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}`, { title })
+        .expect(200);
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_UPDATED))[0]!);
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+    };
+
+    it('makes one in Asana the next time it changes here, as it is now', async () => {
+      const scope = await setupScope();
+      await importedTask(scope);
+      const taskId = await madeBeforeSending(scope, { title: 'Made before sending' });
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer } = worker();
+
+      await renamed(scope, capture, taskId, 'Made before sending, renamed');
+      await sender.send(taskId);
+
+      expect(writer.createTask).toHaveBeenCalledTimes(1);
+      expect(writer.createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Made before sending, renamed',
+          memberships: [{ project: 'p-1', section: 's-1' }],
+        }),
+        expect.any(String),
+      );
+      // The rename is in what was made: nothing to update after.
+      expect(writer.updateTask).not.toHaveBeenCalled();
+      expect((await changesOf(taskId)).map((change) => [change.kind, change.status])).toEqual([
+        [AsanaWriteBackKind.UPDATE_TASK, AsanaWriteBackStatus.SENT],
+        [AsanaWriteBackKind.CREATE_TASK, AsanaWriteBackStatus.SENT],
+      ]);
+      const newRef = await context.prisma.externalRef.findFirst({
+        where: { workspaceId: scope.workspaceId, entityType: 'task', externalId: 't-new' },
+      });
+      expect(newRef?.entityId).toBe(taskId);
+    });
+
+    it('does not make one again whose earlier create may have reached Asana', async () => {
+      const scope = await setupScope();
+      const taskId = await madeBeforeSending(scope, { title: 'Sent once already' });
+      await switchOn(scope).expect(200);
+      await context.prisma.asanaWriteBackChange.create({
+        data: {
+          workspaceId: scope.workspaceId,
+          projectId: scope.projectId,
+          taskId,
+          kind: AsanaWriteBackKind.CREATE_TASK,
+          eventId: randomUUID(),
+          status: AsanaWriteBackStatus.FAILED,
+          reason: 'Asana may or may not have it.',
+        },
+      });
+      const { capture, sender, writer } = worker();
+
+      await renamed(scope, capture, taskId, 'Renamed after');
+      await sender.send(taskId);
+
+      expect(writer.createTask).not.toHaveBeenCalled();
+      const update = (await changesOf(taskId)).find(
+        (change) => change.kind === AsanaWriteBackKind.UPDATE_TASK,
+      );
+      expect(update).toMatchObject({ status: AsanaWriteBackStatus.SKIPPED });
+    });
+
+    it('is found by the sweep and queued, a subtask once its parent is in Asana', async () => {
+      const scope = await setupScope();
+      const parentId = await madeBeforeSending(scope, { title: 'Stray parent' });
+      const subtaskId = await madeBeforeSending(scope, {
+        title: 'Stray subtask',
+        parentTaskId: parentId,
+      });
+      const archivedId = await madeBeforeSending(scope, { title: 'Archived stray' });
+      await as(scope.owner)
+        .delete(`/workspaces/${scope.workspaceId}/tasks/${archivedId}`)
+        .expect(200);
+      const elsewhere = await as(scope.owner)
+        .post(`/workspaces/${scope.workspaceId}/tasks`, {
+          title: 'In a project not sending',
+          projectId: scope.otherProjectId,
+        })
+        .expect(201);
+      const elsewhereId = elsewhere.body.data.id as string;
+      await automation.drain(true);
+      await switchOn(scope).expect(200);
+
+      const first = worker();
+      expect(await first.sender.sweep()).toEqual([parentId]);
+      expect(await changesOf(parentId)).toMatchObject([
+        { kind: AsanaWriteBackKind.CREATE_TASK, status: AsanaWriteBackStatus.PENDING },
+      ]);
+      for (const taskId of [subtaskId, archivedId, elsewhereId]) {
+        expect(await changesOf(taskId)).toEqual([]);
+      }
+      // Looked for every few minutes, not on every sweep.
+      expect(await first.sender.sweep()).toEqual([parentId]);
+      expect(await changesOf(parentId)).toHaveLength(1);
+
+      await first.sender.send(parentId);
+      expect(first.writer.createTask).toHaveBeenCalledTimes(1);
+
+      // The next look finds the subtask, its parent in Asana now.
+      const later = worker();
+      expect(await later.sender.sweep()).toEqual([subtaskId]);
+      await later.sender.send(subtaskId);
+      expect(later.writer.createSubtask).toHaveBeenCalledWith(
+        't-new',
+        expect.objectContaining({ name: 'Stray subtask' }),
+        expect.any(String),
+      );
     });
   });
 

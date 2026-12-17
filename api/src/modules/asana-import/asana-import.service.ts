@@ -118,9 +118,10 @@ export class AsanaImportService {
 
   /**
    * Live sync on or off, in the workspace that holds the import and by
-   * someone who may import it. Switching it on asks for a full Sync again
-   * first, so the live checks start from a complete copy; switching it off
-   * forgets where each project's stream had read up to.
+   * someone who may import it. Switching it on catches up first, reading
+   * only what Asana changed since the last import or live sync left off,
+   * never everything again; switching it off forgets where each project's
+   * stream had read up to.
    */
   async setLiveSync(
     workspaceId: string,
@@ -147,6 +148,21 @@ export class AsanaImportService {
     }
 
     if (enabled) {
+      // Catches up from where it last left off, or from the last import:
+      // only what Asana changed since is read, never the whole of it again.
+      const [existing, lastRun] = await Promise.all([
+        this.prisma.asanaLiveSync.findUnique({
+          where: { workspaceId },
+          select: { caughtUpAt: true },
+        }),
+        this.prisma.importRun.findFirst({
+          where: { workspaceId, source: ImportSource.ASANA, finishedAt: { not: null } },
+          orderBy: { finishedAt: 'desc' },
+          select: { startedAt: true, finishedAt: true },
+        }),
+      ]);
+      const catchUpFrom =
+        existing?.caughtUpAt ?? lastRun?.startedAt ?? lastRun?.finishedAt ?? new Date();
       await this.prisma.asanaLiveSync.upsert({
         where: { workspaceId },
         create: {
@@ -154,13 +170,14 @@ export class AsanaImportService {
           enabled: true,
           enabledById: userId,
           enabledAt: new Date(),
-          needsFullSync: true,
+          catchUpFrom,
         },
         update: {
           enabled: true,
           enabledById: userId,
           enabledAt: new Date(),
-          needsFullSync: true,
+          needsFullSync: false,
+          catchUpFrom,
           lastError: null,
         },
       });
@@ -190,6 +207,8 @@ export class AsanaImportService {
         enabledBy: null,
         enabledAt: null,
         fullSyncPending: false,
+        catchUpPending: false,
+        lastCatchUpAt: null,
         lastPolledAt: null,
         lastChangeAt: null,
         changesToday: 0,
@@ -202,6 +221,8 @@ export class AsanaImportService {
       enabledBy: row.enabledBy,
       enabledAt: row.enabledAt?.toISOString() ?? null,
       fullSyncPending: row.needsFullSync,
+      catchUpPending: row.catchUpFrom !== null,
+      lastCatchUpAt: row.lastCatchUpAt?.toISOString() ?? null,
       lastPolledAt: row.lastPolledAt?.toISOString() ?? null,
       lastChangeAt: row.lastChangeAt?.toISOString() ?? null,
       changesToday: row.countedOn?.toISOString().slice(0, 10) === today ? row.changesToday : 0,

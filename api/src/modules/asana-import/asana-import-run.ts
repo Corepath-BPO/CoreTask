@@ -164,6 +164,19 @@ const MAX_VIEW_COLUMNS = 50;
 
 /** How far live sync walks up to a subtask's parent that is not here yet. */
 const MAX_LIVE_DEPTH = 5;
+/**
+ * A catch-up reads from this long before the time it was given. Search is
+ * indexed a little behind Asana's writes, and a task read twice costs only
+ * the read, since one already up to date is skipped.
+ */
+const CATCH_UP_MARGIN_MS = 10 * 60_000;
+/** What a catch-up's search asks of each changed task: enough to tell whether it is ours. */
+const CATCH_UP_SEARCH_FIELDS = 'modified_at,parent,memberships.project';
+/** What a catch-up asks of each task in a project's list, and of each subtask in a parent's. */
+const CATCH_UP_LIST_FIELDS =
+  'modified_at,num_subtasks,parent,memberships.project,memberships.section';
+/** Snapshots read at once when a catch-up compares versions. */
+const CATCH_UP_CHUNK = 2_000;
 /** People per "commented on by" search, to keep the query string short. */
 const SEARCH_PEOPLE_PER_QUERY = 10;
 
@@ -246,6 +259,37 @@ export interface LiveChange {
   taskId: string;
   /** Every project the task shows in: home and linked. */
   projectIds: string[];
+}
+
+/** What a catch-up found in Asana and did here. */
+export interface CatchUpResult {
+  /** Tasks written again, for the caller to announce. */
+  changes: LiveChange[];
+  /** Tasks Asana changed, added, moved or dropped since, read again. */
+  read: number;
+  /** Projects some of whose tasks were put back in Asana's order. */
+  reorderedProjectIds: string[];
+}
+
+/** A task here in one project, as a catch-up compares it with Asana's list. */
+interface PlacedHere {
+  gid: string;
+  taskId: string;
+  /** Its home here is this project; otherwise it is linked in. */
+  home: boolean;
+  parentTaskId: string | null;
+  sectionId: string | null;
+  position: number;
+  archived: boolean;
+}
+
+/** A subtask here, as a catch-up compares it with its parent's list in Asana. */
+interface ChildHere {
+  gid: string;
+  taskId: string;
+  archived: boolean;
+  /** Its own subtasks here that Asana has not been seen to delete. */
+  children: number;
 }
 
 /** A task already in CoreTask, waiting for its comments and files. */
@@ -2967,6 +3011,528 @@ export class AsanaImportRun {
     if (projectId) await this.importSections({ gid: projectGid } as AsanaProject, projectId);
   }
 
+  // -------------------------------------------------------------------------
+  // Catching up
+  // -------------------------------------------------------------------------
+
+  /**
+   * What Asana changed since `since`, read without the event streams: when a
+   * stream lapsed (the worker was off for a day), when live sync is switched
+   * on, and nightly, for anything Asana's at-most-once events dropped. Only
+   * what changed is read, never the whole organisation again:
+   *
+   * 1. Search, by `modified_at`, finds the tasks and subtasks changed or made
+   *    since. One already here at that version is skipped.
+   * 2. Each followed project's list finds what `modified_at` does not show (a
+   *    task added to or taken out of a project, or moved to another section,
+   *    which Asana does not count as modifying it) and what search cannot
+   *    show: a deleted task.
+   * 3. Those tasks are read again and written as live sync writes one, with
+   *    their comments and files. One Asana answers 404 for is archived, as a
+   *    full run archives it, and a top-level task it answers 403 for, gone
+   *    from its home project's list, is archived as hidden.
+   * 4. A task whose count of subtasks in Asana is not the count here has its
+   *    subtasks listed, at every level the counts differ: that finds a
+   *    subtask deleted, or moved under another parent.
+   * 5. A section whose tasks are in another order here than in Asana's list
+   *    is put back in Asana's order, except a task whose move made here is
+   *    still on its way there.
+   */
+  async catchUp(since: Date): Promise<CatchUpResult> {
+    this.refreshedFields.clear();
+    // Write-back makes refs as it sends; a catch-up compares against all of them.
+    await this.loadRefs();
+    const gidOf = this.taskGids();
+    const result: CatchUpResult = { changes: [], read: 0, reorderedProjectIds: [] };
+
+    const searched = await this.searchModifiedSince(new Date(since.getTime() - CATCH_UP_MARGIN_MS));
+    const lists = await this.listFollowedProjects();
+    const kept = await this.keptModifiedAt([
+      ...searched.map((task) => task.gid),
+      ...[...lists.values()].flat().map((task) => task.gid),
+    ]);
+    const changed = (task: AsanaTask) => this.newerThanKept(task, kept);
+
+    const due = new Set<string>();
+    for (const task of searched) {
+      // Not here, and in no project that came across: not ours to bring.
+      const ours = this.ref('task', task.gid) || task.parent || this.inFollowedProject(task);
+      if (ours && changed(task)) due.add(task.gid);
+    }
+
+    const unlisted: PlacedHere[] = [];
+    for (const [projectGid, tasks] of lists) {
+      const projectId = this.ref('project', projectGid);
+      if (!projectId) continue;
+      const here = await this.placedIn(projectId, gidOf);
+      const byGid = new Map(here.map((row) => [row.gid, row]));
+      const listed = new Set(tasks.map((task) => task.gid));
+
+      for (const task of tasks) {
+        if (!this.ref('task', task.gid) || changed(task)) {
+          due.add(task.gid);
+          continue;
+        }
+        // A subtask listed in a project lives under its parent here.
+        if (task.parent) continue;
+        const row = byGid.get(task.gid);
+        if (!row) {
+          due.add(task.gid);
+          continue;
+        }
+        if (row.archived) continue;
+        const section = task.memberships?.find((m) => m.project?.gid === projectGid)?.section;
+        const sectionId = section ? this.ref('section', section.gid) : null;
+        if (sectionId === undefined || sectionId !== row.sectionId) due.add(task.gid);
+      }
+      for (const row of here) if (!listed.has(row.gid)) unlisted.push(row);
+    }
+
+    result.changes.push(...(await this.settleUnlisted(unlisted, due)));
+    result.read += due.size;
+    result.changes.push(...(await this.syncTasks([...due], due)));
+
+    // Subtasks: a parent whose count differs has its subtasks listed.
+    const topLevel = [...lists.values()].flat().filter((task) => !task.parent);
+    const counts = await this.childCounts(
+      topLevel.map((task) => this.ref('task', task.gid)).filter((id): id is string => !!id),
+    );
+    let parents = uniqueBy(
+      topLevel.filter((task) => {
+        const taskId = this.ref('task', task.gid);
+        return taskId !== undefined && (task.num_subtasks ?? 0) !== (counts.get(taskId) ?? 0);
+      }),
+    );
+    for (let depth = 0; parents.length > 0 && depth <= MAX_LIVE_DEPTH; depth += 1) {
+      const level = await this.catchUpChildren(parents, gidOf);
+      result.read += level.due.size;
+      result.changes.push(...level.changes);
+      result.changes.push(...(await this.syncTasks([...level.due], level.due)));
+      parents = level.next;
+    }
+
+    for (const [projectGid, tasks] of lists) {
+      if (await this.reorderLike(projectGid, tasks, gidOf)) {
+        result.reorderedProjectIds.push(this.ref('project', projectGid) as string);
+      }
+    }
+    this.counter('catchUp').done += result.read;
+    return result;
+  }
+
+  /**
+   * The workspace's people, teams and portfolios, which Asana sends no events
+   * for. A catch-up looks at them, as a full run does: a person who joined
+   * Asana, a new team, a portfolio shared since. Then whoever the projects'
+   * rules give work to joins them, as at the end of a full run.
+   */
+  async syncWorkspaceExtras(): Promise<void> {
+    for (const [kind, step] of [
+      ['people', () => this.importPeople()],
+      ['teams', () => this.importTeams()],
+      ['portfolios', () => this.importPortfolios()],
+      ['access', () => this.grantAssigneesAccess()],
+    ] as const) {
+      try {
+        await step();
+      } catch (error) {
+        this.fail(kind, null, error);
+      }
+    }
+  }
+
+  /** Task ids here to Asana gids, for the tasks that came from Asana and are still there. */
+  private taskGids(): Map<string, string> {
+    const gids = new Map<string, string>();
+    for (const [key, id] of this.refs) {
+      if (key.startsWith('task:') && !this.sourceDeleted.has(key)) {
+        gids.set(id, key.slice('task:'.length));
+      }
+    }
+    return gids;
+  }
+
+  /**
+   * Every task and subtask Asana changed or made since `from`, oldest change
+   * first. Search has no page token: each page starts just before the last
+   * one's time, and the overlap is dropped by gid. Without search (a plan
+   * that has none), the project lists alone find what changed at the top
+   * level.
+   */
+  private async searchModifiedSince(from: Date): Promise<AsanaTask[]> {
+    const found = new Map<string, AsanaTask>();
+    let after = from.toISOString();
+    try {
+      for (let page = 0; page < MAX_SEARCH_PAGES; page += 1) {
+        const rows = await this.asana.get<AsanaTask[]>(
+          `/workspaces/${this.asanaWorkspaceGid}/tasks/search`,
+          {
+            'modified_at.after': after,
+            sort_by: 'modified_at',
+            sort_ascending: true,
+            limit: SEARCH_PAGE_SIZE,
+            opt_fields: CATCH_UP_SEARCH_FIELDS,
+          },
+        );
+        const before = found.size;
+        for (const row of rows) found.set(row.gid, row);
+        const last = instant(rows.at(-1)?.modified_at);
+        if (rows.length < SEARCH_PAGE_SIZE || found.size === before || !last) break;
+        after = new Date(last.getTime() - 1).toISOString();
+      }
+    } catch (error) {
+      if (!searchRefused(error)) throw error;
+      this.deps.logger.warn(
+        { workspaceId: this.workspaceId, err: readableError(error) },
+        'Asana search unavailable; catching up from the project lists alone',
+      );
+      this.counter('catchUpSearch').skipped = 1;
+    }
+    return [...found.values()];
+  }
+
+  /**
+   * Each followed project's tasks as Asana lists them now. A project Asana
+   * no longer shows this token is left out, and its tasks with it, as a full
+   * run leaves a project it could not list. Any other failure ends the
+   * catch-up, which is kept due and tried again: a project left unread would
+   * have its deletions and moves missed.
+   */
+  private async listFollowedProjects(): Promise<Map<string, AsanaTask[]>> {
+    const lists = new Map<string, AsanaTask[]>();
+    await pool([...this.projectGids], this.deps.concurrency, async (projectGid) => {
+      try {
+        lists.set(
+          projectGid,
+          await this.asana.list<AsanaTask>('/tasks', {
+            project: projectGid,
+            opt_fields: CATCH_UP_LIST_FIELDS,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof AsanaApiError && (error.status === 403 || error.status === 404)) {
+          return;
+        }
+        throw error;
+      }
+    });
+    return lists;
+  }
+
+  /** Asana's `modified_at` as each task's ref last kept it, by gid. */
+  private async keptModifiedAt(gids: readonly string[]): Promise<Map<string, string>> {
+    const known = [...new Set(gids)].filter((gid) => this.ref('task', gid));
+    const kept = new Map<string, string>();
+    for (let index = 0; index < known.length; index += CATCH_UP_CHUNK) {
+      const records = await this.keptRecords(['task'], known.slice(index, index + CATCH_UP_CHUNK));
+      for (const [key, snapshot] of records) {
+        const modified = (snapshot as Partial<AsanaTask> | null)?.modified_at;
+        if (modified) kept.set(key.slice('task:'.length), modified);
+      }
+    }
+    return kept;
+  }
+
+  /** Whether Asana's copy is newer than the one here; not known, it is read. */
+  private newerThanKept(task: AsanaTask, kept: ReadonlyMap<string, string>): boolean {
+    if (!this.ref('task', task.gid)) return true;
+    const have = instant(kept.get(task.gid));
+    const now = instant(task.modified_at);
+    return !have || !now || have < now;
+  }
+
+  private inFollowedProject(task: AsanaTask): boolean {
+    return (task.memberships ?? []).some(
+      (membership) => membership.project && this.projectGids.has(membership.project.gid),
+    );
+  }
+
+  /**
+   * The tasks from Asana in one project here: its top-level tasks, and the
+   * tasks linked into it, each in its place in this project. Archived ones
+   * too, so a task a person archived is not taken for one missing.
+   */
+  private async placedIn(projectId: string, gidOf: Map<string, string>): Promise<PlacedHere[]> {
+    const [homed, links] = await Promise.all([
+      this.prisma.task.findMany({
+        where: { workspaceId: this.workspaceId, projectId, parentTaskId: null },
+        select: { id: true, sectionId: true, position: true, archivedAt: true },
+      }),
+      this.prisma.taskProject.findMany({
+        where: { projectId },
+        select: { taskId: true, sectionId: true, position: true },
+      }),
+    ]);
+    const linked = await this.prisma.task.findMany({
+      where: { id: { in: links.map((link) => link.taskId) }, workspaceId: this.workspaceId },
+      select: { id: true, parentTaskId: true, archivedAt: true },
+    });
+    const linkedTasks = new Map(linked.map((task) => [task.id, task]));
+
+    const rows: PlacedHere[] = [];
+    for (const task of homed) {
+      const gid = gidOf.get(task.id);
+      if (!gid) continue;
+      rows.push({
+        gid,
+        taskId: task.id,
+        home: true,
+        parentTaskId: null,
+        sectionId: task.sectionId,
+        position: task.position,
+        archived: task.archivedAt !== null && task.archivedAt !== undefined,
+      });
+    }
+    for (const link of links) {
+      const gid = gidOf.get(link.taskId);
+      const task = linkedTasks.get(link.taskId);
+      if (!gid || !task) continue;
+      rows.push({
+        gid,
+        taskId: link.taskId,
+        home: false,
+        parentTaskId: task.parentTaskId,
+        sectionId: link.sectionId,
+        position: link.position,
+        archived: task.archivedAt !== null && task.archivedAt !== undefined,
+      });
+    }
+    return rows;
+  }
+
+  /**
+   * Tasks here that a list from Asana no longer has, each asked about by its
+   * gid. Still there (moved elsewhere): read again, unless a person archived
+   * it here, which stands. Deleted (404): archived, or, archived here
+   * already, only marked deleted in Asana, so it is not asked about again.
+   * Hidden from this token (403): a top-level task gone from its home
+   * project's list is archived as hidden, as a full run archives it; a
+   * subtask or a link is left, since its parent or its home settles it.
+   */
+  private async settleUnlisted(
+    rows: readonly PlacedHere[],
+    due: Set<string>,
+  ): Promise<LiveChange[]> {
+    const changes: LiveChange[] = [];
+    await pool(uniqueBy(rows), this.deps.concurrency, async (row) => {
+      if (due.has(row.gid)) return;
+      try {
+        await this.asana.get(`/tasks/${row.gid}`, { opt_fields: 'gid' });
+        if (!row.archived) due.add(row.gid);
+        return;
+      } catch (error) {
+        const status = error instanceof AsanaApiError ? error.status : null;
+        try {
+          if (status === 404) {
+            if (row.archived) await this.markGone(row.taskId);
+            else {
+              const change = await this.archiveIfHere(row.gid);
+              if (change) changes.push(change);
+            }
+          } else if (status === 403) {
+            if (!row.archived && row.home && !row.parentTaskId) {
+              const task = await this.prisma.task.findUnique({
+                where: { id: row.taskId },
+                select: { id: true, title: true, projectId: true },
+              });
+              if (task) {
+                this.counter('hidden').done += await this.archiveGone(task, 'hidden');
+                changes.push({
+                  taskId: task.id,
+                  projectIds: task.projectId ? [task.projectId] : [],
+                });
+              }
+            }
+          } else {
+            this.fail('catch_up', { gid: row.gid }, error);
+          }
+        } catch (writeError) {
+          this.fail('catch_up', { gid: row.gid }, writeError);
+        }
+      }
+    });
+    return changes;
+  }
+
+  /** A task already archived here that Asana deleted since: its ref says so, quietly. */
+  private async markGone(taskId: string): Promise<void> {
+    const { count } = await this.prisma.externalRef.updateMany({
+      where: {
+        workspaceId: this.workspaceId,
+        source: ImportSource.ASANA,
+        entityType: 'task',
+        entityId: taskId,
+        sourceDeletedAt: null,
+      },
+      data: { sourceDeletedAt: new Date() },
+    });
+    if (count === 0) return;
+    for (const [key, id] of this.refs) {
+      if (id === taskId && key.startsWith('task:')) this.sourceDeleted.add(key);
+    }
+  }
+
+  /**
+   * How many subtasks each task has here that came from Asana and that Asana
+   * has not been seen to delete: the count Asana's `num_subtasks` is
+   * compared with. A subtask a person archived here still counts, since
+   * Asana still has it.
+   */
+  private async childCounts(taskIds: readonly string[]): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (taskIds.length === 0) return counts;
+    const gidOf = this.taskGids();
+    for (let index = 0; index < taskIds.length; index += CATCH_UP_CHUNK) {
+      const children = await this.prisma.task.findMany({
+        where: {
+          workspaceId: this.workspaceId,
+          parentTaskId: { in: taskIds.slice(index, index + CATCH_UP_CHUNK) },
+        },
+        select: { id: true, parentTaskId: true },
+      });
+      for (const child of children) {
+        if (!child.parentTaskId || !gidOf.has(child.id)) continue;
+        counts.set(child.parentTaskId, (counts.get(child.parentTaskId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * One level of subtasks under parents whose counts differ: each parent's
+   * subtasks as Asana lists them, against its subtasks here. A subtask new or
+   * changed is due; one here that Asana's list no longer has is settled as a
+   * top-level task is. The subtasks whose own counts differ are the next
+   * level's parents.
+   */
+  private async catchUpChildren(
+    parents: readonly AsanaTask[],
+    gidOf: Map<string, string>,
+  ): Promise<{ due: Set<string>; changes: LiveChange[]; next: AsanaTask[] }> {
+    const listed = new Map<string, AsanaTask[]>();
+    await pool([...parents], this.deps.concurrency, async (parent) => {
+      try {
+        listed.set(
+          parent.gid,
+          await this.asana.list<AsanaTask>(`/tasks/${parent.gid}/subtasks`, {
+            opt_fields: CATCH_UP_LIST_FIELDS,
+          }),
+        );
+      } catch (error) {
+        // Gone or hidden since it was listed: its own read settles it.
+        if (error instanceof AsanaApiError && (error.status === 403 || error.status === 404)) {
+          return;
+        }
+        this.fail('subtasks', { gid: parent.gid }, error);
+      }
+    });
+
+    const parentIds = [...listed.keys()]
+      .map((gid) => this.ref('task', gid))
+      .filter((id): id is string => !!id);
+    const hereChildren = await this.prisma.task.findMany({
+      where: { workspaceId: this.workspaceId, parentTaskId: { in: parentIds } },
+      select: { id: true, parentTaskId: true, archivedAt: true },
+    });
+    const grandchildren = await this.childCounts(hereChildren.map((child) => child.id));
+    const byParent = new Map<string, ChildHere[]>();
+    for (const child of hereChildren) {
+      const gid = gidOf.get(child.id);
+      if (!gid || !child.parentTaskId) continue;
+      byParent.set(child.parentTaskId, [
+        ...(byParent.get(child.parentTaskId) ?? []),
+        {
+          gid,
+          taskId: child.id,
+          archived: child.archivedAt !== null && child.archivedAt !== undefined,
+          children: grandchildren.get(child.id) ?? 0,
+        },
+      ]);
+    }
+    const kept = await this.keptModifiedAt([...listed.values()].flat().map((task) => task.gid));
+
+    const due = new Set<string>();
+    const next: AsanaTask[] = [];
+    const unlisted: PlacedHere[] = [];
+    for (const [parentGid, children] of listed) {
+      const parentId = this.ref('task', parentGid);
+      const here = parentId ? (byParent.get(parentId) ?? []) : [];
+      const hereByGid = new Map(here.map((child) => [child.gid, child]));
+      const inAsana = new Set(children.map((child) => child.gid));
+      for (const child of children) {
+        const mine = hereByGid.get(child.gid);
+        if (!mine || this.newerThanKept(child, kept)) due.add(child.gid);
+        if ((child.num_subtasks ?? 0) !== (mine?.children ?? 0)) next.push(child);
+      }
+      for (const child of here) {
+        if (inAsana.has(child.gid)) continue;
+        unlisted.push({
+          gid: child.gid,
+          taskId: child.taskId,
+          home: false,
+          parentTaskId: parentId ?? null,
+          sectionId: null,
+          position: 0,
+          archived: child.archived,
+        });
+      }
+    }
+    const changes = await this.settleUnlisted(unlisted, due);
+    return { due, changes, next: uniqueBy(next) };
+  }
+
+  /**
+   * Puts a project's tasks from Asana back in Asana's order, a section at a
+   * time, where the order here differs: each goes where a full run would put
+   * it. Tasks made here keep their places. Returns whether any moved.
+   */
+  private async reorderLike(
+    projectGid: string,
+    tasks: readonly AsanaTask[],
+    gidOf: Map<string, string>,
+  ): Promise<boolean> {
+    const projectId = this.ref('project', projectGid);
+    if (!projectId) return false;
+    const here = new Map(
+      (await this.placedIn(projectId, gidOf)).map((row) => [row.gid, row] as const),
+    );
+
+    const sections = new Map<string | null, { row: PlacedHere; position: number }[]>();
+    tasks.forEach((task, index) => {
+      const row = here.get(task.gid);
+      if (!row || row.archived || row.parentTaskId || task.parent) return;
+      const entries = sections.get(row.sectionId) ?? [];
+      entries.push({ row, position: (index + 1) * POSITION_STEP });
+      sections.set(row.sectionId, entries);
+    });
+
+    let moved = false;
+    for (const entries of sections.values()) {
+      const asanas = entries.map((entry) => entry.row.taskId);
+      const ours = [...entries]
+        .sort((a, b) => a.row.position - b.row.position)
+        .map((entry) => entry.row.taskId);
+      if (asanas.every((taskId, index) => taskId === ours[index])) continue;
+
+      for (const { row, position } of entries) {
+        if (row.position === position) continue;
+        const held = await this.deps.writeBack?.heldColumns(this.workspaceId, row.taskId);
+        if (held?.has('position')) continue;
+        if (row.home) {
+          await this.prisma.task.update({ where: { id: row.taskId }, data: { position } });
+        } else {
+          await this.prisma.taskProject.update({
+            where: { taskId_projectId: { taskId: row.taskId, projectId } },
+            data: { position },
+          });
+        }
+        this.counter('reordered').done += 1;
+        moved = true;
+      }
+    }
+    return moved;
+  }
+
   /**
    * The workspace's fields, tags and projects, each compared with the record
    * its ref kept. Asana has no event stream for these, so live sync asks
@@ -2974,8 +3540,8 @@ export class AsanaImportRun {
    * comes across with its tasks; `openStream` opens its event stream first,
    * so whatever is done to it meanwhile is read on the next tick.
    *
-   * A project-local field the workspace's list leaves out, and a new team,
-   * wait for the next full run.
+   * A new team waits for the nightly catch-up; a project-local field the
+   * workspace's list leaves out, for a full Sync again.
    */
   async syncDefinitions(
     openStream: (projectGid: string) => Promise<void>,
@@ -3217,8 +3783,8 @@ export class AsanaImportRun {
       if (!(error instanceof AsanaApiError)) throw error;
       // Deleted in Asana: archived here, as Sync again does.
       if (error.status === 404) return this.archiveIfHere(gid);
-      // Moved where the token cannot see: left as it is until the next full
-      // run, which archives it if its project no longer lists it.
+      // Moved where the token cannot see: left as it is until the next
+      // catch-up, which archives it if its project no longer lists it.
       if (error.status === 403) return null;
       throw error;
     }
@@ -3289,7 +3855,8 @@ export class AsanaImportRun {
       ) ?? memberships[0];
     if (!membership?.project) {
       // In no project that came across. One already here keeps its place; a
-      // new one waits for the next full run, which brings its project too.
+      // new one comes with its project, which the definitions round brings
+      // across with all its tasks.
       if (!existing || existing.parentTaskId) return null;
       return {
         projectId: existing.projectId,
@@ -3325,8 +3892,8 @@ export class AsanaImportRun {
    * Where Asana has a task in its section, as a position here: between the
    * nearest tasks either side of it in Asana's list that are in the same
    * place here. Asana puts a task made or moved into a section at the top,
-   * and only a full run puts the rest in Asana's order, so "last" would leave
-   * it at the bottom until then. Null when Asana's list cannot be read, or
+   * and only a catch-up puts the rest in Asana's order, so "last" would
+   * leave it at the bottom until then. Null when Asana's list cannot be read, or
    * nothing beside it is here in the same order, and it goes last.
    */
   private async positionInSection(
@@ -3696,6 +4263,16 @@ function isNotFound(error: unknown): boolean {
 
 function escapeText(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+/** Each record once, by gid, in the order first met. */
+function uniqueBy<T extends { gid: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (seen.has(item.gid)) return false;
+    seen.add(item.gid);
+    return true;
+  });
 }
 
 /** Whether Asana's `modified_at` a is before b. Either one missing: not known to be. */

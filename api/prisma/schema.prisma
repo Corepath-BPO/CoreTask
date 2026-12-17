@@ -3384,18 +3384,29 @@ model ExternalRef {
 ///
 /// While on, the worker reads each imported project's Asana event stream every
 /// 30 seconds and re-reads the tasks those events name, so a change made in
-/// Asana shows here within a minute or two. Asana is only read. A full Sync
-/// again runs when live sync is switched on, every night, and whenever a
-/// stream has lapsed, since Asana's events can drop one now and then.
+/// Asana shows here within a minute or two. Asana is only read. Nothing is
+/// read again from the start: when live sync is switched on, every night, and
+/// whenever a stream has lapsed, a catch-up reads only what Asana changed
+/// since the time it starts from, since Asana's events can drop one now and
+/// then.
 model AsanaLiveSync {
   workspaceId   String    @id @db.Uuid
   enabled       Boolean   @default(false)
   /// Who switched it on: the actor for anything it has to credit to someone.
   enabledById   String?   @db.Uuid
   enabledAt     DateTime?
-  /// The next tick starts a full Sync again first: just switched on, a stream
-  /// lapsed, or it is night.
+  /// The next tick starts a full Sync again first. Nothing sets it any more;
+  /// kept so a row an earlier release flagged is still honoured.
   needsFullSync Boolean   @default(false)
+  /// The next tick catches up first, reading what Asana changed since this
+  /// time: just switched on, a stream lapsed, or it is night.
+  catchUpFrom   DateTime?
+  /// Every followed project's events have been read up to this time: the
+  /// start of the last tick that read them all without a lapse. A lapse
+  /// catches up from here.
+  caughtUpAt    DateTime?
+  /// When the last catch-up finished.
+  lastCatchUpAt DateTime?
   lastPolledAt  DateTime?
   /// When the last change from Asana was applied.
   lastChangeAt  DateTime?

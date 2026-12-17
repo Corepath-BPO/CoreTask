@@ -73,7 +73,7 @@ a member of; CoreTask gives a project's work only to its members and the
 workspace's owner. So whoever Asana gives work to in a project joins it as an
 editor: the assignee of any of its tasks (on live sync too, as the task comes
 across), and anyone the project's active rules assign or hand a checklist
-subtask to, once a full run ends.
+subtask to, once a full run or a live sync catch-up ends.
 
 ### How it looks here
 
@@ -124,7 +124,8 @@ token lost the project rather than the task left it, and its tasks stay. A task
 moved to a project that did not come across is still there (200) and stays. A
 subtask is settled by its parent, since Asana answers 403 for a deleted task's
 subtasks. The tasks of a project whose list Asana refused that run are not
-asked about. Live sync leaves a task it cannot read for the next full run.
+asked about. Live sync leaves a task it cannot read for its next catch-up
+(below), which settles it the same way.
 Each archived task gets an activity entry saying which it was, and its mapping
 row records when (`external_refs.sourceDeletedAt`). A task restored from
 Asana's trash, or that Asana shows the sync again, is restored here by the next
@@ -186,9 +187,10 @@ Every `ASANA_LIVE_SYNC_INTERVAL_MS` (30 seconds), the worker:
    the nearest tasks either side of it that came across. It goes last when
    that list cannot be read or nothing beside it is here. A new subtask goes
    last under its top task. A task dragged to another place in the same
-   section keeps its place here until the next full run. A task Asana answers 404 for is
-   archived, as Sync again archives it. A new task in a project that has not
-   come across yet waits for the next full run, which brings the project.
+   section keeps its place here until the next catch-up, which puts the
+   section back in Asana's order. A task Asana answers 404 for is archived, as
+   Sync again archives it. A new task in a project that has not come across
+   yet comes with the project, which step 5 brings across.
    Its stories are read too, one more request, for Asana's record of what
    changed; its comments and files are written again only when the events
    were about those. What Asana took off a task comes off as a full run takes
@@ -215,22 +217,64 @@ Every `ASANA_LIVE_SYNC_INTERVAL_MS` (30 seconds), the worker:
    As with an import, no CoreTask rule fires (Asana's already ran) and nobody
    is notified.
 
-A full Sync again backs it up. Asana's events are at-most-once, and a stream's
-token lapses after 24 hours, so one runs:
+A tag a task names that live sync has not seen yet is read from Asana on the
+spot.
 
-- when live sync is switched on, after every stream has its token, so nothing
-  that changes during the run is missed;
-- whenever a token has lapsed: the worker was off for a day, say;
-- every night, at `ASANA_FULL_SYNC_CRON` in `ASANA_FULL_SYNC_TZ`
-  (3 AM, America/Chicago).
+### Catching up, never syncing everything again
 
-Ticks and runs share the import queue, which does one job at a time, so live
-sync never writes while a full run does; it picks up after.
+Asana's events are at-most-once, and a stream's token lapses after 24 hours.
+What the events missed is made up by a **catch-up**, which reads only what
+Asana changed since a given time, never the whole organisation again
+(`AsanaImportRun.catchUp`). The next tick runs one:
 
-What live sync leaves to the full run: a new team, a project-local field the
-workspace's list leaves out, a field taken off a project, and tasks moved into
-or out of a project that did not come across. A tag a task names that live
-sync has not seen yet is read from Asana on the spot.
+- when live sync is switched on: from where the last import, or the last
+  time live sync was on, left off;
+- whenever a token has lapsed (the worker was off for a day, say): from the
+  last tick that read every stream (`asana_live_syncs.caughtUpAt`);
+- every night, at `ASANA_FULL_SYNC_CRON` in `ASANA_FULL_SYNC_TZ` (3 AM,
+  America/Chicago; the names are kept from when this was a full run): over
+  the last 25 hours.
+
+A catch-up:
+
+1. Searches Asana for the tasks and subtasks modified since then (less ten
+   minutes), oldest first. One whose `modified_at` is the one its mapping
+   row's snapshot kept is skipped. On a plan without search, step 2 alone
+   finds what changed.
+2. Lists each followed project's tasks (`GET /tasks?project=`, a few fields
+   each, a request per hundred tasks). Asana does not count adding a task to
+   a project, taking it out, or moving it to another section as modifying
+   it, and search cannot show a deleted task; the lists show all three. A
+   task new to a project, in another section here, or modified is read.
+3. Asks Asana by gid about each task here that its project no longer lists.
+   Still there (moved elsewhere), it is read; 404, it is archived; 403, a
+   top-level task is archived as hidden. Each as Sync again settles it.
+4. Reads those tasks with the same code as an event does (above), their
+   comments and files included.
+5. Lists the subtasks of each task whose count of subtasks in Asana
+   (`num_subtasks`) is not the count here, and so on down while the counts
+   differ: that finds a subtask added or deleted. Subtasks that did not
+   change are not read.
+6. Puts back in Asana's order a section whose tasks are in another order
+   here, except a task whose move made in CoreTask is still on its way to
+   Asana.
+7. Looks at the workspace's people, teams and portfolios, which Asana sends
+   no events for: a person who joined, a new team, a portfolio shared since.
+   Then whoever the projects' rules give work to joins them, as after a full
+   run.
+
+A catch-up that fails (a project's list could not be read) stays due, and the
+next tick tries it again; until one finishes, Integrations › Asana says it is
+catching up, and after, when it last did. Ticks and full runs share the
+import queue, which does one job at a time, so live sync never writes while
+a full run does.
+
+What a catch-up cannot see: a comment added while events were missed to a
+task nothing else changed on (Asana does not count a comment as modifying
+the task); a subtask deleted two levels down or more, under a subtask whose
+task's own count did not change; a project-local field the workspace's list
+leaves out, and a field taken off a project. **Sync again** still runs the
+whole import for those, by hand only: nothing starts one on its own any more.
 
 ### Webhooks: changes within a second or two
 

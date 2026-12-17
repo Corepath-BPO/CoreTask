@@ -60,14 +60,22 @@ export interface AsanaImportStatus {
 
 /**
  * Live sync from Asana: changes made there come across within a minute or
- * two, read from each project's Asana event stream. Asana is only read.
+ * two, read from each project's Asana event stream. Asana is only read, and
+ * only what changed: nothing is read again from the start.
  */
 export interface AsanaLiveSyncStatus {
   enabled: boolean;
   enabledBy: { id: string; name: string } | null;
   enabledAt: string | null;
-  /** A full Sync again runs before the next live check: just switched on, or a stream lapsed. */
+  /** A full Sync again runs before the next live check. Only an earlier release asked for one. */
   fullSyncPending: boolean;
+  /**
+   * A catch-up runs at the next live check, reading only what Asana changed
+   * since: just switched on, a stream lapsed, or it is night.
+   */
+  catchUpPending: boolean;
+  /** When the last catch-up finished. */
+  lastCatchUpAt: string | null;
   lastPolledAt: string | null;
   /** When the last change from Asana was applied. */
   lastChangeAt: string | null;

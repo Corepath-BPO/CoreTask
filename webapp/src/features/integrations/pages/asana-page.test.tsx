@@ -41,6 +41,8 @@ const liveSyncOff = {
   enabledBy: null,
   enabledAt: null,
   fullSyncPending: false,
+  catchUpPending: false,
+  lastCatchUpAt: null,
   lastPolledAt: null,
   lastChangeAt: null,
   changesToday: 0,
@@ -114,15 +116,16 @@ describe('AsanaPage', () => {
     expect(screen.getByText('Last problem: Fix the boiler: Asana timed out')).toBeInTheDocument();
   });
 
-  it('says a full sync comes first after live sync is switched on', () => {
+  it('says it catches up, rather than syncing from the start, after live sync is switched on', () => {
     status = {
       ...base,
       target,
       isTarget: true,
-      liveSync: { ...liveSyncOff, enabled: true, fullSyncPending: true },
+      liveSync: { ...liveSyncOff, enabled: true, catchUpPending: true },
     };
     render(<AsanaPage />);
-    expect(screen.getByText(/Starting with a full sync/)).toBeInTheDocument();
+    expect(screen.getByText(/Catching up on what changed in Asana/)).toBeInTheDocument();
+    expect(screen.queryByText(/Starting with a full sync/)).not.toBeInTheDocument();
   });
 
   it('leaves live sync out where the import is not', () => {

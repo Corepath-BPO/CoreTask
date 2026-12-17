@@ -47,6 +47,7 @@ Asana shows every change as made by the account `ASANA_ACCESS_TOKEN` belongs to.
 - **Tags and custom fields on their way are held too.** While a task's tags are being sent, the import leaves its tags alone; while a custom field's value is, it leaves that field alone.
 - **A new task goes straight into its section.** Made at the top of the project and moved after, it would pass through the first section, and that section's rules would run on it. If Asana leaves it out of the project, it is added with `addProject`, into that section.
 - **A task made from CoreTask is not imported a second time.** Its ref is written as soon as Asana answers. If the import meets a task of the same name while that send is under way, it waits for the ref.
+- **Every task in a sending project ends up in Asana.** A task made here before sending was on, or while its project was off the list, was never sent. The next time someone changes it, a create goes with the change, and the task is made in Asana as it is now, the change included. The sweep also looks every ten minutes for such tasks nobody has touched since, and queues a create for up to twenty at a time; a subtask waits until its parent is in Asana. A task whose earlier create was **Refused** or dismissed is left for someone to look at, since Asana may have it already: it is never made twice.
 
 ## Conflicts: Asana wins
 
