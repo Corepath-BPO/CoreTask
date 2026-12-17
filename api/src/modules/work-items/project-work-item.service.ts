@@ -33,6 +33,10 @@ import { taskSiblingsIn } from '../tasks/task-projects';
 import { spawnNextOccurrence } from '../tasks/task-recurrence';
 import { planPlacement } from '../../common/utils/position.util';
 import { PrismaService } from '../../database/prisma.service';
+import {
+  AssignmentNotifier,
+  type AssignmentChange,
+} from '../../integrations/notifications/assignment.notifier';
 import { DescriptionMentionNotifier } from '../../integrations/notifications/description-mention.notifier';
 import { FollowerNotifier } from '../../integrations/notifications/follower.notifier';
 import { ProjectActivityNotifier } from '../../integrations/notifications/project-activity.notifier';
@@ -101,6 +105,7 @@ export class ProjectWorkItemService {
     private readonly fieldMetadata: FieldMetadataService,
     private readonly order: WorkItemOrderRepository,
     private readonly projectNotifier: ProjectActivityNotifier,
+    private readonly assignments: AssignmentNotifier,
     @Optional() private readonly asanaWriteBack?: AsanaWriteBackCapture,
   ) {}
 
@@ -344,9 +349,23 @@ export class ProjectWorkItemService {
       ...created.assignees.map((assignee) => assignee.id),
     ]);
     // Members who asked to hear of new work; a subtask is its parent's business.
+    // The assignee hears of it as their assignment instead.
+    const assigneeId = created.assignees[0]?.id ?? null;
     if (!created.parentId) {
-      await this.projectNotifier.itemAdded(this.refOf(created), projectId, userId);
+      await this.projectNotifier.itemAdded(
+        this.refOf(created),
+        projectId,
+        userId,
+        assigneeId ? [assigneeId] : [],
+      );
     }
+    await this.assignments.assigned({
+      ref: this.refOf(created),
+      title: created.title,
+      actorId: userId,
+      assigneeId,
+      previousAssigneeId: null,
+    });
 
     await this.mentions.notify({
       ...this.mentionTarget(created, userId),
@@ -371,12 +390,17 @@ export class ProjectWorkItemService {
     return created;
   }
 
+  /**
+   * `pendingAssignments`, from a bulk edit: a new assignee is added to it
+   * rather than told now, so the edit can tell each person once.
+   */
   async update(
     workspaceId: string,
     projectId: string,
     userId: string,
     workItemId: string,
     payload: UpdateWorkItemPayload,
+    pendingAssignments?: AssignmentChange[],
   ): Promise<ProjectWorkItem> {
     const before = await this.getById(workspaceId, projectId, workItemId);
 
@@ -468,6 +492,15 @@ export class ProjectWorkItemService {
         this.linkOf(updated),
         updated.assignees.map((assignee) => assignee.id),
       );
+      const assignment: AssignmentChange = {
+        ref: this.refOf(updated),
+        title: updated.title,
+        actorId: userId,
+        assigneeId: updated.assignees[0]?.id ?? null,
+        previousAssigneeId: before.assignees[0]?.id ?? null,
+      };
+      if (pendingAssignments) pendingAssignments.push(assignment);
+      else await this.assignments.assigned(assignment);
     }
     const told = await this.followerNotifier.notifyStories(this.refOf(updated), userId, stories);
     if (before.completedAt === null && updated.completedAt !== null) {
@@ -676,15 +709,20 @@ export class ProjectWorkItemService {
 
     const hasRowUpdate = Object.keys(rowUpdate).length > 0;
     const results: ProjectWorkItem[] = [];
+    const given: AssignmentChange[] = [];
 
     for (const item of items) {
       let current = item;
 
       if (hasRowUpdate) {
-        current = await this.update(workspaceId, projectId, userId, item.id, {
-          ...rowUpdate,
-          ...correlation,
-        });
+        current = await this.update(
+          workspaceId,
+          projectId,
+          userId,
+          item.id,
+          { ...rowUpdate, ...correlation },
+          given,
+        );
       }
 
       // Tickets hold no custom-field values, so they are skipped rather than
@@ -713,6 +751,7 @@ export class ProjectWorkItemService {
       results.push(current);
     }
 
+    await this.assignments.assignedMany(given);
     return results;
   }
 
@@ -750,9 +789,11 @@ export class ProjectWorkItemService {
       assigneeIds: payload.toUserId ? [payload.toUserId] : [],
       ...(payload.correlationId ? { correlationId: payload.correlationId } : {}),
     };
+    const given: AssignmentChange[] = [];
     for (const id of batch) {
-      await this.update(workspaceId, projectId, userId, id, change);
+      await this.update(workspaceId, projectId, userId, id, change, given);
     }
+    await this.assignments.assignedMany(given);
     return { replaced: batch.length, remaining: ids.length - batch.length };
   }
 

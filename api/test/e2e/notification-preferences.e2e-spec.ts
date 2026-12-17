@@ -85,7 +85,8 @@ describe('Notification preferences (e2e)', () => {
         text: expect.stringContaining('Open in CoreTask:'),
       }),
     ]);
-    expect(sent[0]?.subject).toContain('Fix the gate');
+    // Who gave the task, then which task.
+    expect(sent[0]?.subject).toBe('Ada Owner assigned you a task: Fix the gate');
     enqueue.mockClear();
 
     const off = await request(server())

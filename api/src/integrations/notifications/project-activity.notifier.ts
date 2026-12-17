@@ -38,14 +38,22 @@ export class ProjectActivityNotifier {
     return rows.map((row) => row.userId);
   }
 
-  /** A task or ticket arrived in a project: created there, or added to it. */
-  async itemAdded(ref: ItemRef, projectId: string, actorId: string | null): Promise<void> {
+  /**
+   * A task or ticket arrived in a project: created there, or added to it.
+   * Pass its new assignee as `told`: they hear of it as an assignment.
+   */
+  async itemAdded(
+    ref: ItemRef,
+    projectId: string,
+    actorId: string | null,
+    told: readonly string[] = [],
+  ): Promise<void> {
     await this.tell(
       ref,
       projectId,
       actorId,
       ProjectNotificationKind.TASKS_ADDED,
-      [],
+      told,
       (who, name) => `${who} added ${ref.label} to ${name}`,
     );
   }

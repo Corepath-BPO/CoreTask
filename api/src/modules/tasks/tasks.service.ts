@@ -2,7 +2,6 @@ import {
   ActivityAction,
   ActivityEntity,
   AutomationTrigger,
-  NotificationType,
   ServerEvent,
   TaskStatus,
   WorkspaceRole,
@@ -48,7 +47,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { DescriptionMentionNotifier } from '../../integrations/notifications/description-mention.notifier';
 import { FollowerNotifier } from '../../integrations/notifications/follower.notifier';
 import { ProjectActivityNotifier } from '../../integrations/notifications/project-activity.notifier';
-import { NotificationDispatcher } from '../../integrations/notifications/notification.dispatcher';
+import { AssignmentNotifier } from '../../integrations/notifications/assignment.notifier';
 import { ProjectBroadcastService } from '../../websocket/project-broadcast.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { AsanaWriteBackCapture } from '../asana-write-back/asana-write-back.capture';
@@ -100,7 +99,7 @@ export class TasksService {
     private readonly access: ProjectAccessService,
     private readonly broadcast: ProjectBroadcastService,
     private readonly automation: AutomationEventPublisher,
-    private readonly notifications: NotificationDispatcher,
+    private readonly assignments: AssignmentNotifier,
     private readonly mentions: DescriptionMentionNotifier,
     private readonly followers: FollowersService,
     private readonly followerNotifier: FollowerNotifier,
@@ -508,6 +507,7 @@ export class TasksService {
         taskRef(workspaceId, created),
         created.projectId,
         userId,
+        created.assigneeId ? [created.assigneeId] : [],
       );
     }
 
@@ -1541,25 +1541,19 @@ export class TasksService {
     return toTaskDto(task, completed.get(task.id) ?? 0);
   }
 
-  /** Tells someone they picked up work — but never notifies you about yourself. */
+  /** Tells someone they picked up work, and who gave it to them (themself included). */
   private async notifyAssignment(
     workspaceId: string,
     actorId: string,
     task: PrismaTask,
     previousAssigneeId: string | null,
   ): Promise<void> {
-    if (!task.assigneeId || task.assigneeId === previousAssigneeId) return;
-    if (task.assigneeId === actorId) return;
-
-    await this.notifications.dispatch({
-      userId: task.assigneeId,
-      workspaceId,
-      type: NotificationType.TASK_ASSIGNED,
-      title: 'You were assigned a task',
-      body: task.title,
-      entity: ActivityEntity.TASK,
-      entityId: task.id,
-      actionUrl: task.projectId ? `/projects/${task.projectId}` : '/my-tasks',
+    await this.assignments.assigned({
+      ref: taskRef(workspaceId, task),
+      title: task.title,
+      actorId,
+      assigneeId: task.assigneeId,
+      previousAssigneeId,
     });
   }
 }

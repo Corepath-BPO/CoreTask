@@ -1,6 +1,8 @@
 import { API_PREFIX, WorkspaceRole } from '@coretask/contracts';
 import request from 'supertest';
 
+import { EmailQueue } from '../../src/jobs/email/email.queue';
+
 import {
   closeTestContext,
   createTestContext,
@@ -932,6 +934,113 @@ describe('Project work items (e2e)', () => {
         'Only members of this project can be assigned its work.',
       );
       expect(await assigneeOf(task)).toBe(scope.owner.userId);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe('assignment notices', () => {
+    const assignedNotices = (userId: string) =>
+      context.prisma.notification.findMany({
+        where: { userId, type: { in: ['TASK_ASSIGNED', 'TICKET_ASSIGNED'] } },
+        orderBy: { createdAt: 'asc' },
+      });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('names who gave the task, in the inbox and the e-mail subject', async () => {
+      const scope = await setupScope();
+      await joinProject(scope, scope.member.userId);
+      const enqueue = jest
+        .spyOn(context.app.get(EmailQueue), 'enqueueMessage')
+        .mockResolvedValue(undefined);
+
+      await create(scope, {
+        type: 'TASK',
+        title: 'Fix the boiler',
+        sectionId: scope.sectionId,
+        assigneeIds: [scope.member.userId],
+      }).expect(201);
+
+      expect(await assignedNotices(scope.member.userId)).toEqual([
+        expect.objectContaining({ title: 'Owner assigned you a task', body: 'Fix the boiler' }),
+      ]);
+      expect(enqueue.mock.calls.map(([message]) => message.subject)).toEqual([
+        'Owner assigned you a task: Fix the boiler',
+      ]);
+    });
+
+    it('tells you when you assign yourself', async () => {
+      const scope = await setupScope();
+
+      await create(scope, {
+        type: 'TASK',
+        title: 'Mine',
+        sectionId: scope.sectionId,
+        assigneeIds: [scope.owner.userId],
+      }).expect(201);
+      await create(scope, {
+        type: 'TICKET',
+        title: 'My ticket',
+        assigneeIds: [scope.owner.userId],
+      }).expect(201);
+
+      const notices = await assignedNotices(scope.owner.userId);
+      expect(notices.map((notice) => notice.title)).toEqual([
+        'You assigned yourself a task',
+        expect.stringMatching(/^You assigned yourself [A-Z]+-\d+$/),
+      ]);
+    });
+
+    it('tells a new assignee once, and not again for an unrelated edit', async () => {
+      const scope = await setupScope();
+      await joinProject(scope, scope.member.userId);
+      const task = await create(scope, {
+        type: 'TASK',
+        title: 'Paint the hallway',
+        sectionId: scope.sectionId,
+      }).expect(201);
+      const patch = (body: Record<string, unknown>) =>
+        request(server())
+          .patch(`${itemsUrl(scope)}/${task.body.data.id}`)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send(body)
+          .expect(200);
+
+      await patch({ assigneeIds: [scope.member.userId] });
+      await patch({ title: 'Paint the hallway blue' });
+
+      expect(await assignedNotices(scope.member.userId)).toEqual([
+        expect.objectContaining({ title: 'Owner assigned you a task', body: 'Paint the hallway' }),
+      ]);
+    });
+
+    it('tells each person once for a bulk assignment', async () => {
+      const scope = await setupScope();
+      await joinProject(scope, scope.member.userId);
+      const ids: string[] = [];
+      for (const title of ['One', 'Two', 'Three', 'Four']) {
+        const response = await create(scope, {
+          type: 'TASK',
+          title,
+          sectionId: scope.sectionId,
+        }).expect(201);
+        ids.push(response.body.data.id as string);
+      }
+
+      await request(server())
+        .post(`${itemsUrl(scope)}/bulk`)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .send({ workItemIds: ids, update: { assigneeIds: [scope.member.userId] } })
+        .expect(201);
+
+      expect(await assignedNotices(scope.member.userId)).toEqual([
+        expect.objectContaining({
+          title: 'Owner assigned you 4 tasks',
+          body: 'One, Two, Three and 1 more',
+        }),
+      ]);
     });
   });
 

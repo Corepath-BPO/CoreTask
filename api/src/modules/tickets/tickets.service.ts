@@ -3,7 +3,6 @@ import {
   ActivityEntity,
   AutomationTrigger,
   CLOSED_TICKET_STATUSES,
-  NotificationType,
   ServerEvent,
   TICKET_KEY_PATTERN,
   TicketPriority,
@@ -21,9 +20,9 @@ import { normalizeRichText } from '../../common/utils/rich-text.util';
 import { toCalendarDate } from '../../common/utils/schedule.util';
 import { UUID_PATTERN } from '../../common/utils/uuid.util';
 import { PrismaService } from '../../database/prisma.service';
+import { AssignmentNotifier } from '../../integrations/notifications/assignment.notifier';
 import { DescriptionMentionNotifier } from '../../integrations/notifications/description-mention.notifier';
 import { FollowerNotifier } from '../../integrations/notifications/follower.notifier';
-import { NotificationDispatcher } from '../../integrations/notifications/notification.dispatcher';
 import { ProjectBroadcastService } from '../../websocket/project-broadcast.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { diffItemStories, snapshotFromTicket } from '../activity-logs/item-stories';
@@ -52,7 +51,7 @@ export class TicketsService {
     private readonly access: ProjectAccessService,
     private readonly broadcast: ProjectBroadcastService,
     private readonly automation: AutomationEventPublisher,
-    private readonly notifications: NotificationDispatcher,
+    private readonly assignments: AssignmentNotifier,
     private readonly mentions: DescriptionMentionNotifier,
     private readonly followers: FollowersService,
     private readonly followerNotifier: FollowerNotifier,
@@ -507,26 +506,19 @@ export class TicketsService {
     );
   }
 
+  /** Tells the new assignee who gave them the ticket, themself included. */
   private async notifyAssignment(
     workspaceId: string,
     actorId: string,
     ticket: PrismaTicket,
     previousAssigneeId: string | null,
   ): Promise<void> {
-    if (!ticket.assigneeId || ticket.assigneeId === previousAssigneeId) return;
-    if (ticket.assigneeId === actorId) return;
-
-    await this.notifications.dispatch({
-      userId: ticket.assigneeId,
-      workspaceId,
-      type: NotificationType.TICKET_ASSIGNED,
-      title: `${ticket.key} was assigned to you`,
-      body: ticket.title,
-      entity: ActivityEntity.TICKET,
-      entityId: ticket.id,
-      // Query param rather than a path segment: there is no ticket detail
-      // route, the queue page opens the dialog from this instead.
-      actionUrl: `/tickets?ticket=${ticket.key}`,
+    await this.assignments.assigned({
+      ref: ticketRef(workspaceId, ticket),
+      title: ticket.title,
+      actorId,
+      assigneeId: ticket.assigneeId,
+      previousAssigneeId,
     });
   }
 }
