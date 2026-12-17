@@ -392,18 +392,11 @@
    * a menu opened from the header is not torn down by the scroll that folds
    * it. `data-folded` sits on the sticky header around all of this.
    *
-   * Folded on a wide header, the title, tabs and actions share one row. A
-   * narrower one keeps the tabs on a row of their own — they need the width.
-   * Measured against the header (a container query) rather than the window,
-   * since the sidebar takes a different share of the window open and closed.
-   * The container is this bar alone, not the whole header: a container is the
-   * containing block for anything `fixed` inside it, and the view's toolbar
-   * below is filled by whichever view is open.
+   * Folded, the title, tabs and actions share one row when every tab fits
+   * between the name and the actions (`data-one-row`, measured by
+   * `useOneRowFit`). Otherwise the tabs keep a row of their own, rather than
+   * scroll with the last few cut off.
    */
-  .project-head-bar {
-    container: project-head / inline-size;
-  }
-
   .project-head-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -428,22 +421,16 @@
     border-bottom: 1px solid var(--border);
   }
 
-  @container project-head (min-width: 64rem) {
-    [data-folded] .project-head-grid {
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      grid-template-areas: 'title tabs actions';
-      column-gap: 1rem;
-    }
+  /* The column gap is counted in `useOneRowFit` (ONE_ROW_GAPS). */
+  [data-folded] .project-head-grid[data-one-row] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'title tabs actions';
+    column-gap: 1rem;
+  }
 
-    /* One slim bar: no rule mid-row, and the tabs scroll without a bar of
-       their own — the open one is kept in view (`ProjectViewTabs`). */
-    [data-folded] .project-head-tabs {
-      border-bottom-width: 0;
-    }
-
-    [data-folded] .project-head-tabs [role='tablist'] {
-      scrollbar-width: none;
-    }
+  /* One slim bar: no rule mid-row. */
+  [data-folded] .project-head-grid[data-one-row] .project-head-tabs {
+    border-bottom-width: 0;
   }
 }
 

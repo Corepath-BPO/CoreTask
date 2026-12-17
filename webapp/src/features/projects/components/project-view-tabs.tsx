@@ -35,8 +35,8 @@ const TABS: ProjectTab[] = [
  * it survives a refresh, works with back and forward, and can be pasted to a
  * colleague. A project is not a board — the board is one of these.
  *
- * `folded` packs the tabs tighter, for the slim header where they share a row
- * with the project's name.
+ * `folded` packs the tabs tighter, for the slim header, where they share a row
+ * with the project's name when they all fit beside it.
  */
 export function ProjectViewTabs({
   projectId,
@@ -49,9 +49,8 @@ export function ProjectViewTabs({
   const listRef = useRef<HTMLDivElement>(null);
 
   /*
-   * Keep the open tab in sight. The row scrolls sideways when it runs out of
-   * width — folded, it shares that width with the name and actions — and a
-   * row scrolled to its start can hide the very tab you are on. Set on the
+   * Keep the open tab in sight. On a narrow screen the row scrolls sideways,
+   * and a row scrolled to its start can hide the very tab you are on. Set on the
    * row itself, not with `scrollIntoView`, which would scroll the page too.
    */
   useLayoutEffect(() => {

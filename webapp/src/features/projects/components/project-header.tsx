@@ -140,6 +140,7 @@ export function ProjectHeader({
       </Link>
 
       <div
+        data-head-area="title"
         className={cn(
           'flex min-w-0 items-center gap-2 [grid-area:title]',
           // Folded, one line: the name gives way before anything wraps.
@@ -288,7 +289,10 @@ export function ProjectHeader({
         )}
       </div>
 
-      <div className="flex items-center gap-2 justify-self-end [grid-area:actions]">
+      <div
+        data-head-area="actions"
+        className="flex items-center gap-2 justify-self-end [grid-area:actions]"
+      >
         <span hidden={folded} className="contents">
           <ProjectMembersStack
             members={project.members}

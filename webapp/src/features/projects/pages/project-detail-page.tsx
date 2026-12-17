@@ -29,6 +29,7 @@ import { ProjectViewTabs } from '../components/project-view-tabs';
 import { ShareProjectDialog } from '../components/sharing/share-project-dialog';
 import { ViewToolbarProvider, ViewToolbarSlot } from '../components/view-toolbar-slot';
 import { useFoldingHeader } from '../hooks/use-folding-header';
+import { useOneRowFit } from '../hooks/use-one-row-fit';
 import { useJoinProject, useLeaveProject } from '../hooks/use-project-members';
 import { useArchiveProject, useProject } from '../hooks/use-projects';
 import { downloadProjectCsv } from '../lib/download-project-csv';
@@ -43,7 +44,9 @@ import { useProjectAccess } from '../lib/project-access';
  *
  * All of that rides in a sticky header that folds to one slim bar — name,
  * status, tabs, Share and Customize, then the view's toolbar — once the view
- * is scrolled, and unfolds back at the top (`useFoldingHeader`).
+ * is scrolled, and unfolds back at the top (`useFoldingHeader`). The tabs
+ * join that bar only when every one of them fits (`useOneRowFit`); otherwise
+ * they keep a row of their own under it.
  *
  * Everything below reads the reader's standing *in this project* off the
  * summary's `access`, never the workspace role: a viewer here gets a read-only
@@ -59,6 +62,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   // Keyed on the path, so every tab opens under the whole header.
   const { pathname } = useLocation();
   const { folded, stuck, headerRef, regionRef } = useFoldingHeader(pathname);
+  const { oneRow, gridRef } = useOneRowFit(folded);
 
   /*
    * Mounted on the page that owns the project rather than in each view, so
@@ -175,62 +179,60 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
             folded ? '-mt-4 space-y-2 py-2' : 'space-y-3',
           )}
         >
-          <div className="project-head-bar">
-            <div className="project-head-grid">
-              <ProjectHeader
-                folded={folded}
-                project={project}
-                access={access}
-                statusUpdate={statusUpdate}
-                customizeOpen={customizeOpen}
-                joinPending={joinProject.isPending}
-                onEdit={() => setEditOpen(true)}
-                canStartProjects={hasAtLeastRole(
-                  workspace?.role ?? WorkspaceRole.GUEST,
-                  WorkspaceRole.MEMBER,
-                )}
-                onDuplicate={() => setDuplicateOpen(true)}
-                onSyncCalendar={() => setCalendarOpen(true)}
-                onRequestStatus={
-                  project.lead && project.lead.id !== currentUser?.id
-                    ? () => requestStatus.mutate(project.id)
-                    : undefined
-                }
-                onExportCsv={() =>
-                  workspaceId &&
-                  downloadProjectCsv(workspaceId, project.id).catch(() =>
-                    toast.error('Could not export the project.'),
-                  )
-                }
-                onSaveTemplate={() => setSaveTemplateOpen(true)}
-                onArchive={() => archiveProject.mutate({ projectId: project.id, archived })}
-                onShare={() => setShareOpen(true)}
-                onJoin={() => joinProject.mutate({ projectId: project.id, name: project.name })}
-                onLeave={() =>
-                  access.isPrivate
-                    ? setShareOpen(true)
-                    : leaveProject.mutate({ projectId: project.id, name: project.name })
-                }
-                onSetStatus={(status) => {
-                  setComposeFromDraft(false);
-                  setComposeStatus(status);
-                }}
-                onReviewDraft={
-                  statusDraft
-                    ? () => {
-                        setComposeFromDraft(true);
-                        setComposeStatus(
-                          statusDraft.status.toLowerCase() as ProjectStatusUpdateValue,
-                        );
-                      }
-                    : undefined
-                }
-                onCustomize={openCustomize}
-              />
+          <div ref={gridRef} data-one-row={oneRow || undefined} className="project-head-grid">
+            <ProjectHeader
+              folded={folded}
+              project={project}
+              access={access}
+              statusUpdate={statusUpdate}
+              customizeOpen={customizeOpen}
+              joinPending={joinProject.isPending}
+              onEdit={() => setEditOpen(true)}
+              canStartProjects={hasAtLeastRole(
+                workspace?.role ?? WorkspaceRole.GUEST,
+                WorkspaceRole.MEMBER,
+              )}
+              onDuplicate={() => setDuplicateOpen(true)}
+              onSyncCalendar={() => setCalendarOpen(true)}
+              onRequestStatus={
+                project.lead && project.lead.id !== currentUser?.id
+                  ? () => requestStatus.mutate(project.id)
+                  : undefined
+              }
+              onExportCsv={() =>
+                workspaceId &&
+                downloadProjectCsv(workspaceId, project.id).catch(() =>
+                  toast.error('Could not export the project.'),
+                )
+              }
+              onSaveTemplate={() => setSaveTemplateOpen(true)}
+              onArchive={() => archiveProject.mutate({ projectId: project.id, archived })}
+              onShare={() => setShareOpen(true)}
+              onJoin={() => joinProject.mutate({ projectId: project.id, name: project.name })}
+              onLeave={() =>
+                access.isPrivate
+                  ? setShareOpen(true)
+                  : leaveProject.mutate({ projectId: project.id, name: project.name })
+              }
+              onSetStatus={(status) => {
+                setComposeFromDraft(false);
+                setComposeStatus(status);
+              }}
+              onReviewDraft={
+                statusDraft
+                  ? () => {
+                      setComposeFromDraft(true);
+                      setComposeStatus(
+                        statusDraft.status.toLowerCase() as ProjectStatusUpdateValue,
+                      );
+                    }
+                  : undefined
+              }
+              onCustomize={openCustomize}
+            />
 
-              <div className="project-head-tabs [grid-area:tabs]">
-                <ProjectViewTabs projectId={project.id} folded={folded} />
-              </div>
+            <div className="project-head-tabs [grid-area:tabs]">
+              <ProjectViewTabs projectId={project.id} folded={folded} />
             </div>
           </div>
 
