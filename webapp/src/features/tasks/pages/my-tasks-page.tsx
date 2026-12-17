@@ -34,6 +34,8 @@ import { cn, formatDue, humanizeEnum, isOverdue } from '@/lib/utils';
 import { MyTasksRulesMenu } from '../components/my-tasks-rules-menu';
 import { MyTasksSections } from '../components/my-tasks-sections';
 import { TaskDetailPanel } from '../components/task-detail-dialog';
+import { TaskRowMenuProvider } from '../components/task-row-menu';
+import { useTaskRowMenu } from '../lib/task-row-menu-context';
 import { useAllTasks, useTasks } from '../hooks/use-tasks';
 
 const ALL = '__all__';
@@ -322,27 +324,30 @@ export function MyTasksPage() {
         </p>
       )}
 
-      {(view === 'sections' || view === 'board') && !isLoading && !isError && (
-        <MyTasksSections
-          workspaceId={workspaceId}
-          tasks={tasks}
-          canEdit={hasAtLeastRole(role, WorkspaceRole.MEMBER)}
-          onOpen={openTask}
-          layout={view === 'board' ? 'board' : 'list'}
-        />
-      )}
+      {/* Each task's project caps what its menu offers: this page spans many. */}
+      <TaskRowMenuProvider workspaceId={workspaceId} role={role} onOpenTask={openTask}>
+        {(view === 'sections' || view === 'board') && !isLoading && !isError && (
+          <MyTasksSections
+            workspaceId={workspaceId}
+            tasks={tasks}
+            canEdit={hasAtLeastRole(role, WorkspaceRole.MEMBER)}
+            onOpen={openTask}
+            layout={view === 'board' ? 'board' : 'list'}
+          />
+        )}
 
-      {view === 'list' && tasks.length > 0 && (
-        <Card>
-          <CardContent className="px-0 py-0">
-            <ul className="divide-y">
-              {tasks.map((task) => (
-                <TaskRow key={task.id} task={task} onOpen={openTask} />
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      )}
+        {view === 'list' && tasks.length > 0 && (
+          <Card>
+            <CardContent className="px-0 py-0">
+              <ul className="divide-y">
+                {tasks.map((task) => (
+                  <TaskRow key={task.id} task={task} onOpen={openTask} />
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
+      </TaskRowMenuProvider>
 
       {view === 'list' && meta && meta.totalPages > 1 && (
         <div className="flex items-center justify-between border-t pt-4">
@@ -383,11 +388,12 @@ export function MyTasksPage() {
 }
 
 function TaskRow({ task, onOpen }: { task: Task; onOpen: (taskId: string) => void }) {
+  const openMenu = useTaskRowMenu();
   const done = task.status === TaskStatus.DONE;
   const overdue = !done && isOverdue(task);
 
   return (
-    <li>
+    <li onContextMenu={openMenu ? (event) => openMenu(event, task) : undefined}>
       <button
         type="button"
         onClick={() => onOpen(task.id)}

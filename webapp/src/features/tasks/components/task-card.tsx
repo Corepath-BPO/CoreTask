@@ -13,6 +13,8 @@ import { WorkItemTypeIcon } from '@/features/work-items/components/work-item-typ
 import { isTicketRow, type WorkItemRow } from '@/features/work-items/lib/work-item-row';
 import { cn, daysUntil, formatDate, formatDue, isOverdue } from '@/lib/utils';
 
+import { useTaskRowMenu } from '../lib/task-row-menu-context';
+
 interface TaskCardProps {
   task: Task;
   onOpen: (taskId: string) => void;
@@ -45,6 +47,7 @@ export function TaskCard({
     data: { type: 'task', sectionId: task.sectionId },
   });
 
+  const openMenu = useTaskRowMenu();
   const done = task.status === TaskStatus.DONE;
   const days = task.dueDate !== null && !done ? daysUntil(task.dueDate) : null;
   // A time makes the deadline a moment: 3pm today is late at 3:01.
@@ -63,6 +66,7 @@ export function TaskCard({
         done && 'opacity-70',
       )}
       {...listeners}
+      onContextMenu={openMenu ? (event) => openMenu(event, task) : undefined}
     >
       <button
         type="button"

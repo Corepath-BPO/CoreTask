@@ -134,6 +134,9 @@ import { useClearDuplicate } from '../hooks/use-task-duplicates';
 import { FollowUpTaskDialog, type FollowUpSource } from './follow-up-task-dialog';
 import { MarkDuplicateDialog } from './mark-duplicate-dialog';
 import { completeLabel, kindOf } from '../lib/task-kinds';
+import { duplicateTaskPayload } from '../lib/duplicate-task';
+import { takeSubtaskInput } from '../lib/subtask-intent';
+import { taskLink } from '../lib/task-link';
 
 import { ApprovalDecision } from './approval-decision';
 import { TaskDatePopover } from './task-date-popover';
@@ -596,6 +599,16 @@ function TaskDetailBody({
 
   const focusOnMount = useCallback((node: HTMLInputElement | null) => node?.focus(), []);
 
+  /*
+   * A row menu's "Add subtask" opened the pane to write one. The input opens a
+   * frame after the pane has taken focus for itself — opened sooner, that
+   * focus would blur the empty input, and an empty input closes on blur.
+   */
+  useEffect(() => {
+    if (!canEdit || !takeSubtaskInput(task.id)) return;
+    requestAnimationFrame(() => setAddingSubtask(true));
+  }, [canEdit, task.id]);
+
   const save = (payload: Parameters<typeof updateTask.mutate>[0]['payload']) => {
     if (!canEdit) return;
     if (ticket) {
@@ -633,17 +646,6 @@ function TaskDetailBody({
   };
 
   const subtaskProgress = percentage(task.completedSubtaskCount, task.subtaskCount);
-
-  /*
-   * A subtask's address is this page's with the subtask in the `task`
-   * parameter — every surface that opens the pane reads it from there, so a
-   * copied link opens the subtask wherever the parent was being viewed.
-   */
-  const linkTo = (taskId: string) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('task', taskId);
-    return url.toString();
-  };
 
   const taskDone = !ticket && task.status === TaskStatus.DONE;
 
@@ -1375,14 +1377,14 @@ function TaskDetailBody({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
-                  onSelect={() => window.open(linkTo(menu.subtask.id), '_blank', 'noopener')}
+                  onSelect={() => window.open(taskLink(menu.subtask.id), '_blank', 'noopener')}
                 >
                   <ExternalLink />
                   Open in new tab
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() =>
-                    void navigator.clipboard.writeText(linkTo(menu.subtask.id)).then(
+                    void navigator.clipboard.writeText(taskLink(menu.subtask.id)).then(
                       () => toast.success('Subtask link copied'),
                       () => toast.error('Could not copy the link'),
                     )
@@ -1706,26 +1708,11 @@ function TaskActionsMenu({
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const convert = useUpdateTask(workspaceId);
 
-  /*
-   * A copy carries what describes the work — name, notes, dates, owner,
-   * priority, place — and leaves its history behind: comments, attachments
-   * and completion stay with the original, as in Asana's default duplicate.
-   */
+  // The same copy the row menu makes, opened here so it can be edited at once.
   const duplicate = () =>
-    createTask.mutate(
-      {
-        title: `${task.title} (copy)`.slice(0, 500),
-        ...(task.description ? { description: task.description } : {}),
-        projectId: task.projectId,
-        sectionId: task.sectionId,
-        parentTaskId: task.parentTaskId,
-        priority: task.priority,
-        assigneeId: task.assigneeId,
-        startDate: task.startDate,
-        dueDate: task.dueDate,
-      },
-      { onSuccess: (created) => onOpenTask?.(created.id) },
-    );
+    createTask.mutate(duplicateTaskPayload(task), {
+      onSuccess: (created) => onOpenTask?.(created.id),
+    });
 
   return (
     <>

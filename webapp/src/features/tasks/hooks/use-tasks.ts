@@ -144,6 +144,34 @@ export function useArchiveTask(workspaceId: string | undefined) {
 }
 
 /**
+ * A row menu's "Delete task". The task route's delete is an archive —
+ * reversible, and it takes the task's subtasks with it — so it is announced
+ * with an Undo rather than asked about first, as Asana deletes.
+ */
+export function useDeleteTask(workspaceId: string | undefined) {
+  return useMutation({
+    mutationFn: (taskId: string) => tasksApi.archive(workspaceId as string, taskId),
+    onSuccess: async (task) => {
+      await invalidateTasks(workspaceId as string);
+      toast.success(`"${task.title}" deleted`, {
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            void tasksApi.restore(workspaceId as string, task.id).then(
+              async (restored) => {
+                await invalidateTasks(workspaceId as string);
+                toast.success(`"${restored.title}" restored`);
+              },
+              (error: unknown) => reportError(error, 'Could not restore the task.'),
+            ),
+        },
+      });
+    },
+    onError: (error) => reportError(error, 'Could not delete the task.'),
+  });
+}
+
+/**
  * Moves a task without an optimistic board update.
  *
  * Used by the detail dialog's Section control, where there is no drag to keep

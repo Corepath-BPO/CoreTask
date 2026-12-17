@@ -41,6 +41,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TagChips } from '@/features/tags/components/tag-chip';
 import { useManualRules, useRunRule } from '@/features/automations/hooks/use-automations';
+import { useTaskRowMenu } from '@/features/tasks/lib/task-row-menu-context';
 import { useMoveTaskToSection } from '@/features/tasks/hooks/use-tasks';
 import { resolveTaskDrop, type TaskGroups } from '@/features/tasks/lib/resolve-task-drop';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
@@ -1379,6 +1380,27 @@ const TaskRows = memo(function TaskRows({
     isError,
   } = useSubtasks(shared.workspaceId, shared.projectId, task.id, expanded);
 
+  /*
+   * The row menu's "Add subtask", Asana's way: the row opens, and its add line
+   * opens with the caret in it once the subtasks above it have loaded.
+   */
+  const addRequested = useRef(false);
+  const addRowRef = useRef<QuickCreateWorkItemRowHandle>(null);
+  const addSubtaskHere = useCallback(() => {
+    // Already open, the add line is there to open now.
+    if (addRowRef.current) {
+      addRowRef.current.open();
+      return;
+    }
+    addRequested.current = true;
+    setExpanded(true);
+  }, []);
+  useEffect(() => {
+    if (!addRequested.current || !expanded || isLoading) return;
+    addRequested.current = false;
+    addRowRef.current?.open();
+  }, [expanded, isLoading]);
+
   return (
     <>
       <Row
@@ -1386,7 +1408,11 @@ const TaskRows = memo(function TaskRows({
         task={task}
         selected={selected}
         expanded={expanded}
-        onToggleExpand={task.subtaskCount > 0 ? () => setExpanded((open) => !open) : undefined}
+        // Opened for a first subtask, a row with none still needs a way shut.
+        onToggleExpand={
+          task.subtaskCount > 0 || expanded ? () => setExpanded((open) => !open) : undefined
+        }
+        onAddSubtaskHere={onAddSubtask ? addSubtaskHere : undefined}
       />
 
       {/* The row stays expanded while its children load, so the chevron does
@@ -1430,6 +1456,7 @@ const TaskRows = memo(function TaskRows({
               style={{ width: shared.columns[0] ? columnWidth(shared.columns[0]) : 320 }}
             >
               <QuickCreateWorkItemRow
+                ref={addRowRef}
                 defaultType="TASK"
                 sectionName={task.title}
                 plain
@@ -1463,14 +1490,18 @@ const Row = memo(function Row({
   onSelect,
   selected = false,
   manualOrder = true,
+  onAddSubtaskHere,
 }: RowProps & {
   task: TaskRow;
   depth?: number;
   expanded?: boolean;
   onToggleExpand?: () => void;
   selected?: boolean;
+  /** The row menu's "Add subtask" done in place; absent, the menu uses the pane. */
+  onAddSubtaskHere?: (() => void) | undefined;
 }) {
   const drop = useRowDropTarget(task.id);
+  const openMenu = useTaskRowMenu();
 
   // Subtasks belong to their parent and sit out of multi-select, as they sit
   // out of dragging: a bulk move would quietly promote one.
@@ -1490,6 +1521,9 @@ const Row = memo(function Row({
               onSelect(task.id, { shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey });
             }
           : undefined
+      }
+      onContextMenu={
+        openMenu ? (event) => openMenu(event, task, { addSubtask: onAddSubtaskHere }) : undefined
       }
       // Shift-click would otherwise select the text between the two rows.
       onMouseDown={
