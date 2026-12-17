@@ -1,4 +1,4 @@
-import { TaskStatus, type Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, TaskStatus, type PrismaClient } from '@prisma/client';
 
 import { appendPosition } from '../../common/utils/position.util';
 
@@ -12,6 +12,11 @@ import { descendantIds } from './task-tree';
  * `TaskProject` row with a section and position of its own, so the same task
  * can sit in "Review" on one board and "This week" on another and be dragged
  * in each without disturbing the other.
+ *
+ * A subtask's home is its parent's, and its own section and position are its
+ * place under its parent. A project it shows in as a row — as Asana's
+ * subtasks can be in projects — is a link, even when that project is its
+ * home: the one case where a link and the home are the same project.
  *
  * These helpers are the few rules every path has to agree on — what a
  * section's siblings are, what happens when the home is left — kept as plain
@@ -28,9 +33,10 @@ export interface Placement {
 }
 
 /**
- * Every top-level task in one section of one project, for placing another
- * among them: the tasks whose home it is, and the tasks linked into it with
- * their own positions there. Archived tasks are not siblings.
+ * Every row in one section of one project, for placing another among them:
+ * the top-level tasks whose home it is, and the tasks linked into it with
+ * their own positions there — a subtask that is a row of the project, its
+ * parent's included, among them. Archived tasks are not siblings.
  */
 export async function taskSiblingsIn(
   db: Db,
@@ -54,7 +60,7 @@ export async function taskSiblingsIn(
       where: {
         projectId,
         sectionId,
-        task: { workspaceId, archivedAt: null, parentTaskId: null, parentTicketId: null },
+        task: { workspaceId, archivedAt: null, parentTicketId: null },
       },
       select: { taskId: true, position: true },
     }),
@@ -149,7 +155,7 @@ export async function projectTaskCounts(
   if (projectIds.length === 0) return counts;
   const ids = [...projectIds];
 
-  const [homeAll, homeDone, linkAll, linkDone] = await Promise.all([
+  const [homeAll, homeDone, linkAll, linkDone, ownHome] = await Promise.all([
     db.task.groupBy({
       by: ['projectId'],
       where: { projectId: { in: ids } },
@@ -170,6 +176,16 @@ export async function projectTaskCounts(
       where: { projectId: { in: ids }, task: { status: TaskStatus.DONE } },
       _count: { _all: true },
     }),
+    // A subtask's link to its own home project is its row there, and the
+    // home's count has it already.
+    db.$queryRaw<{ projectId: string; total: number; done: number }[]>`
+      SELECT tp."projectId" AS "projectId",
+             count(*)::int AS total,
+             (count(*) FILTER (WHERE t.status = 'DONE'))::int AS done
+        FROM task_projects tp
+        JOIN tasks t ON t.id = tp."taskId" AND t."projectId" = tp."projectId"
+       WHERE tp."projectId" IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+       GROUP BY tp."projectId"`,
   ]);
 
   const bump = (projectId: string | null, key: 'total' | 'done', by: number) => {
@@ -182,5 +198,9 @@ export async function projectTaskCounts(
   for (const row of homeDone) bump(row.projectId, 'done', row._count._all);
   for (const row of linkAll) bump(row.projectId, 'total', row._count._all);
   for (const row of linkDone) bump(row.projectId, 'done', row._count._all);
+  for (const row of ownHome) {
+    bump(row.projectId, 'total', -row.total);
+    bump(row.projectId, 'done', -row.done);
+  }
   return counts;
 }

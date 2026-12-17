@@ -79,10 +79,14 @@ function compileSystemField(field: SystemField, condition: FilterCondition): Pri
 
   // A section is the home's column or, for a task linked in from another
   // project, its link's. Sections belong to one project each, so matching a
-  // link by section alone already means "in this project".
+  // link by section alone already means "in this project". A subtask shows
+  // as a row by its link alone: its own column is its place under its parent.
   if (field === SystemField.SECTION) {
     return {
-      OR: [{ sectionId: clause }, { projectLinks: { some: { sectionId: clause } } }],
+      OR: [
+        { parentTaskId: null, sectionId: clause },
+        { projectLinks: { some: { sectionId: clause } } },
+      ],
     } as Prisma.TaskWhereInput;
   }
 

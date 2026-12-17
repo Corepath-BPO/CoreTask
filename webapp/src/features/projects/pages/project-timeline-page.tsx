@@ -111,7 +111,8 @@ export function ProjectTimelinePage({ projectId }: { projectId: string }) {
   const today = ymd(new Date());
 
   const groups = useMemo<Group[]>(() => {
-    const rows = (data?.items ?? []).filter((item) => !item.parentId).map(toRow);
+    // The List's rows: a subtask only when it is in the project itself.
+    const rows = (data?.items ?? []).map(toRow);
     const bySection = new Map<string, Row[]>();
     for (const row of rows) {
       const key = row.item.sectionId ?? NO_SECTION;

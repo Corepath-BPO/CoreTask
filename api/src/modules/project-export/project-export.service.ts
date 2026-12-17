@@ -231,7 +231,10 @@ export class ProjectExportService {
     for (const task of ordered) {
       const projects = [
         task.project?.name,
-        ...task.projectLinks.map((link) => link.project.name),
+        // A subtask's link to its own home is its row there, not another project.
+        ...task.projectLinks
+          .filter((link) => link.projectId !== task.projectId)
+          .map((link) => link.project.name),
       ].filter((name): name is string => Boolean(name));
       rows.push([
         { raw: task.id },

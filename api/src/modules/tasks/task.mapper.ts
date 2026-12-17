@@ -138,14 +138,17 @@ export function toTaskDetailDto(
   const subtasks = task.subtasks.map((subtask) =>
     toTaskDto(subtask, completedBelow.get(subtask.id) ?? 0),
   );
+  // A subtask that is a row of its parent's project is linked to its own
+  // home: that link is where it sits there, and not another project.
+  const homeRow = task.projectLinks.find((link) => link.project.id === task.projectId);
 
   return {
     ...toTaskDto(task, subtasks.filter((subtask) => subtask.status === TaskStatus.DONE).length),
     subtasks,
     project: task.project,
-    section: task.section,
+    section: homeRow ? homeRow.section : task.section,
     otherProjects: task.projectLinks
-      .filter((link) => canSee(link.project.id))
+      .filter((link) => link !== homeRow && canSee(link.project.id))
       .map((link) => ({ project: link.project, section: link.section })),
     createdBy: task.createdBy,
     duplicateOf: task.duplicateOf,

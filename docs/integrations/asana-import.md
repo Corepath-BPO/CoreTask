@@ -50,7 +50,7 @@ time the page looks, so **Sync again** is never left disabled by it.
 | Section                                                               | Section, in Asana's order                                                                                                                                                                                                                                                                                                                   |
 | Task                                                                  | Task: title, notes as rich text, done, assignee, start and due dates and times, milestone or approval                                                                                                                                                                                                                                       |
 | A task in several projects                                            | Home project, plus TaskProject rows for the others                                                                                                                                                                                                                                                                                          |
-| Subtask                                                               | Subtask under its own parent, at every level, as Asana nests them. One an earlier run moved up under the top task goes back under its parent.                                                                                                                                                                                               |
+| Subtask                                                               | Subtask under its own parent, at every level, as Asana nests them. One an earlier run moved up under the top task goes back under its parent. One Asana also lists in a project is a row there too ([below](#how-it-looks-here)).                                                                                                           |
 | Custom field: text, number, single-select, multi-select, date, people | The same types, with number formats and option colours                                                                                                                                                                                                                                                                                      |
 | Custom field: reference, formula, ID                                  | A text field holding the value Asana displays                                                                                                                                                                                                                                                                                               |
 | Custom field access ("admin", "editor", "user")                       | `MANAGERS` for Asana's default "admin"; otherwise `MEMBERS`, with its user members as admins and editors. See [field access](../api/custom-fields.md#field-access-and-permissions)                                                                                                                                                          |
@@ -90,6 +90,16 @@ subtask to, once a full run or a live sync catch-up ends.
   "Prepare New Lease". Those values come across like any other, and the task
   panel lists them, read only, under "Fields from other projects" rather than
   making them columns of a project that never used them.
+- **Subtasks a project lists.** Asana lets a subtask be added to a project,
+  its parent's own or another, and its list and board then show it among the
+  tasks. Here it is a row of each project Asana lists it in, in its section
+  and in Asana's order, and stays under its parent in the task panel. Its
+  row is a TaskProject row, its parent's project included, so its place
+  under its parent is kept apart from it. Projects count it once. Taken out
+  of the project in Asana, it stops being a row there and stays under its
+  parent. Dragging the row moves it in that project only; with
+  [write-back](asana-write-back.md) on, the move is sent to Asana as a
+  task's is.
 - **Pasted images.** An image pasted into a task's text is one of the task's
   files, though Asana writes no "attached" story for it. The run copies it
   whenever the text embeds one, and the description shows it in place
@@ -186,7 +196,9 @@ Every `ASANA_LIVE_SYNC_INTERVAL_MS` (30 seconds), the worker:
    (`GET /sections/{gid}/tasks`, one more request) and the task is put between
    the nearest tasks either side of it that came across. It goes last when
    that list cannot be read or nothing beside it is here. A new subtask goes
-   last under its top task. A task dragged to another place in the same
+   last under its top task; one Asana also lists in a project is placed
+   there the same way, by its row, and one Asana took out of a project stops
+   being a row there. A task dragged to another place in the same
    section keeps its place here until the next catch-up, which puts the
    section back in Asana's order. A task Asana answers 404 for is archived, as
    Sync again archives it. A new task in a project that has not come across
@@ -245,7 +257,9 @@ A catch-up:
    each, a request per hundred tasks). Asana does not count adding a task to
    a project, taking it out, or moving it to another section as modifying
    it, and search cannot show a deleted task; the lists show all three. A
-   task new to a project, in another section here, or modified is read.
+   task new to a project, in another section here, or modified is read. The
+   lists include subtasks added to the project, and one is read the same
+   way, so it becomes a row there.
 3. Asks Asana by gid about each task here that its project no longer lists.
    Still there (moved elsewhere), it is read; 404, it is archived; 403, a
    top-level task is archived as hidden. Each as Sync again settles it.
@@ -255,9 +269,9 @@ A catch-up:
    (`num_subtasks`) is not the count here, and so on down while the counts
    differ: that finds a subtask added or deleted. Subtasks that did not
    change are not read.
-6. Puts back in Asana's order a section whose tasks are in another order
-   here, except a task whose move made in CoreTask is still on its way to
-   Asana.
+6. Puts back in Asana's order a section whose tasks, subtask rows among
+   them, are in another order here, except a task whose move made in
+   CoreTask is still on its way to Asana.
 7. Looks at the workspace's people, teams and portfolios, which Asana sends
    no events for: a person who joined, a new team, a portfolio shared since.
    Then whoever the projects' rules give work to joins them, as after a full

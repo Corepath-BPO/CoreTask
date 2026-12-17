@@ -48,9 +48,11 @@ function dayOfInstant(iso: string): string {
  * Everything the project Dashboard shows, from the one list of work items the
  * other tabs read.
  *
- * Subtasks are left out, as the List leaves them out of its rows: a task with
- * five subtasks is one piece of work on a dashboard, not six. Overdue means
- * unfinished with a due date before today — today itself is not late yet.
+ * The List's rows, and only those: a task with five subtasks is one piece of
+ * work on a dashboard, not six. A subtask counts only when it is in the
+ * project itself, as Asana's can be — then it is a row of the List too, and
+ * the list read has it. Overdue means unfinished with a due date before
+ * today — today itself is not late yet.
  */
 export function computeDashboard(
   items: readonly CountableItem[],
@@ -58,7 +60,7 @@ export function computeDashboard(
   today: string,
   weeks = 8,
 ): DashboardStats {
-  const work = items.filter((item) => !item.parentId);
+  const work = items;
   const open = work.filter((item) => item.completedAt === null);
 
   const overdue = open.filter(

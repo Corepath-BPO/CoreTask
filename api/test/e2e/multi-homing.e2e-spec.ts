@@ -455,4 +455,191 @@ describe('Multi-homing (e2e)', () => {
       expect.objectContaining({ id: scope.taskId, sectionId: scope.other.sections[1] }),
     ]);
   });
+
+  it('lists a subtask a project lists as a row there, in its place, and under its parent still', async () => {
+    const scope = await setup();
+    const workspace = (path: string) => url(`/workspaces/${scope.workspaceId}${path}`);
+    const subtask = async (title: string) =>
+      (
+        await request(server())
+          .post(scope.items(scope.home.id))
+          .set(scope.owner.auth)
+          .send({ type: 'TASK', title, parentId: scope.taskId })
+          .expect(201)
+      ).body.data.id as string;
+    const listed = await subtask('Check figures');
+    await subtask('Ask the auditor');
+    const minutes = await request(server())
+      .post(scope.items(scope.home.id))
+      .set(scope.owner.auth)
+      .send({ type: 'TASK', title: 'Sign the minutes', sectionId: scope.home.sections[1] })
+      .expect(201);
+    const minutesId = minutes.body.data.id as string;
+
+    // As an Asana import leaves it: "Check figures" is listed in its parent's
+    // project, just ahead of "Sign the minutes", and in another project. Its
+    // own place, under its parent, is in another section.
+    await context.prisma.task.update({
+      where: { id: listed },
+      data: { sectionId: scope.home.sections[0] },
+    });
+    await context.prisma.taskProject.createMany({
+      data: [
+        {
+          taskId: listed,
+          projectId: scope.home.id,
+          sectionId: scope.home.sections[1],
+          position: (minutes.body.data.position as number) - 1,
+        },
+        {
+          taskId: listed,
+          projectId: scope.other.id,
+          sectionId: scope.other.sections[2],
+          position: 1,
+        },
+      ],
+    });
+    const own = await context.prisma.task.findUniqueOrThrow({ where: { id: listed } });
+
+    type Page = { body: { data: { items: { title: string }[] } } };
+    const titles = (page: Page) => page.body.data.items.map((item) => item.title);
+    const list = (projectId: string, query: Record<string, string> = {}) =>
+      request(server()).get(scope.items(projectId)).query(query).set(scope.owner.auth).expect(200);
+
+    // A row of its parent's project, in its section there. The subtask the
+    // project does not list stays under its parent only.
+    const home = await list(scope.home.id);
+    expect(titles(home).sort()).toEqual([
+      'Approve the budget',
+      'Check figures',
+      'Sign the minutes',
+    ]);
+    expect(home.body.data.items).toContainEqual(
+      expect.objectContaining({
+        id: listed,
+        parentId: scope.taskId,
+        projectId: scope.home.id,
+        sectionId: scope.home.sections[1],
+        homeProjectId: scope.home.id,
+      }),
+    );
+
+    // Grouped by section, in its section and its place in it.
+    expect(titles(await list(scope.home.id, { groupBy: 'sectionId' }))).toEqual([
+      'Approve the budget',
+      'Check figures',
+      'Sign the minutes',
+    ]);
+
+    // Both section filters find it by its row's section, never its own.
+    const filtered = (sectionId: string) =>
+      list(scope.home.id, {
+        filters: JSON.stringify([{ field: 'sectionId', operator: 'IN', value: [sectionId] }]),
+      });
+    expect(titles(await filtered(scope.home.sections[0]))).toEqual(['Approve the budget']);
+    expect(titles(await filtered(scope.home.sections[1])).sort()).toEqual([
+      'Check figures',
+      'Sign the minutes',
+    ]);
+    expect(titles(await list(scope.home.id, { sectionId: scope.home.sections[0] }))).toEqual([
+      'Approve the budget',
+    ]);
+
+    // In the other project as any task linked there.
+    const other = await list(scope.other.id);
+    expect(other.body.data.items).toEqual([
+      expect.objectContaining({
+        id: listed,
+        sectionId: scope.other.sections[2],
+        homeProjectId: scope.home.id,
+      }),
+    ]);
+
+    // The view query lists it the same way.
+    const view = await request(server())
+      .post(workspace(`/projects/${scope.home.id}/tasks/query`))
+      .set(scope.owner.auth)
+      .send({})
+      .expect(200);
+    expect(view.body.data).toHaveLength(3);
+    expect(view.body.data).toContainEqual(
+      expect.objectContaining({ id: listed, sectionId: scope.home.sections[1] }),
+    );
+
+    // Still under its parent, with the subtask the project does not list.
+    const subtasks = await request(server())
+      .get(workspace(`/projects/${scope.home.id}/tasks/${scope.taskId}/subtasks`))
+      .set(scope.owner.auth)
+      .expect(200);
+    expect(subtasks.body.data.map((task: { title: string }) => task.title).sort()).toEqual([
+      'Ask the auditor',
+      'Check figures',
+    ]);
+
+    // Its pane gives its section in the project, and only the other project
+    // as another.
+    const detail = await request(server())
+      .get(workspace(`/tasks/${listed}`))
+      .set(scope.owner.auth)
+      .expect(200);
+    expect(detail.body.data.section).toEqual(
+      expect.objectContaining({ id: scope.home.sections[1] }),
+    );
+    expect(detail.body.data.otherProjects).toEqual([
+      expect.objectContaining({ project: expect.objectContaining({ id: scope.other.id }) }),
+    ]);
+
+    // Dragged on the board, its row moves; its place under its parent stays.
+    const row = async () =>
+      (
+        await context.prisma.taskProject.findUniqueOrThrow({
+          where: { taskId_projectId: { taskId: listed, projectId: scope.home.id } },
+        })
+      ).sectionId;
+    await request(server())
+      .patch(`${scope.items(scope.home.id)}/${listed}/move`)
+      .set(scope.owner.auth)
+      .send({ targetSectionId: scope.home.sections[2] })
+      .expect(200);
+    expect(await row()).toBe(scope.home.sections[2]);
+    expect(await context.prisma.task.findUniqueOrThrow({ where: { id: listed } })).toMatchObject({
+      parentTaskId: scope.taskId,
+      sectionId: own.sectionId,
+      position: own.position,
+    });
+
+    // The older move route moves the row too, among that section's rows.
+    await request(server())
+      .patch(workspace(`/tasks/${listed}/move`))
+      .set(scope.owner.auth)
+      .send({ sectionId: scope.home.sections[1], afterTaskId: minutesId })
+      .expect(200);
+    expect(await row()).toBe(scope.home.sections[1]);
+    expect(titles(await list(scope.home.id, { groupBy: 'sectionId' }))).toEqual([
+      'Approve the budget',
+      'Sign the minutes',
+      'Check figures',
+    ]);
+    expect(await context.prisma.task.findUniqueOrThrow({ where: { id: listed } })).toMatchObject({
+      sectionId: own.sectionId,
+      position: own.position,
+    });
+
+    // Counted once in each project.
+    await request(server())
+      .patch(workspace(`/tasks/${listed}`))
+      .set(scope.owner.auth)
+      .send({ status: 'DONE' })
+      .expect(200);
+    const counts = async (projectId: string) =>
+      (
+        await request(server())
+          .get(workspace(`/projects/${projectId}`))
+          .set(scope.owner.auth)
+          .expect(200)
+      ).body.data;
+    // Home: the parent, both its subtasks and "Sign the minutes".
+    expect(await counts(scope.home.id)).toMatchObject({ taskCount: 4, completedTaskCount: 1 });
+    expect(await counts(scope.other.id)).toMatchObject({ taskCount: 1, completedTaskCount: 1 });
+  });
 });

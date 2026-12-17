@@ -889,50 +889,52 @@ export class AsanaWriteBackSender {
     await this.refUpsert(task.workspaceId, 'task', gid, task.id, { ...copy, memberships });
   }
 
+  /**
+   * The rows either side of the task in its section, as the project shows
+   * them: its top-level tasks and the tasks linked in, subtasks that are its
+   * rows among them.
+   */
   private async neighbour(
     task: TaskRow,
     projectId: string,
     sectionId: string,
   ): Promise<AsanaSectionPlace> {
-    const position =
-      projectId === task.projectId
-        ? task.position
-        : ((
-            await this.prisma.taskProject.findUnique({
-              where: { taskId_projectId: { taskId: task.id, projectId } },
-              select: { position: true },
-            })
-          )?.position ?? null);
+    const position = (await this.placeIn(task, projectId))?.position ?? null;
     if (position === null) return {};
 
-    const siblings = (direction: 'lt' | 'gt') =>
-      projectId === task.projectId
-        ? this.prisma.task.findMany({
-            where: {
-              projectId,
-              sectionId,
-              parentTaskId: null,
-              archivedAt: null,
-              id: { not: task.id },
-              position: { [direction]: position },
-            },
-            orderBy: { position: direction === 'lt' ? 'desc' : 'asc' },
-            take: 5,
-            select: { id: true },
-          })
-        : this.prisma.taskProject
-            .findMany({
-              where: {
-                projectId,
-                sectionId,
-                taskId: { not: task.id },
-                position: { [direction]: position },
-              },
-              orderBy: { position: direction === 'lt' ? 'desc' : 'asc' },
-              take: 5,
-              select: { taskId: true },
-            })
-            .then((rows) => rows.map((row) => ({ id: row.taskId })));
+    const siblings = async (direction: 'lt' | 'gt') => {
+      const near = { [direction]: position };
+      const [homed, linked] = await Promise.all([
+        this.prisma.task.findMany({
+          where: {
+            projectId,
+            sectionId,
+            parentTaskId: null,
+            archivedAt: null,
+            id: { not: task.id },
+            position: near,
+          },
+          orderBy: { position: direction === 'lt' ? 'desc' : 'asc' },
+          take: 5,
+          select: { id: true, position: true },
+        }),
+        this.prisma.taskProject.findMany({
+          where: {
+            projectId,
+            sectionId,
+            taskId: { not: task.id },
+            task: { archivedAt: null },
+            position: near,
+          },
+          orderBy: { position: direction === 'lt' ? 'desc' : 'asc' },
+          take: 5,
+          select: { taskId: true, position: true },
+        }),
+      ]);
+      return [...homed, ...linked.map((row) => ({ id: row.taskId, position: row.position }))]
+        .sort((a, b) => (direction === 'lt' ? b.position - a.position : a.position - b.position))
+        .slice(0, 5);
+    };
 
     for (const above of await siblings('lt')) {
       const aboveGid = await this.gidOf(task.workspaceId, 'task', above.id);
@@ -946,12 +948,28 @@ export class AsanaWriteBackSender {
   }
 
   private async sectionIn(task: TaskRow, projectId: string): Promise<string | null> {
-    if (projectId === task.projectId) return task.sectionId;
+    return (await this.placeIn(task, projectId))?.sectionId ?? null;
+  }
+
+  /**
+   * Where the task sits as a row of the project: its link there, or its home
+   * when that is a top-level task's. A subtask's own section and position are
+   * its place under its parent, so in its parent's project too it is its
+   * link that a drag moved, and that is sent.
+   */
+  private async placeIn(
+    task: TaskRow,
+    projectId: string,
+  ): Promise<{ sectionId: string | null; position: number } | null> {
     const link = await this.prisma.taskProject.findUnique({
       where: { taskId_projectId: { taskId: task.id, projectId } },
-      select: { sectionId: true },
+      select: { sectionId: true, position: true },
     });
-    return link?.sectionId ?? null;
+    if (link) return link;
+    if (projectId === task.projectId && !task.parentTaskId) {
+      return { sectionId: task.sectionId, position: task.position };
+    }
+    return null;
   }
 
   // -------------------------------------------------------------------------

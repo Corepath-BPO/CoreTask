@@ -474,6 +474,45 @@ const bobOf = (context: Awaited<ReturnType<typeof setUp>>) =>
 const rowsOf = (context: Awaited<ReturnType<typeof setUp>>, name: string, person: Row) =>
   rows(context, name).filter((row) => row['userId'] === person['id']);
 
+/**
+ * What a project's List shows, by section name, in order: its top-level tasks
+ * and the tasks linked in — a subtask that is a row of it among them — each
+ * at its place there.
+ */
+function listOf(
+  context: Awaited<ReturnType<typeof setUp>>,
+  projectName: string,
+): Record<string, string[]> {
+  const project = rows(context, 'project').find((row) => row['name'] === projectName) as Row;
+  const sectionName = new Map(
+    rows(context, 'section').map((row) => [row['id'], row['name'] as string]),
+  );
+  const tasks = new Map(rows(context, 'task').map((row) => [row['id'], row]));
+  const placed: { title: string; section: string; position: number }[] = [];
+  const place = (task: Row, sectionId: unknown, position: unknown) => {
+    if (task['archivedAt']) return;
+    placed.push({
+      title: task['title'] as string,
+      section: sectionName.get(sectionId) ?? '(none)',
+      position: position as number,
+    });
+  };
+  for (const task of tasks.values()) {
+    if (task['projectId'] === project['id'] && !task['parentTaskId']) {
+      place(task, task['sectionId'], task['position']);
+    }
+  }
+  for (const link of rows(context, 'taskProject')) {
+    if (link['projectId'] !== project['id']) continue;
+    place(tasks.get(link['taskId']) as Row, link['sectionId'], link['position']);
+  }
+  const list: Record<string, string[]> = {};
+  for (const row of placed.sort((a, b) => a.position - b.position)) {
+    (list[row.section] ??= []).push(row.title);
+  }
+  return list;
+}
+
 /** What removing someone from the workspace leaves, as `MembersService.endMembership` does it. */
 async function removeFromWorkspace(context: Awaited<ReturnType<typeof setUp>>, person: Row) {
   const { db, workspaceId } = context;
@@ -1458,6 +1497,11 @@ describe('AsanaImportRun', () => {
       ...org,
       routes: (path: string, params: AsanaParams) => {
         const result = routes(path, params);
+        if (path === '/tasks/T1/subtasks') {
+          return (result as Row[]).map((child) =>
+            child['gid'] === 'ST1' ? { ...child, memberships: listedSubtask.memberships } : child,
+          );
+        }
         return path === '/tasks' && params['project'] === 'P1'
           ? [...result, listedSubtask]
           : result;
@@ -1470,6 +1514,13 @@ describe('AsanaImportRun', () => {
     expect(copies[0]?.['parentTaskId']).toBe(top['id']);
     expect(rows(context, 'task')).toHaveLength(4);
     expect(job.snapshot().counts['subtasksInProjects']).toEqual({ done: 1 });
+    // And a row of its parent's project, where Asana's list has it: in Done,
+    // after Order parts. Its own section is still its place under its parent.
+    expect(listOf(context, 'Maintenance')).toEqual({
+      'To do': ['Fix the boiler'],
+      Done: ['Order parts', 'Check pressure'],
+    });
+    expect(copies[0]?.['sectionId']).toBeNull();
   });
 
   it('creates a tag once when tasks naming it are written at the same time', async () => {
@@ -1920,6 +1971,119 @@ describe('AsanaImportRun live sync', () => {
     for (const sibling of siblings) {
       expect(added['position'] as number).toBeGreaterThan(sibling['position'] as number);
     }
+  });
+
+  describe('a subtask Asana also lists in a project', () => {
+    const inToDo = [{ project: { gid: 'P1' }, section: { gid: 'S1' } }];
+    /** Check pressure, under Fix the boiler, with these memberships. */
+    const checkPressure = (memberships: Row[], parent: Row | null = { gid: 'T1' }) => ({
+      gid: 'ST1',
+      name: 'Check pressure',
+      num_subtasks: 1,
+      assignee: { gid: 'U2' },
+      parent,
+      memberships,
+    });
+    /** To do in Asana's order: Check pressure, then Fix the boiler. */
+    const toDoOrder = (path: string) =>
+      path === '/sections/S1/tasks' ? [{ gid: 'ST1' }, { gid: 'T1' }] : null;
+
+    it('becomes a row of its parent’s project, where Asana has it, and stays under its parent', async () => {
+      const context = await setUp();
+      await runImport(context);
+      const parent = titled(context, 'Fix the boiler');
+      const before = { ...titled(context, 'Check pressure') };
+      const { run } = await liveRun(
+        context,
+        liveOrg({ ST1: () => checkPressure(inToDo) }, toDoOrder),
+      );
+
+      const changes = await run.syncTasks(['ST1'], new Set());
+
+      const subtask = titled(context, 'Check pressure');
+      expect(subtask['parentTaskId']).toBe(parent['id']);
+      expect(subtask['position']).toBe(before['position']);
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Check pressure', 'Fix the boiler'],
+        Done: ['Order parts'],
+      });
+      expect(changes).toEqual([{ taskId: subtask['id'], projectIds: [parent['projectId']] }]);
+    });
+
+    it('is no longer a row once Asana takes it out of the project', async () => {
+      const context = await setUp();
+      await runImport(context);
+      await (
+        await liveRun(context, liveOrg({ ST1: () => checkPressure(inToDo) }, toDoOrder))
+      ).run.syncTasks(['ST1'], new Set());
+      const { run } = await liveRun(context, liveOrg({ ST1: () => checkPressure([]) }));
+
+      await run.syncTasks(['ST1'], new Set());
+
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Fix the boiler'],
+        Done: ['Order parts'],
+      });
+      const subtask = titled(context, 'Check pressure');
+      expect(subtask['parentTaskId']).toBe(titled(context, 'Fix the boiler')['id']);
+      expect(subtask['archivedAt']).toBeFalsy();
+    });
+
+    it('keeps its row where a move made here put it, until the move reaches Asana', async () => {
+      const context = await setUp();
+      await runImport(context);
+      await (
+        await liveRun(context, liveOrg({ ST1: () => checkPressure(inToDo) }, toDoOrder))
+      ).run.syncTasks(['ST1'], new Set());
+      const subtask = titled(context, 'Check pressure');
+      const done = rows(context, 'section').find((row) => row['name'] === 'Done') as Row;
+      // Dragged to Done here; Asana still has it in To do.
+      const link = rows(context, 'taskProject').find(
+        (row) => row['taskId'] === subtask['id'],
+      ) as Row;
+      link['sectionId'] = done['id'];
+      const writeBack = {
+        settingsOf: async () => null,
+        heldColumns: async (_workspaceId: string, taskId: string) =>
+          new Set(taskId === subtask['id'] ? ['sectionId', 'position'] : []),
+        isOwnHistory: async () => false,
+        isPostedComment: async () => false,
+        isBeingCreated: async () => false,
+      } as unknown as AsanaImportDeps['writeBack'];
+      const { run } = await liveRun(
+        context,
+        liveOrg({ ST1: () => checkPressure(inToDo) }, toDoOrder),
+        writeBack,
+      );
+
+      await run.syncTasks(['ST1'], new Set());
+
+      expect(link['sectionId']).toBe(done['id']);
+    });
+
+    it('made a task of its own in that project, sits there by its home, not a link', async () => {
+      const context = await setUp();
+      await runImport(context);
+      await (
+        await liveRun(context, liveOrg({ ST1: () => checkPressure(inToDo) }, toDoOrder))
+      ).run.syncTasks(['ST1'], new Set());
+      const { run } = await liveRun(
+        context,
+        liveOrg({ ST1: () => checkPressure(inToDo, null) }, toDoOrder),
+      );
+
+      await run.syncTasks(['ST1'], new Set());
+
+      const promoted = titled(context, 'Check pressure');
+      expect(promoted['parentTaskId']).toBeNull();
+      expect(
+        rows(context, 'taskProject').filter((row) => row['taskId'] === promoted['id']),
+      ).toEqual([]);
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Check pressure', 'Fix the boiler'],
+        Done: ['Order parts'],
+      });
+    });
   });
 
   describe('a top-level task made or moved in Asana', () => {
@@ -2687,6 +2851,110 @@ describe('AsanaImportRun catch-up', () => {
     await run.catchUp(SINCE);
 
     expect(titled(context, 'Order parts')['sectionId']).toBe(toDo);
+  });
+
+  describe('a subtask Asana also lists in a project', () => {
+    const inToDo = [{ project: { gid: 'P1' }, section: { gid: 'S1' } }];
+    const inDone = [{ project: { gid: 'P1' }, section: { gid: 'S2' } }];
+    /**
+     * Check pressure, under Fix the boiler, in P1 with these memberships,
+     * where `place` puts it in P1's list; the sections list their tasks in
+     * that order.
+     */
+    const listedOrg = (
+      place: (tasks: Row[], subtask: Row) => Row[],
+      memberships: Row[] = inToDo,
+    ) => {
+      const subtask = {
+        gid: 'ST1',
+        name: 'Check pressure',
+        num_subtasks: 1,
+        assignee: { gid: 'U2' },
+        parent: { gid: 'T1' },
+        memberships,
+      };
+      const p1 = () => place(stampedOrg().routes('/tasks', { project: 'P1' }) as Row[], subtask);
+      const inSection = (gid: string) =>
+        p1()
+          .filter((task) =>
+            (task['memberships'] as Row[] | undefined)?.some(
+              (m) => (m['section'] as Row | null)?.['gid'] === gid,
+            ),
+          )
+          .map((task) => ({ gid: task['gid'] }));
+      return stampedOrg((path, params) => {
+        if (path === '/tasks' && params['project'] === 'P1') return p1();
+        if (path === '/tasks/T1/subtasks') return [subtask];
+        const section = /^\/sections\/([^/]+)\/tasks$/.exec(path)?.[1];
+        return section ? inSection(section) : null;
+      });
+    };
+    const last = (tasks: Row[], subtask: Row) => [...tasks, subtask];
+    const first = (tasks: Row[], subtask: Row) => [subtask, ...tasks];
+
+    it('makes one already here a row of its parent’s project, where Asana has it', async () => {
+      // Imported before subtasks were rows: under its parent, and nowhere else.
+      const context = await imported();
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Fix the boiler'],
+        Done: ['Order parts'],
+      });
+      const { run, asana } = await catchUpRun(context, listedOrg(first));
+
+      const result = await run.catchUp(SINCE);
+
+      // As Asana's list has the project: three rows, the subtask first in To do.
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Check pressure', 'Fix the boiler'],
+        Done: ['Order parts'],
+      });
+      const subtask = titled(context, 'Check pressure');
+      expect(subtask['parentTaskId']).toBe(titled(context, 'Fix the boiler')['id']);
+      expect(read(asana)).toEqual(['/tasks/ST1']);
+      expect(result.changes.map((change) => change.taskId)).toEqual([subtask['id']]);
+    });
+
+    it('puts its row back in Asana’s order, as a task’s, without reading it again', async () => {
+      const context = await imported(listedOrg(last));
+      expect(listOf(context, 'Maintenance')['To do']).toEqual(['Fix the boiler', 'Check pressure']);
+      const { run, asana } = await catchUpRun(context, listedOrg(first));
+
+      const result = await run.catchUp(SINCE);
+
+      expect(listOf(context, 'Maintenance')['To do']).toEqual(['Check pressure', 'Fix the boiler']);
+      expect(result.reorderedProjectIds).toEqual([titled(context, 'Fix the boiler')['projectId']]);
+      expect(read(asana)).toEqual([]);
+    });
+
+    it('moves its row to the section Asana moved it to', async () => {
+      const context = await imported(listedOrg(last));
+      const { run } = await catchUpRun(context, listedOrg(last, inDone));
+
+      await run.catchUp(SINCE);
+
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Fix the boiler'],
+        Done: ['Order parts', 'Check pressure'],
+      });
+    });
+
+    it('takes its row away when Asana takes it out of the project, under its parent still', async () => {
+      const context = await imported(listedOrg(last));
+      const { run } = await catchUpRun(
+        context,
+        listedOrg((tasks) => tasks, []),
+      );
+
+      await run.catchUp(SINCE);
+
+      expect(listOf(context, 'Maintenance')).toEqual({
+        'To do': ['Fix the boiler'],
+        Done: ['Order parts'],
+      });
+      const subtask = titled(context, 'Check pressure');
+      expect(subtask['parentTaskId']).toBe(titled(context, 'Fix the boiler')['id']);
+      expect(subtask['archivedAt']).toBeFalsy();
+    });
   });
 
   describe('a section in another order in Asana', () => {

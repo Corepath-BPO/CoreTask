@@ -21,13 +21,14 @@ const sections = [
 ];
 
 describe('computeDashboard', () => {
-  it('counts top-level work only, and splits it by completion', () => {
+  it("counts the List's rows, a subtask in the project among them, by completion", () => {
+    // The list read has a subtask only when it is in the project itself.
     const stats = computeDashboard(
       [item({}), item({ completedAt: '2026-10-01T10:00:00.000Z' }), item({ parentId: 'x' })],
       sections,
       '2026-10-10',
     );
-    expect(stats).toMatchObject({ total: 2, completed: 1, incomplete: 1 });
+    expect(stats).toMatchObject({ total: 3, completed: 1, incomplete: 2 });
   });
 
   it('calls an unfinished task overdue only once its due day has passed', () => {

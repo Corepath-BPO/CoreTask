@@ -21,6 +21,8 @@ Only projects that came from Asana can send. Within them:
 | A tag added or taken off                      | `POST /tasks/{gid}/addTag`, `removeTag`. A tag made in CoreTask is found in Asana by name, or made there first                                               |
 | A file attached to a task                     | `POST /attachments`, uploaded from storage. Up to Asana's 100 MB                                                                                             |
 
+**A subtask's row moves as a task's does.** A subtask Asana lists in a project is a row there ([import](asana-import.md#how-it-looks-here)). Dragging that row to another section, or within one, sends `addTask` for that project's section, placed after the row above it, exactly as for a task; its place under its parent is not touched. The move is sent rather than held: held, the next catch-up would find the row where Asana still has it and put it back, undoing the drag without a word. While the move is on its way, the import leaves the row where it was dragged.
+
 **Not sent yet:**
 
 - projects made in CoreTask, project and section edits;

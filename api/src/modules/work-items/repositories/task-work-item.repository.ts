@@ -92,13 +92,12 @@ export class TaskWorkItemRepository {
   ): Prisma.TaskWhereInput {
     return {
       workspaceId,
-      // The tasks whose home this is, and the tasks linked in from elsewhere
-      // — multi-homing — each read in this project's place for it.
-      OR: [{ projectId }, { projectLinks: { some: { projectId } } }],
-      // Top-level only. Subtasks are fetched when a row is expanded — a
-      // project of two hundred tasks would otherwise ship every child nobody
-      // looked at.
-      parentTaskId: null,
+      // The top-level tasks whose home this is, and the tasks linked in —
+      // multi-homing — each read in this project's place for it. Subtasks
+      // come when a row is expanded, except one that is in the project
+      // itself, as Asana's subtasks can be: its link is its row here, its
+      // parent's project included, and it stays under its parent as well.
+      OR: [{ projectId, parentTaskId: null }, { projectLinks: { some: { projectId } } }],
       parentTicketId: null,
       ...(query.includeArchived ? {} : { archivedAt: null }),
       ...(query.showCompleted === false ? { completedAt: null } : {}),
@@ -107,14 +106,15 @@ export class TaskWorkItemRepository {
         : {}),
       // AND rather than spreading: two conditions on the same field would
       // otherwise overwrite each other and silently drop a filter. A section
-      // is the home's column or, for a linked task, its link's.
+      // is the home's column or, for a linked task, its link's; a subtask's
+      // own column is its place under its parent, never a row's.
       AND: [
         ...(query.sectionId === undefined
           ? []
           : [
               {
                 OR: [
-                  { projectId, sectionId: query.sectionId },
+                  { projectId, parentTaskId: null, sectionId: query.sectionId },
                   { projectLinks: { some: { projectId, sectionId: query.sectionId } } },
                 ],
               },
