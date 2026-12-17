@@ -159,16 +159,21 @@ export class TasksService {
     const where: Prisma.TaskWhereInput = {
       workspaceId,
       archivedAt: null,
-      // Subtasks belong under their parent, not as sibling rows in a list.
-      parentTaskId: null,
       parentTicketId: null,
       ...(query.search
         ? { title: { contains: query.search, mode: Prisma.QueryMode.insensitive } }
         : {}),
       // AND rather than spreading: two conditions on the same field would
       // otherwise overwrite each other and silently drop a filter. The
-      // project's tasks include those linked in from elsewhere.
-      AND: [{ OR: [{ projectId }, { projectLinks: { some: { projectId } } }] }, ...conditions],
+      // project's tasks include those linked in from elsewhere. Subtasks
+      // belong under their parent, not as sibling rows, unless the project
+      // lists them itself: that is a link, their own home's included.
+      AND: [
+        {
+          OR: [{ projectId, parentTaskId: null }, { projectLinks: { some: { projectId } } }],
+        },
+        ...conditions,
+      ],
     };
 
     const [total, tasks] = await Promise.all([
@@ -190,7 +195,8 @@ export class TasksService {
       this.customFieldValues(tasks.map((task) => task.id)),
     ]);
 
-    // A task linked in from another project sits in its link's section here.
+    // A task linked in from another project sits in its link's section here,
+    // and so does a subtask its own home project lists.
     const links = new Map(
       (
         await this.prisma.taskProject.findMany({
@@ -205,7 +211,8 @@ export class TasksService {
     const rows = await this.formulas.decorateTasks(
       projectId,
       tasks.map((task) => {
-        const link = task.projectId === projectId ? undefined : links.get(task.id);
+        const link =
+          task.projectId === projectId && !task.parentTaskId ? undefined : links.get(task.id);
         return {
           ...toTaskDto(task, completed.get(task.id) ?? 0),
           ...(link ? { sectionId: link.sectionId, position: link.position } : {}),
@@ -811,18 +818,31 @@ export class TasksService {
 
     // A column of another project: allowed only where the task is linked in,
     // and then it moves the link — the task's place on that board — while
-    // its home stays where it is.
-    if (section && existing.projectId && section.projectId !== existing.projectId) {
+    // its home stays where it is. A subtask its own home project lists is a
+    // row there by a link too, and its place under its parent stays put.
+    const otherProject = Boolean(
+      section && existing.projectId && section.projectId !== existing.projectId,
+    );
+    if (section && existing.projectId && (otherProject || existing.parentTaskId)) {
       const link = await this.prisma.taskProject.findUnique({
         where: { taskId_projectId: { taskId, projectId: section.projectId } },
       });
-      if (!link) {
+      if (link) {
+        return this.moveLink(
+          workspaceId,
+          actor,
+          existing,
+          section,
+          link.sectionId,
+          dto.afterTaskId,
+        );
+      }
+      if (otherProject) {
         throw AppException.badRequest(
           'BAD_REQUEST',
           'That section belongs to a different project.',
         );
       }
-      return this.moveLink(workspaceId, actor, existing, section, link.sectionId, dto.afterTaskId);
     }
 
     // A workspace-level task joining a project's column is a write into that

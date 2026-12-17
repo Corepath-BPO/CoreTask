@@ -146,15 +146,17 @@ export class TaskProjectsService {
     sectionId: string | null,
   ): Promise<TaskDetail> {
     const task = await this.tasks.requireTask(workspaceId, taskId, actor, WorkspaceRole.MEMBER);
+    const link = await this.prisma.taskProject.findUnique({
+      where: { taskId_projectId: { taskId, projectId } },
+    });
 
-    if (task.projectId === projectId) {
+    // A subtask's own section is its place under its parent; a row of its
+    // parent's project, it is placed there by its link, as any linked task.
+    if (task.projectId === projectId && !(task.parentTaskId && link)) {
       await this.tasks.move(workspaceId, actor, taskId, { sectionId, afterTaskId: null });
       return this.tasks.getDetail(workspaceId, taskId, actor);
     }
 
-    const link = await this.prisma.taskProject.findUnique({
-      where: { taskId_projectId: { taskId, projectId } },
-    });
     if (!link)
       throw AppException.notFound('RESOURCE_NOT_FOUND', 'The task is not in that project.');
     await this.access.requireAccess(workspaceId, projectId, actor, WorkspaceRole.MEMBER);
@@ -203,7 +205,16 @@ export class TaskProjectsService {
     );
 
     let newHome: string | null = null;
-    if (task.projectId === projectId) {
+    // A subtask stays with its parent: out of its parent's project, it is no
+    // longer a row there, and its link is all that goes.
+    const homeRow =
+      task.projectId === projectId && task.parentTaskId
+        ? await this.prisma.taskProject.findUnique({
+            where: { taskId_projectId: { taskId, projectId } },
+            select: { taskId: true },
+          })
+        : null;
+    if (task.projectId === projectId && !homeRow) {
       newHome = (await leaveHome(this.prisma, taskId))?.projectId ?? null;
     } else {
       const removed = await this.prisma.taskProject.deleteMany({ where: { taskId, projectId } });

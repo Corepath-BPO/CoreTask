@@ -42,8 +42,8 @@ const PROJECT_INCLUDE = {
     orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
     include: { user: { select: MEMBER_USER_SELECT } },
   },
-  // Linked tasks count too: a project's board shows them (multi-homing).
-  _count: { select: { sections: true, tasks: true, taskLinks: true, members: true } },
+  // Task counts come from `projectTaskCounts`, with linked tasks among them.
+  _count: { select: { sections: true, members: true } },
 } satisfies Prisma.ProjectInclude;
 
 type ProjectWithCounts = Prisma.ProjectGetPayload<{ include: typeof PROJECT_INCLUDE }>;
@@ -93,8 +93,8 @@ export class ProjectsService {
     ]);
 
     const ids = projects.map((project) => project.id);
-    const [completed, memberships] = await Promise.all([
-      this.completedTaskCounts(ids),
+    const [counts, memberships] = await Promise.all([
+      this.taskCounts(ids),
       this.membershipsFor(actor.userId, ids),
     ]);
 
@@ -102,7 +102,7 @@ export class ProjectsService {
       projects.map((project) =>
         this.toSummary(
           project,
-          completed.get(project.id) ?? 0,
+          counts.get(project.id),
           this.accessFor(actor, memberships.get(project.id) ?? null),
         ),
       ),
@@ -131,15 +131,15 @@ export class ProjectsService {
       throw AppException.notFound('RESOURCE_NOT_FOUND', 'Project not found.');
     }
 
-    const [completed, memberships] = await Promise.all([
-      this.completedTaskCounts([projectId]),
+    const [counts, memberships] = await Promise.all([
+      this.taskCounts([projectId]),
       this.membershipsFor(actor.userId, [projectId]),
     ]);
 
     return {
       ...this.toSummary(
         project,
-        completed.get(projectId) ?? 0,
+        counts.get(projectId),
         this.accessFor(actor, memberships.get(projectId) ?? null),
       ),
       sections: project.sections.map((section) => toSectionDto(section as SectionWithCount)),
@@ -451,14 +451,14 @@ export class ProjectsService {
       include: PROJECT_INCLUDE,
     });
 
-    const [completed, memberships] = await Promise.all([
-      this.completedTaskCounts([projectId]),
+    const [counts, memberships] = await Promise.all([
+      this.taskCounts([projectId]),
       this.membershipsFor(actor.userId, [projectId]),
     ]);
 
     return this.toSummary(
       project,
-      completed.get(projectId) ?? 0,
+      counts.get(projectId),
       this.accessFor(actor, memberships.get(projectId) ?? null),
     );
   }
@@ -494,12 +494,12 @@ export class ProjectsService {
    * One grouped query for the whole page rather than a count per project —
    * Prisma cannot express two differently-filtered counts on the same relation.
    */
-  private async completedTaskCounts(projectIds: string[]): Promise<Map<string, number>> {
-    if (projectIds.length === 0) return new Map();
-
-    // Home and linked tasks alike, as the board shows them.
-    const counts = await projectTaskCounts(this.prisma, projectIds);
-    return new Map([...counts.entries()].map(([projectId, count]) => [projectId, count.done]));
+  private async taskCounts(
+    projectIds: string[],
+  ): Promise<Map<string, { total: number; done: number }>> {
+    // Home and linked tasks alike, as the board shows them, and a subtask that
+    // is a row of its own home project only once.
+    return projectTaskCounts(this.prisma, projectIds);
   }
 
   /**
@@ -591,7 +591,7 @@ export class ProjectsService {
 
   private toSummary(
     project: ProjectWithCounts,
-    completedTaskCount: number,
+    tasks: { total: number; done: number } | undefined,
     access: ProjectAccess,
   ): ProjectSummary {
     return {
@@ -612,8 +612,8 @@ export class ProjectsService {
       dueDate: project.dueDate?.toISOString() ?? null,
       completedAt: project.completedAt?.toISOString() ?? null,
       archivedAt: project.archivedAt?.toISOString() ?? null,
-      taskCount: project._count.tasks + project._count.taskLinks,
-      completedTaskCount,
+      taskCount: tasks?.total ?? 0,
+      completedTaskCount: tasks?.done ?? 0,
       sectionCount: project._count.sections,
       memberCount: project._count.members,
       members: project.members.map((member) => ({ user: member.user, role: member.role })),

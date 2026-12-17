@@ -48,9 +48,14 @@ export interface ProjectWorkItem {
    * Multi-homing. A task listed in one of its other projects reports that
    * project as `projectId`, with the section and position it has there; its
    * home is here. Absent when the row is read in its home, and for tickets.
+   * A subtask that is a row of its parent's project reads as its link there,
+   * so it carries this even there: the same id as `projectId`.
    */
   homeProjectId?: string;
-  /** The other projects a task is in, each with its own section and position. */
+  /**
+   * The other projects a task is in, each with its own section and position.
+   * A subtask's are every project it is a row of, its parent's included.
+   */
   memberships?: WorkItemMembership[];
 
   /**

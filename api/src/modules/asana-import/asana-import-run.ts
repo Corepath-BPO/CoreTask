@@ -350,6 +350,11 @@ export class AsanaImportRun {
   private readonly pendingTags = new Map<string, Promise<string>>();
   /** Tasks written this run, so one reached twice is written once. */
   private readonly writtenTasks = new Map<string, Promise<string>>();
+  /**
+   * Subtasks the last project lists had, by gid, with their place in each:
+   * imported under their parents, they show in those projects as rows too.
+   */
+  private readonly listedSubtasks = new Map<string, ListedTask>();
   /** Projects whose task list Asana refused this run: their tasks were not looked for. */
   private readonly unlistedProjects = new Set<string>();
   /** Projects whose task list Asana gave this run: a task missing from one has left it. */
@@ -1684,6 +1689,7 @@ export class AsanaImportRun {
     const listed = new Map<string, ListedTask>();
     const counter = this.counter('tasks');
     const subtasks = this.counter('subtasks');
+    this.listedSubtasks.clear();
 
     for (const project of projects) {
       try {
@@ -1714,12 +1720,14 @@ export class AsanaImportRun {
     }
 
     // A subtask added to a project shows in that project's list too. It is
-    // imported once, under its parent, which keeps the project as one of the
-    // subtask's own projects; only a subtask whose parent nobody lists stays
+    // imported once, under its parent, and shows as a row of each project
+    // that lists it, its parent's included, at its place in that list
+    // (`importOtherProjects`). Only a subtask whose parent nobody lists stays
     // top-level, since nothing else would reach it.
     for (const [gid, entry] of listed) {
       if (entry.task.parent && listed.has(entry.task.parent.gid)) {
         listed.delete(gid);
+        this.listedSubtasks.set(gid, entry);
         this.counter('subtasksInProjects').done += 1;
       }
     }
@@ -1780,10 +1788,11 @@ export class AsanaImportRun {
     const home = parent
       ? { projectId: parent.projectId, sectionId: null as string | null, position: parent.position }
       : this.homeOf(task, listed!);
-    return this.saveTask(
-      task,
-      { ...home, parentTaskId: parent?.taskId ?? null },
-      (projectGid) => listed?.order.get(projectGid) ?? 0,
+    // A subtask's place in each project that lists it, from those lists; one
+    // a list did not have it in keeps its place, or goes last.
+    const asRow = listed ? null : this.listedSubtasks.get(task.gid);
+    return this.saveTask(task, { ...home, parentTaskId: parent?.taskId ?? null }, (projectGid) =>
+      listed ? (listed.order.get(projectGid) ?? 0) : (asRow?.order.get(projectGid) ?? null),
     );
   }
 
@@ -1872,7 +1881,7 @@ export class AsanaImportRun {
       task,
     );
 
-    await this.importOtherProjects(task, orderIn, taskId, placement.projectId, before);
+    await this.importOtherProjects(task, orderIn, taskId, placement, before, held);
     // Tags held for a change on its way to Asana: as CoreTask has them, for now.
     if (!held.has('tags')) await this.importTaskTags(task, taskId, before);
     await this.importFollowersAndLikes(task, taskId, before);
@@ -1959,14 +1968,25 @@ export class AsanaImportRun {
   /**
    * Asana's multi-homing: each further project keeps its own section and
    * place. A project Asana took the task out of lets it go here too.
+   *
+   * A subtask's own section and position are its place under its parent, so
+   * each project Asana lists it in, its parent's included, is a link: its
+   * row in that project, as Asana's list and board show it. Its home stays
+   * its parent's, whichever projects it is in.
+   *
+   * `orderIn` null (live sync) keeps a link where it is; a new link, or one
+   * Asana moved to another section, goes where Asana has it in that section.
+   * While a move made here is on its way to Asana, the links stay as they are.
    */
   private async importOtherProjects(
     task: AsanaTask,
     orderIn: (projectGid: string) => number | null,
     taskId: string,
-    homeProjectId: string | null,
+    placement: Placement,
     before: Partial<AsanaTask> | null,
+    held: ReadonlySet<string>,
   ): Promise<void> {
+    const homeProjectId = placement.parentTaskId ? null : placement.projectId;
     for (const membership of task.memberships ?? []) {
       const projectGid = membership.project?.gid;
       if (!projectGid) continue;
@@ -1977,7 +1997,22 @@ export class AsanaImportRun {
         ? (this.ref('section', membership.section.gid) ?? null)
         : null;
       const order = orderIn(projectGid);
-      const position = order === null ? null : (order + 1) * POSITION_STEP;
+      let position = order === null ? null : (order + 1) * POSITION_STEP;
+      const link =
+        position === null || held.has('sectionId')
+          ? await this.prisma.taskProject.findUnique({
+              where: { taskId_projectId: { taskId, projectId } },
+              select: { sectionId: true },
+            })
+          : null;
+      if (link && held.has('sectionId')) continue;
+      if (position === null && membership.section && link?.sectionId !== sectionId) {
+        position = await this.positionInSection(
+          { projectId, sectionId, parentTaskId: null },
+          membership.section.gid,
+          task.gid,
+        );
+      }
       await this.prisma.taskProject.upsert({
         where: { taskId_projectId: { taskId, projectId } },
         create: {
@@ -2009,8 +2044,9 @@ export class AsanaImportRun {
       this.counter('unlinked').done += count;
     }
     // Out of its home in Asana, a task moves home to a project it was linked
-    // to; that link is now its home and goes.
-    if (homeProjectId && (before?.memberships?.length ?? 0) > 1) {
+    // to; that link is now its home and goes. So does a subtask's row in its
+    // parent's project, once it is a task of its own there.
+    if (homeProjectId && ((before?.memberships?.length ?? 0) > 1 || before?.parent)) {
       await this.prisma.taskProject.deleteMany({ where: { taskId, projectId: homeProjectId } });
     }
   }
@@ -3017,7 +3053,8 @@ export class AsanaImportRun {
    * 2. Each followed project's list finds what `modified_at` does not show (a
    *    task added to or taken out of a project, or moved to another section,
    *    which Asana does not count as modifying it) and what search cannot
-   *    show: a deleted task.
+   *    show: a deleted task. A subtask the list has is compared by its row
+   *    here, its link, as a task is.
    * 3. Those tasks are read again and written as live sync writes one, with
    *    their comments and files. One Asana answers 404 for is archived, as a
    *    full run archives it, and a top-level task it answers 403 for, gone
@@ -3064,8 +3101,8 @@ export class AsanaImportRun {
           due.add(task.gid);
           continue;
         }
-        // A subtask listed in a project lives under its parent here.
-        if (task.parent) continue;
+        // A subtask listed in a project is a row of it here too, by its link:
+        // one not linked yet, or in another section, is read again as well.
         const row = byGid.get(task.gid);
         if (!row) {
           due.add(task.gid);
@@ -3240,8 +3277,9 @@ export class AsanaImportRun {
 
   /**
    * The tasks from Asana in one project here: its top-level tasks, and the
-   * tasks linked into it, each in its place in this project. Archived ones
-   * too, so a task a person archived is not taken for one missing.
+   * tasks linked into it, each in its place in this project. A subtask is in
+   * it by its link alone, even to its parent's project. Archived ones too, so
+   * a task a person archived is not taken for one missing.
    */
   private async placedIn(projectId: string, gidOf: Map<string, string>): Promise<PlacedHere[]> {
     const [homed, links] = await Promise.all([
@@ -3490,8 +3528,9 @@ export class AsanaImportRun {
 
     const sections = new Map<string | null, { row: PlacedHere; position: number }[]>();
     tasks.forEach((task, index) => {
+      // A subtask's row is its link, and is ordered as any other row.
       const row = here.get(task.gid);
-      if (!row || row.archived || row.parentTaskId || task.parent) return;
+      if (!row || row.archived) return;
       const entries = sections.get(row.sectionId) ?? [];
       entries.push({ row, position: (index + 1) * POSITION_STEP });
       sections.set(row.sectionId, entries);
@@ -3659,6 +3698,20 @@ export class AsanaImportRun {
         }
       } catch (error) {
         this.fail('task', entry.task, error);
+      }
+    }
+    // A subtask here already, under a parent here already, that this project
+    // lists: a row of it now. One under a new parent comes with that parent.
+    for (const [gid, entry] of this.listedSubtasks) {
+      const parentGid = entry.task.parent?.gid;
+      if (!this.ref('task', gid) || !parentGid || !this.ref('task', parentGid)) continue;
+      try {
+        const placement = await this.livePlacement(entry.task, 0);
+        if (placement) {
+          await this.saveTask(entry.task, placement, (other) => entry.order.get(other) ?? null);
+        }
+      } catch (error) {
+        this.fail('subtask', entry.task, error);
       }
     }
 

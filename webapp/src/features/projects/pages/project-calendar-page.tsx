@@ -121,8 +121,8 @@ export function ProjectCalendarPage({ projectId }: { projectId: string }) {
   const { scheduled, unscheduled } = useMemo(() => {
     const placed: CalendarItem[] = [];
     const loose: ProjectWorkItem[] = [];
+    // The List's rows: a subtask only when it is in the project itself.
     for (const item of data?.items ?? []) {
-      if (item.parentId) continue;
       const entry = toCalendarItem(item);
       if (entry) placed.push(entry);
       else if (item.completedAt === null) loose.push(item);

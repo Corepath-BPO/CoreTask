@@ -528,7 +528,13 @@ export class AutomationRunnerService {
     context: TaskContext | null,
     rule: { projectId: string },
   ): Promise<TaskContext | null> {
-    if (!context || !context.live.projectId || context.live.projectId === rule.projectId) {
+    // A subtask's own section is its place under its parent; in its parent's
+    // project, where it may be a row too, that row is its link.
+    if (
+      !context ||
+      !context.live.projectId ||
+      (context.live.projectId === rule.projectId && !context.live.parentTaskId)
+    ) {
       return context;
     }
     const link = await this.prisma.taskProject.findUnique({

@@ -188,9 +188,14 @@ export function taskToWorkItem(task: TaskRow): ProjectWorkItem {
  * reports that project, with the section and position it has there, and keeps
  * its home in `homeProjectId` — so a board groups it under its own column and a
  * drag places it among that board's cards. Anything else passes through.
+ *
+ * A subtask's own section and position are its place under its parent, so in
+ * a project it shows in as a row — its parent's included — it reads as its
+ * link there, like a task linked in, and a drag moves the link.
  */
 export function inProject(item: ProjectWorkItem, projectId: string): ProjectWorkItem {
-  if (item.type !== WorkItemType.TASK || item.projectId === projectId) return item;
+  if (item.type !== WorkItemType.TASK) return item;
+  if (item.projectId === projectId && !item.parentId) return item;
   const membership = item.memberships?.find((entry) => entry.projectId === projectId);
   if (!membership) return item;
   return {
