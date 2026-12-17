@@ -102,10 +102,7 @@ describe('RuleLibraryDialog, opened from a section', () => {
     renderLibrary(fromBoard);
 
     await user.click(screen.getByRole('button', { name: 'Use template' }));
-    expect(apply).toHaveBeenCalledWith(
-      { templateId: 't-1', sectionId: 's-1' },
-      expect.any(Object),
-    );
+    expect(apply).toHaveBeenCalledWith({ templateId: 't-1', sectionId: 's-1' }, expect.any(Object));
 
     applySucceeds();
     expect(navigate).toHaveBeenCalledWith({
