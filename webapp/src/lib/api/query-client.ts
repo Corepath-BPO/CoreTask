@@ -246,6 +246,13 @@ export const queryKeys = {
     settings: (workspaceId: string, projectId: string) =>
       ['project-email', workspaceId, projectId] as const,
   },
+  /** A project's incoming webhook URLs; `detail` adds the requests one last received. */
+  inboundWebhooks: {
+    list: (workspaceId: string, projectId: string) =>
+      ['inbound-webhooks', workspaceId, projectId] as const,
+    detail: (workspaceId: string, projectId: string, webhookId: string) =>
+      ['inbound-webhooks', workspaceId, projectId, webhookId] as const,
+  },
   /** The caller's calendar link: `mine` for My Tasks, or a project's id. */
   calendarFeed: (workspaceId: string, projectId: string | null) =>
     ['calendar-feed', workspaceId, projectId ?? 'mine'] as const,

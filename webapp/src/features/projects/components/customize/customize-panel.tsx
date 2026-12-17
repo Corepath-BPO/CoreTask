@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 
 import { useBundles } from '../../hooks/use-bundles';
 import { useProjectForms } from '../../hooks/use-forms';
+import { useInboundWebhooks } from '../../hooks/use-inbound-webhooks';
 import { useProjectApps } from '../../hooks/use-project-apps';
 import { useProjectEmail } from '../../hooks/use-project-email';
 import { useFieldMetadata } from '../../hooks/use-project-views';
@@ -36,6 +37,7 @@ import {
 import { CustomizeRulesSection } from './customize-rules-section';
 import { CustomizeStatusTemplatesSection } from './customize-status-templates-section';
 import { CustomizeTemplatesSection } from './customize-templates-section';
+import { CustomizeWebhooksSection } from './customize-webhooks-section';
 
 const ROW_LABEL: Record<CustomizeRowId, string> = Object.fromEntries(
   CUSTOMIZE_GROUPS.flatMap((group) => group.rows.map((row) => [row.id, row.label])),
@@ -110,6 +112,10 @@ export function CustomizePanel({
     open && hasAtLeastRole(role, WorkspaceRole.MEMBER) ? workspaceId : undefined,
     projectId,
   );
+  const webhooksQuery = useInboundWebhooks(
+    open && hasAtLeastRole(role, WorkspaceRole.MEMBER) ? workspaceId : undefined,
+    projectId,
+  );
   const appsQuery = useProjectApps(
     open && hasAtLeastRole(role, WorkspaceRole.MEMBER) ? workspaceId : undefined,
     projectId,
@@ -129,6 +135,7 @@ export function CustomizePanel({
     ...(metadataQuery.data ? { fields: activeFields.length } : {}),
     ...(formsQuery.data ? { forms: formsQuery.data.length } : {}),
     ...(emailQuery.data ? { emails: emailQuery.data.receivedCount } : {}),
+    ...(webhooksQuery.data ? { webhooks: webhooksQuery.data.length } : {}),
     ...(appsQuery.data ? { apps: appsQuery.data.length } : {}),
     ...(templatesQuery.data ? { 'task-templates': templatesQuery.data.length } : {}),
     ...(statusTemplatesQuery.data ? { 'status-templates': statusTemplatesQuery.data.length } : {}),
@@ -256,6 +263,14 @@ export function CustomizePanel({
 
         {activeSection === 'emails' && (
           <CustomizeEmailsSection
+            workspaceId={workspaceId}
+            projectId={projectId}
+            canEdit={canEdit}
+          />
+        )}
+
+        {activeSection === 'webhooks' && (
+          <CustomizeWebhooksSection
             workspaceId={workspaceId}
             projectId={projectId}
             canEdit={canEdit}

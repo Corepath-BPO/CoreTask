@@ -24,6 +24,7 @@ export type * from './slack.js';
 export type * from './asana-import.js';
 export type * from './asana-sync.js';
 export type * from './project-email.js';
+export type * from './inbound-webhooks.js';
 export type * from './calendar-feeds.js';
 export type * from './project-note.js';
 export type * from './project-resources.js';

@@ -26,6 +26,7 @@ export * from './project-roles.js';
 export * from './project-apps.js';
 export * from './slack.js';
 export * from './project-email.js';
+export * from './inbound-webhooks.js';
 export * from './project-templates.js';
 export * from './project-notifications.js';
 export * from './project-updates.js';

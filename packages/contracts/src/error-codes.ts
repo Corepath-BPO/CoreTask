@@ -87,6 +87,11 @@ export const ErrorCode = {
   // Webhooks
   WEBHOOK_URL_NOT_ALLOWED: 'WEBHOOK_URL_NOT_ALLOWED',
   WEBHOOK_ENDPOINT_LIMIT_REACHED: 'WEBHOOK_ENDPOINT_LIMIT_REACHED',
+  /** An incoming webhook's URL that was turned off, or whose project is archived. */
+  INBOUND_WEBHOOK_TURNED_OFF: 'INBOUND_WEBHOOK_TURNED_OFF',
+  INBOUND_WEBHOOK_LIMIT_REACHED: 'INBOUND_WEBHOOK_LIMIT_REACHED',
+  /** The request reached the webhook, but no task could be made from it. */
+  INBOUND_WEBHOOK_REFUSED: 'INBOUND_WEBHOOK_REFUSED',
 
   // Slack
   SLACK_NOT_CONFIGURED: 'SLACK_NOT_CONFIGURED',
@@ -208,6 +213,10 @@ export const ERROR_CODE_MESSAGES: Record<ErrorCode, string> = {
   WEBHOOK_URL_NOT_ALLOWED: 'CoreTask cannot send webhooks to that address.',
   WEBHOOK_ENDPOINT_LIMIT_REACHED:
     'This workspace already has the maximum number of webhook endpoints.',
+  INBOUND_WEBHOOK_TURNED_OFF: 'This webhook URL is turned off.',
+  INBOUND_WEBHOOK_LIMIT_REACHED:
+    'This project already has the maximum number of incoming webhooks.',
+  INBOUND_WEBHOOK_REFUSED: 'No task could be made from this request.',
 
   SLACK_NOT_CONFIGURED: 'This CoreTask server has no Slack app set up.',
   ASANA_NOT_CONFIGURED: 'This CoreTask server has no Asana access token set up.',
