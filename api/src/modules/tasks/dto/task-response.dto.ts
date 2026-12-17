@@ -31,6 +31,15 @@ export class TagRefDto {
   color!: string;
 }
 
+/** Whose subtask a listed task is. */
+export class TaskParentDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: '17007 Maravillas Cove Drive' })
+  title!: string;
+}
+
 export class TaskDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;
@@ -46,6 +55,14 @@ export class TaskDto {
 
   @ApiProperty({ format: 'uuid', nullable: true, description: 'Set when this is a subtask.' })
   parentTaskId!: string | null;
+
+  @ApiPropertyOptional({
+    type: () => TaskParentDto,
+    nullable: true,
+    description:
+      'The task or ticket this is a subtask of. Carried by the task list, where `includeSubtasks=true` mixes subtasks in with top-level tasks.',
+  })
+  parent?: TaskParentDto | null;
 
   @ApiProperty({ example: 'Wire the dashboard summary endpoints' })
   title!: string;

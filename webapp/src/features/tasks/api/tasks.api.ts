@@ -1,4 +1,4 @@
-import { ApiRoutes } from '@coretask/contracts';
+import { ApiRoutes, PAGINATION_MAX_LIMIT } from '@coretask/contracts';
 import type {
   AddTaskToProjectPayload,
   CreateTaskPayload,
@@ -29,6 +29,10 @@ export interface TaskListParams {
   kind?: string;
 }
 
+/** The most `listAll` gathers; past it, a view says how many it left out. */
+export const ALL_PAGES_CAP = 1000;
+const PAGES_AT_ONCE = 3;
+
 export const tasksApi = {
   list: (
     workspaceId: string,
@@ -40,6 +44,32 @@ export const tasksApi = {
       // axios's default bracket notation, which the API does not parse.
       paramsSerializer: { indexes: null },
     }),
+
+  /**
+   * Every page of a filter, up to `ALL_PAGES_CAP` tasks, with the first page's
+   * meta (its summary covers the whole filter). For a view that shows all of a
+   * filter at once: one page stops at the API's limit, and My Tasks dropped
+   * whatever came after the hundredth task without a word.
+   */
+  listAll: async (
+    workspaceId: string,
+    params: Omit<TaskListParams, 'page' | 'limit'> = {},
+  ): Promise<{ items: Task[]; meta: TaskListMeta }> => {
+    const page = (number: number) =>
+      tasksApi.list(workspaceId, { ...params, page: number, limit: PAGINATION_MAX_LIMIT });
+    const first = await page(1);
+    const last = Math.min(first.meta.totalPages, ALL_PAGES_CAP / PAGINATION_MAX_LIMIT);
+    const items = [...first.items];
+    // A few at a time: each request counts against the per-minute rate limit.
+    for (let start = 2; start <= last; start += PAGES_AT_ONCE) {
+      const numbers = Array.from(
+        { length: Math.min(PAGES_AT_ONCE, last - start + 1) },
+        (_, offset) => start + offset,
+      );
+      for (const result of await Promise.all(numbers.map(page))) items.push(...result.items);
+    }
+    return { items, meta: first.meta };
+  },
 
   get: (workspaceId: string, taskId: string): Promise<TaskDetail> =>
     apiClient.get<TaskDetail>(ApiRoutes.tasks.detail(workspaceId, taskId)),

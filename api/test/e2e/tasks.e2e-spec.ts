@@ -261,6 +261,32 @@ describe('Tasks (e2e)', () => {
       ]);
     });
 
+    it('lists the subtasks assigned to the reader, each with the task it belongs to', async () => {
+      const scope = await setupScope();
+      const parent = await createTask(scope, { title: '17007 Maravillas Cove Drive' });
+      await createTask(scope, {
+        title: 'Log the Supra serial number',
+        parentTaskId: parent.id,
+        assigneeId: scope.owner.userId,
+      });
+      await createTask(scope, { title: 'Someone else’s step', parentTaskId: parent.id });
+      await createTask(scope, { title: 'Top-level and mine', assigneeId: scope.owner.userId });
+
+      // My Tasks, where Asana shows a subtask assigned to you with the rest.
+      const response = await request(server())
+        .get(`${tasksUrl(scope)}?assigneeId=me&includeSubtasks=true`)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+
+      const rows = response.body.data as { title: string; parent: unknown }[];
+      expect(rows.map((row) => [row.title, row.parent]).sort()).toEqual([
+        ['Log the Supra serial number', { id: parent.id, title: '17007 Maravillas Cove Drive' }],
+        ['Top-level and mine', null],
+      ]);
+      expect(response.body.meta.summary.total).toBe(2);
+      expect(await listTitles(scope, '?assigneeId=me')).toEqual(['Top-level and mine']);
+    });
+
     it('lists the subtasks of one task by its id alone, in order', async () => {
       const scope = await setupScope();
       const parent = await createTask(scope, { title: 'Parent' });
@@ -350,6 +376,27 @@ describe('Tasks (e2e)', () => {
         overdue: 1,
         unassigned: 3,
       });
+    });
+
+    it('counts no unassigned tasks in a list filtered to one assignee', async () => {
+      const scope = await setupScope();
+      await createTask(scope, { title: 'Mine', assigneeId: scope.owner.userId });
+      await createTask(scope, { title: 'Nobody’s' });
+      await createTask(scope, { title: 'Nobody’s either' });
+
+      const mine = await request(server())
+        .get(`${tasksUrl(scope)}?assigneeId=me`)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      // Spreading the filter once swapped the assignee for "nobody", so a
+      // person's own My Tasks counted every unassigned task in the workspace.
+      expect(mine.body.meta.summary).toMatchObject({ total: 1, unassigned: 0 });
+
+      const everyone = await request(server())
+        .get(tasksUrl(scope))
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      expect(everyone.body.meta.summary).toMatchObject({ total: 3, unassigned: 2 });
     });
 
     it('does not count a completed task as overdue', async () => {

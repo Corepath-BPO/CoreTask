@@ -145,6 +145,11 @@ export function AssignedWidget({ data }: { data: HomeData }) {
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{task.title}</p>
+                    {task.parent && (
+                      <p className="truncate text-xs text-muted-foreground">
+                        Subtask of {task.parent.title}
+                      </p>
+                    )}
                     {task.subtaskCount > 0 && (
                       <p className="truncate text-xs text-muted-foreground">
                         {task.completedSubtaskCount}/{task.subtaskCount} subtasks

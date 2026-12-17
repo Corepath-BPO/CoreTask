@@ -385,11 +385,23 @@ function TaskLine({
         onClick={() => onOpen(task.id)}
         className={cn(
           'min-w-0 flex-1 cursor-pointer py-0.5 text-left text-sm focus-visible:outline-none focus-visible:underline',
-          variant === 'card' ? 'line-clamp-2 font-medium' : 'truncate',
+          variant === 'card' ? 'line-clamp-2 font-medium' : 'flex items-baseline gap-2',
         )}
       >
-        {task.title}
+        {variant === 'card' ? (
+          task.title
+        ) : (
+          <>
+            <span className="truncate">{task.title}</span>
+            {task.parent && (
+              <ParentNote title={task.parent.title} className="max-w-[45%] shrink-0" />
+            )}
+          </>
+        )}
       </button>
+      {variant === 'card' && task.parent && (
+        <ParentNote title={task.parent.title} className="basis-full pl-7" />
+      )}
       {variant === 'card' && task.tags?.length > 0 && (
         <TagChips tags={task.tags} max={2} className="basis-full pl-7" />
       )}
@@ -447,5 +459,18 @@ function TaskLine({
         </DropdownMenuContent>
       </DropdownMenu>
     </li>
+  );
+}
+
+/**
+ * Asana's "‹ Parent" beside a subtask: which of fifty properties a step like
+ * "Edit the custom field" is for. Read aloud as ", subtask of …".
+ */
+function ParentNote({ title, className }: { title: string; className?: string }) {
+  return (
+    <span className={cn('truncate text-xs font-normal text-muted-foreground', className)}>
+      <span aria-hidden="true">‹</span>
+      <span className="sr-only">, subtask of</span> {title}
+    </span>
   );
 }

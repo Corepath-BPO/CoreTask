@@ -32,8 +32,10 @@ export interface DashboardSummaryTile {
  * without loading every row.
  */
 export function useDashboardData(workspaceId: string | undefined) {
+  // Subtasks too, as My Tasks has them: a subtask assigned to you is your work.
   const assigned = useTasks(workspaceId, {
     assigneeId: 'me',
+    includeSubtasks: true,
     status: [...OPEN_STATUSES],
     limit: 6,
   });

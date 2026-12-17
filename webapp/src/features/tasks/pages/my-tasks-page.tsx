@@ -1,5 +1,4 @@
 import {
-  PAGINATION_MAX_LIMIT,
   TASK_PRIORITIES,
   TASK_STATUSES,
   TaskStatus,
@@ -35,7 +34,7 @@ import { cn, formatDue, humanizeEnum, isOverdue } from '@/lib/utils';
 import { MyTasksRulesMenu } from '../components/my-tasks-rules-menu';
 import { MyTasksSections } from '../components/my-tasks-sections';
 import { TaskDetailDialog } from '../components/task-detail-dialog';
-import { useTasks } from '../hooks/use-tasks';
+import { useAllTasks, useTasks } from '../hooks/use-tasks';
 
 const ALL = '__all__';
 const OPEN_ONLY = '__open__';
@@ -43,6 +42,9 @@ const OPEN_ONLY = '__open__';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const PAGE_SIZE = 25;
+const OPEN_STATUSES = TASK_STATUSES.filter(
+  (value) => value !== TaskStatus.DONE && value !== TaskStatus.CANCELLED,
+);
 
 export function MyTasksPage() {
   const { workspace, isLoading: workspaceLoading } = useActiveWorkspace();
@@ -92,40 +94,46 @@ export function MyTasksPage() {
       setPage(1);
     };
 
-  const params = useMemo(() => {
+  /*
+   * Sections (and their Board) hold the reader's own open work, all of it on
+   * one screen. Subtasks too, as in Asana: a subtask assigned to you is your
+   * work, and someone whose work is all subtasks of a parent per property saw
+   * an empty My Tasks.
+   */
+  const sectionParams = useMemo(
+    () => ({
+      assigneeId: 'me',
+      includeSubtasks: true,
+      status: OPEN_STATUSES,
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
+    }),
+    [debouncedSearch],
+  );
+
+  const listParams = useMemo(() => {
     const status =
       statusFilter === OPEN_ONLY
-        ? TASK_STATUSES.filter(
-            (value) => value !== TaskStatus.DONE && value !== TaskStatus.CANCELLED,
-          )
+        ? OPEN_STATUSES
         : statusFilter === ALL
           ? undefined
           : [statusFilter];
 
-    // Sections (and their Board) hold the reader's own open work, all of it on one screen.
-    if (view !== 'list') {
-      return {
-        page: 1,
-        limit: PAGINATION_MAX_LIMIT,
-        assigneeId: 'me',
-        status: TASK_STATUSES.filter(
-          (value) => value !== TaskStatus.DONE && value !== TaskStatus.CANCELLED,
-        ),
-        ...(debouncedSearch ? { search: debouncedSearch } : {}),
-      };
-    }
-
     return {
       page,
       limit: PAGE_SIZE,
-      ...(scope === 'me' ? { assigneeId: 'me' } : {}),
+      // Everyone's subtasks would bury the list; one person's are their work.
+      ...(scope === 'me' ? { assigneeId: 'me', includeSubtasks: true } : {}),
       ...(status ? { status: [...status] } : {}),
       ...(priority !== ALL ? { priority: [priority] } : {}),
       ...(debouncedSearch ? { search: debouncedSearch } : {}),
     };
-  }, [view, page, scope, statusFilter, priority, debouncedSearch]);
+  }, [page, scope, statusFilter, priority, debouncedSearch]);
 
-  const { data, isLoading, isError, error } = useTasks(workspaceId, params);
+  // One query runs at a time: the other has no workspace, which disables it.
+  const sectionsQuery = useAllTasks(view === 'list' ? undefined : workspaceId, sectionParams);
+  const listQuery = useTasks(view === 'list' ? workspaceId : undefined, listParams);
+  const { data, isLoading, isError, error } = view === 'list' ? listQuery : sectionsQuery;
+  const mine = view !== 'list' || scope === 'me';
 
   const role = (workspace?.role ?? WorkspaceRole.GUEST) as WorkspaceRole;
   const tasks = data?.items ?? [];
@@ -173,11 +181,17 @@ export function MyTasksPage() {
       />
 
       {summary && (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Matching tasks" value={summary.total} />
+        <div
+          className={cn('grid gap-4 sm:grid-cols-2', mine ? 'xl:grid-cols-3' : 'xl:grid-cols-4')}
+        >
+          <StatCard
+            label={view === 'list' ? 'Matching tasks' : 'Open tasks'}
+            value={summary.total}
+          />
           <StatCard label="Completed" value={summary.completed} />
           <StatCard label="Overdue" value={summary.overdue} invertDelta />
-          <StatCard label="Unassigned" value={summary.unassigned} invertDelta />
+          {/* Nothing assigned to you is unassigned. */}
+          {!mine && <StatCard label="Unassigned" value={summary.unassigned} invertDelta />}
         </div>
       )}
 
@@ -291,6 +305,13 @@ export function MyTasksPage() {
         />
       )}
 
+      {view !== 'list' && meta && meta.total > tasks.length && (
+        <p className="text-sm text-muted-foreground">
+          Showing the first {tasks.length.toLocaleString()} of {meta.total.toLocaleString()} open
+          tasks. Search to find the rest, or use All tasks.
+        </p>
+      )}
+
       {(view === 'sections' || view === 'board') && !isLoading && !isError && (
         <MyTasksSections
           workspaceId={workspaceId}
@@ -370,6 +391,9 @@ function TaskRow({ task, onOpen }: { task: Task; onOpen: (taskId: string) => voi
           >
             {task.title}
           </p>
+          {task.parent && (
+            <p className="truncate text-xs text-muted-foreground">Subtask of {task.parent.title}</p>
+          )}
           {task.subtaskCount > 0 && (
             <p className="text-xs text-muted-foreground">
               {task.completedSubtaskCount}/{task.subtaskCount} subtasks
