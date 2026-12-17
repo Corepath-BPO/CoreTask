@@ -166,7 +166,10 @@ export function ProjectBoardPage({ projectId }: { projectId: string }) {
   if (isLoading || !project) return <Skeleton className="h-64 w-full" />;
 
   return (
-    <div className="space-y-3">
+    // Gaps rather than `space-y`: the board's drag helpers (hidden, fixed)
+    // follow its row in the DOM, and `space-y` would leave a margin under the
+    // row for them — room the page then scrolls, under a board sized to fit.
+    <div className="flex flex-col gap-3">
       {/* The same controls the List carries, in the same place — see
           `view-toolbar-slot`. Both views offer one way to add to a project
           and the same four menus. */}

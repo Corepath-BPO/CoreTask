@@ -21,6 +21,7 @@ import {
 } from '@/features/work-items/hooks/use-project-work-items';
 import { toWorkItemRow, type WorkItemRow } from '@/features/work-items/lib/work-item-row';
 
+import { useFitToWindow } from '../hooks/use-fit-to-window';
 import { useSetCustomFieldValue } from '../hooks/use-project-views';
 import { useProject } from '../hooks/use-projects';
 import { groupRows, type RowGroup } from '../lib/group-rows';
@@ -70,6 +71,7 @@ export function GroupedBoard({
   const moveTask = useMoveTaskToSection(workspaceId);
 
   const [dragging, setDragging] = useState<WorkItemRow | null>(null);
+  const boardRef = useFitToWindow('height');
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -122,7 +124,9 @@ export function GroupedBoard({
       onDragEnd={handleDragEnd}
       onDragCancel={() => setDragging(null)}
     >
-      <div className="flex items-start gap-4 overflow-x-auto pb-4">
+      {/* Sized to the window like the section board's row: columns scroll
+          their own cards, and the sideways scrollbar stays on screen. */}
+      <div ref={boardRef} className="flex items-start gap-4 overflow-x-auto pb-4">
         {groups.map((group) => (
           <GroupColumn
             key={group.id}
