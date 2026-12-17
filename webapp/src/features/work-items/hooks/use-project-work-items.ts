@@ -13,6 +13,14 @@ import { toast } from 'sonner';
 
 import { ApiError } from '@/lib/api/api-error';
 import { queryClient, queryKeys } from '@/lib/api/query-client';
+import {
+  moveInWorkLists,
+  placeWorkItem,
+  refreshWork,
+  restoreWorkLists,
+  snapshotWorkLists,
+  workChangeFilters,
+} from '@/lib/api/work-refresh';
 
 import { workItemsApi } from '../api/work-items.api';
 import { nextCorrelationId } from '../lib/correlation';
@@ -22,30 +30,18 @@ function reportError(error: unknown, fallback: string) {
 }
 
 /**
- * Everything that draws this project, refreshed together.
+ * Everything that draws this project, refreshed together: its rows in every
+ * family that still keeps them (`workItems`, `tasks`, the older
+ * `projectViews` rows) and its task counts — see `workChangeFilters`.
  *
- * Three families rather than one, because three of them exist and a change to
- * a work item can show up in all of them:
- *
- *   * `workItems` — the shared query these hooks own;
- *   * `tasks` — what the Board still reads, and the task detail dialog;
- *   * `projectViews` — what the List still reads.
- *
- * Invalidating only its own family is exactly the bug this work exists to fix:
- * creating on the Board left the List showing the previous answer, because the
- * two kept the same rows under unrelated keys. The extra invalidations go away
- * as each view moves onto `workItems`, and not before.
+ * Not awaited by the mutations below. The server's answer is written into the
+ * cache first, so the change is on screen when the request returns; this
+ * catches up the rollups and anything else derived from the whole set.
+ * Awaiting it kept a dialog open, or a cell on its old value, until every list
+ * had been read again: three to four seconds on production for one assignment.
  */
-async function invalidateProjectWork(workspaceId: string, projectId: string): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.workItems.all(workspaceId, projectId) }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all(workspaceId) }),
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.projectViews.all(workspaceId, projectId),
-    }),
-    // Project cards and the board header show task rollups.
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.all(workspaceId) }),
-  ]);
+function invalidateProjectWork(workspaceId: string, projectId: string): void {
+  void refreshWork(workChangeFilters(workspaceId, projectId));
 }
 
 export function useProjectWorkItems(
@@ -95,8 +91,10 @@ export function useCreateProjectWorkItem(workspaceId: string | undefined, projec
         correlationId: nextCorrelationId(),
         ...payload,
       }),
-    onSuccess: async () => {
-      await invalidateProjectWork(workspaceId as string, projectId);
+    onSuccess: (item) => {
+      // In the list the moment it exists, not a full re-read later.
+      placeWorkItem(workspaceId as string, projectId, item);
+      invalidateProjectWork(workspaceId as string, projectId);
     },
     onError: (error) => reportError(error, 'Could not create that.'),
   });
@@ -104,16 +102,25 @@ export function useCreateProjectWorkItem(workspaceId: string | undefined, projec
 
 export function useUpdateProjectWorkItem(workspaceId: string | undefined, projectId: string) {
   return useMutation({
+    /*
+     * Stamped like every other write here. Without it this tab took the echo
+     * of its own edit for somebody else's and read the project again for it —
+     * a second and third full refresh on top of its own.
+     */
     mutationFn: ({ workItemId, payload }: { workItemId: string; payload: UpdateWorkItemPayload }) =>
-      workItemsApi.update(workspaceId as string, projectId, workItemId, payload),
-    onSuccess: async (item) => {
-      // The detail cache is set rather than invalidated: the response *is* the
-      // new state, and refetching it would show the old value for a frame.
+      workItemsApi.update(workspaceId as string, projectId, workItemId, {
+        correlationId: nextCorrelationId(),
+        ...payload,
+      }),
+    onSuccess: (item) => {
+      // The response *is* the new state: written into the detail and into
+      // every list it sits in, so the cell changes when the request returns.
       queryClient.setQueryData(
         queryKeys.workItems.detail(workspaceId as string, projectId, item.id),
         item,
       );
-      await invalidateProjectWork(workspaceId as string, projectId);
+      placeWorkItem(workspaceId as string, projectId, item);
+      invalidateProjectWork(workspaceId as string, projectId);
     },
     onError: (error) => reportError(error, 'Could not save that change.'),
   });
@@ -133,9 +140,7 @@ export function useBulkUpdateWorkItems(workspaceId: string | undefined, projectI
         correlationId: nextCorrelationId(),
         ...payload,
       }),
-    onSuccess: async () => {
-      await invalidateProjectWork(workspaceId as string, projectId);
-    },
+    onSuccess: () => invalidateProjectWork(workspaceId as string, projectId),
     onError: (error) => reportError(error, 'Could not update those.'),
   });
 }
@@ -197,9 +202,7 @@ export function useReplaceAssignee(workspaceId: string | undefined, projectId: s
         if (remaining === 0 || replaced === 0) return done;
       }
     },
-    onSettled: async () => {
-      await invalidateProjectWork(workspaceId as string, projectId);
-    },
+    onSettled: () => invalidateProjectWork(workspaceId as string, projectId),
     onError: (error) => reportError(error, 'Could not replace the assignee.'),
   });
 }
@@ -211,9 +214,33 @@ export function useMoveProjectWorkItem(workspaceId: string | undefined, projectI
         correlationId: nextCorrelationId(),
         ...payload,
       }),
-    onSuccess: async () => {
-      await invalidateProjectWork(workspaceId as string, projectId);
+    /*
+     * Drawn where it was dropped at once, and put back if the server refuses.
+     * A read already in flight is cancelled first: it was asked for before
+     * the drop, and landing after it would put the card back for a moment.
+     * The refresh after the move reads it again.
+     */
+    onMutate: async ({ workItemId, payload }) => {
+      await queryClient.cancelQueries({
+        queryKey: queryKeys.workItems.all(workspaceId as string, projectId),
+      });
+      const before = snapshotWorkLists(workspaceId as string, projectId);
+      moveInWorkLists(
+        workspaceId as string,
+        projectId,
+        workItemId,
+        payload.targetSectionId,
+        payload.afterId,
+      );
+      return { before };
     },
-    onError: (error) => reportError(error, 'Could not move that.'),
+    onSuccess: (item) => {
+      placeWorkItem(workspaceId as string, projectId, item);
+      invalidateProjectWork(workspaceId as string, projectId);
+    },
+    onError: (error, _variables, context) => {
+      if (context) restoreWorkLists(context.before);
+      reportError(error, 'Could not move that.');
+    },
   });
 }

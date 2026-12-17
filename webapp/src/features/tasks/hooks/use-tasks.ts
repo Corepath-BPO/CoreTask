@@ -1,9 +1,17 @@
-import type { CreateTaskPayload, MoveTaskPayload, Task, UpdateTaskPayload } from '@coretask/types';
+import type {
+  CreateTaskPayload,
+  MoveTaskPayload,
+  Task,
+  TaskDetail,
+  UpdateTaskPayload,
+} from '@coretask/types';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
+import { nextCorrelationId } from '@/features/work-items/lib/correlation';
 import { ApiError } from '@/lib/api/api-error';
 import { queryClient, queryKeys } from '@/lib/api/query-client';
+import { refreshWork, workChangeFilters } from '@/lib/api/work-refresh';
 
 import { tasksApi, type TaskListParams } from '../api/tasks.api';
 import type { TaskGroups } from '../lib/resolve-task-drop';
@@ -12,13 +20,14 @@ function reportError(error: unknown, fallback: string) {
   toast.error(error instanceof ApiError ? error.message : fallback);
 }
 
-/** Invalidates every task query for a workspace, plus project task counts. */
-async function invalidateTasks(workspaceId: string) {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all(workspaceId) }),
-    // Project cards and the board header show task rollups.
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.all(workspaceId) }),
-  ]);
+/**
+ * Every task query for a workspace, the rows of its projects' lists and
+ * boards, and the projects' task counts — see `workChangeFilters`. Not the
+ * saved views, field metadata or stars under the same prefixes, which no task
+ * edit changes.
+ */
+function invalidateTasks(workspaceId: string) {
+  return refreshWork(workChangeFilters(workspaceId));
 }
 
 export function useTasks(workspaceId: string | undefined, params: TaskListParams) {
@@ -61,9 +70,16 @@ export function useCreateTask(
   { announce = true }: { announce?: boolean } = {},
 ) {
   return useMutation({
-    mutationFn: (payload: CreateTaskPayload) => tasksApi.create(workspaceId as string, payload),
-    onSuccess: async (task) => {
-      await invalidateTasks(workspaceId as string);
+    /*
+     * Stamped, so the broadcast of this tab's own write is recognised as its
+     * own and not refetched for a second time (`SocketProvider`).
+     */
+    mutationFn: (payload: CreateTaskPayload) =>
+      tasksApi.create(workspaceId as string, { correlationId: nextCorrelationId(), ...payload }),
+    // The refresh is not awaited: a dialog closes when the task exists, not
+    // once every list behind it has been read again.
+    onSuccess: (task) => {
+      void invalidateTasks(workspaceId as string);
       if (announce) toast.success(`Task "${task.title}" created`);
     },
     onError: (error) => reportError(error, 'Could not create the task.'),
@@ -73,9 +89,21 @@ export function useCreateTask(
 export function useUpdateTask(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: ({ taskId, payload }: { taskId: string; payload: UpdateTaskPayload }) =>
-      tasksApi.update(workspaceId as string, taskId, payload),
-    onSuccess: async () => {
-      await invalidateTasks(workspaceId as string);
+      tasksApi.update(workspaceId as string, taskId, {
+        correlationId: nextCorrelationId(),
+        ...payload,
+      }),
+    onSuccess: (task) => {
+      /*
+       * The open panel shows the answer at once: the response is the task as
+       * it now is, and the panel's detail is that plus its relations. The
+       * refresh after it — not awaited — brings the lists and rollups along.
+       */
+      queryClient.setQueryData<TaskDetail>(
+        queryKeys.tasks.detail(workspaceId as string, task.id),
+        (detail) => (detail ? { ...detail, ...task } : detail),
+      );
+      void invalidateTasks(workspaceId as string);
     },
     onError: (error) => reportError(error, 'Could not update the task.'),
   });
@@ -121,10 +149,11 @@ export function useMoveTaskToSection(workspaceId: string | undefined) {
  * a different set of boards, and which ones were open is not known here.
  */
 async function invalidateMemberships(workspaceId: string, taskId: string) {
+  // `invalidateTasks` covers the task, every task list, and every project's
+  // rows and counts in this workspace.
   await Promise.all([
     invalidateTasks(workspaceId),
     queryClient.invalidateQueries({ queryKey: queryKeys.tasks.detail(workspaceId, taskId) }),
-    queryClient.invalidateQueries({ queryKey: ['work-items'] }),
   ]);
 }
 

@@ -15,6 +15,7 @@ import {
   type TaskKind,
   type ApprovalStatus,
 } from '@coretask/contracts';
+import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -35,6 +36,24 @@ import {
 
 const trim = () =>
   Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
+
+/**
+ * The writer's own id for this write, echoed on the broadcast it causes. The
+ * tab that made the change recognises its own event by it and does not read
+ * everything again for something it already has. The same bounds as the
+ * work-item routes' `correlationId`.
+ */
+const correlationId = () =>
+  applyDecorators(
+    ApiPropertyOptional({
+      maxLength: 64,
+      description: 'Echoed on the realtime event this write causes.',
+    }),
+    IsOptional(),
+    trim(),
+    IsString(),
+    Length(1, 64),
+  );
 
 /** An emptied form input sends `''`; treat that as "clear this field". */
 const emptyToNull = () =>
@@ -186,6 +205,9 @@ export class CreateTaskDto {
   @IsOptional()
   @IsIn(TASK_KINDS)
   kind?: TaskKind;
+
+  @correlationId()
+  correlationId?: string;
 }
 
 /**
@@ -313,6 +335,9 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsIn(APPROVAL_STATUSES)
   approvalStatus?: ApprovalStatus;
+
+  @correlationId()
+  correlationId?: string;
 }
 
 export class MoveTaskDto {

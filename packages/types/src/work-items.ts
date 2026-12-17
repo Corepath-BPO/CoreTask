@@ -259,6 +259,8 @@ export interface CreateTaskPayload {
   kind?: TaskKind;
   /** Insert after this sibling. `null` places it first; omitted appends. */
   afterTaskId?: string | null;
+  /** Echoed on the broadcast, so the tab that wrote it knows the event is its own. */
+  correlationId?: string;
 }
 
 export interface UpdateTaskPayload {
@@ -280,6 +282,8 @@ export interface UpdateTaskPayload {
   kind?: TaskKind;
   /** Decide an approval. Only an approval takes one. */
   approvalStatus?: ApprovalStatus;
+  /** Echoed on the broadcast, so the tab that wrote it knows the event is its own. */
+  correlationId?: string;
 }
 
 export interface MoveTaskPayload {

@@ -31,6 +31,7 @@ import { AppException } from '../../common/exceptions/app.exception';
 import { assertAssignable } from '../project-access/assignable';
 import { taskSiblingsIn } from '../tasks/task-projects';
 import { spawnNextOccurrence } from '../tasks/task-recurrence';
+import { withCorrelation } from '../../common/utils/correlation.util';
 import { planPlacement } from '../../common/utils/position.util';
 import { PrismaService } from '../../database/prisma.service';
 import {
@@ -380,11 +381,14 @@ export class ProjectWorkItemService {
      * future integration — keeps working while callers move across. Removing
      * them is a separate decision, made once nothing depends on them.
      */
+    // With the writer's correlation id, as the new event carries it: without
+    // it, the tab that made the change took this echo for somebody else's
+    // and read the whole project again.
     void this.broadcast.emit(
       workspaceId,
       projectId,
       created.type === WorkItemType.TICKET ? ServerEvent.TICKET_CREATED : ServerEvent.TASK_CREATED,
-      created,
+      withCorrelation(created, payload.correlationId),
     );
 
     return created;
@@ -519,7 +523,7 @@ export class ProjectWorkItemService {
       workspaceId,
       projectId,
       updated.type === WorkItemType.TICKET ? ServerEvent.TICKET_UPDATED : ServerEvent.TASK_UPDATED,
-      updated,
+      withCorrelation(updated, payload.correlationId),
     );
 
     return this.withFormulas(projectId, updated);
@@ -628,11 +632,15 @@ export class ProjectWorkItemService {
       ...(payload.correlationId ? { correlationId: payload.correlationId } : {}),
     });
 
-    void this.broadcast.emit(workspaceId, projectId, ServerEvent.TASK_MOVED, {
-      id: moved.id,
-      sectionId: moved.sectionId,
-      position: moved.position,
-    });
+    void this.broadcast.emit(
+      workspaceId,
+      projectId,
+      ServerEvent.TASK_MOVED,
+      withCorrelation(
+        { id: moved.id, sectionId: moved.sectionId, position: moved.position },
+        payload.correlationId,
+      ),
+    );
 
     return this.withFormulas(projectId, moved);
   }
@@ -834,7 +842,12 @@ export class ProjectWorkItemService {
       changedFields: ['archivedAt'],
       ...correlation,
     });
-    void this.broadcast.emit(workspaceId, projectId, ServerEvent.TASK_ARCHIVED, archived);
+    void this.broadcast.emit(
+      workspaceId,
+      projectId,
+      ServerEvent.TASK_ARCHIVED,
+      withCorrelation(archived, correlation.correlationId),
+    );
 
     return archived;
   }

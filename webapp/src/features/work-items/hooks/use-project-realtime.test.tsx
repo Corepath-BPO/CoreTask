@@ -9,6 +9,7 @@ const off = vi.fn();
 
 vi.mock('@/lib/socket/socket-client', () => ({
   getSocket: () => ({ on, off }),
+  isReconnect: () => false,
   joinProjectRoom: vi.fn(),
   leaveProjectRoom: vi.fn(),
 }));
