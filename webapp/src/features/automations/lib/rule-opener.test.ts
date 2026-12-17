@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { readOpener } from './rule-opener';
+import { keepOpener, readOpener } from './rule-opener';
+
+describe('keepOpener', () => {
+  it('carries the opener into the next entry, and nothing else', () => {
+    const ruleOpener = { href: '/projects/p-1/board', index: 2 };
+
+    expect(keepOpener({ ruleOpener, __TSR_index: 3 })).toEqual({ ruleOpener });
+  });
+
+  it('starts the next entry empty when there is no opener', () => {
+    expect(keepOpener({ __TSR_index: 3 })).toEqual({});
+  });
+});
 
 describe('readOpener', () => {
   it('returns the opener an entry carries, as the same object', () => {

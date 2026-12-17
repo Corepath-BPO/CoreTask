@@ -35,12 +35,25 @@ export function readOpener(value: unknown): RuleOpener | undefined {
 }
 
 /**
+ * The `state` of a navigation into a rule: from the entry being left, the one
+ * being entered. A link's `state` takes it as it is.
+ */
+export type OpenedFrom = (previous: HistoryState & { __TSR_index?: number }) => HistoryState;
+
+/**
+ * For a move from one rule to another — saved, or replaced by a template —
+ * where the page that opened the first is still the one to close back to.
+ */
+export const keepOpener: OpenedFrom = (previous) =>
+  previous.ruleOpener ? { ruleOpener: previous.ruleOpener } : {};
+
+/**
  * History state for a link that opens a rule from the current page.
  *
  * Read when the link is followed, not when it renders, so the popover does not
  * have to subscribe every section's header to the location to know it.
  */
-export function useOpenedFromHere(): (previous: { __TSR_index?: number }) => HistoryState {
+export function useOpenedFromHere(): OpenedFrom {
   const router = useRouter();
 
   return (previous) => {

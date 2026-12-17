@@ -133,7 +133,8 @@ export function SectionAutomationPopover({
   const canManage = useProjectAccess(project).canManage;
 
   const { data: rules, isLoading } = useSectionAutomations(workspace?.id, projectId, sectionId);
-  // A rule opened or started from here closes back to this board.
+  // A rule opened or started from here, the library included, closes back to
+  // this board.
   const openedFromHere = useOpenedFromHere();
 
   const summary = summarise(rules ?? []);
@@ -280,6 +281,7 @@ export function SectionAutomationPopover({
         canManage={canManage}
         sectionId={sectionId}
         sectionName={sectionName}
+        openedFrom={openedFromHere}
       />
     </>
   );
