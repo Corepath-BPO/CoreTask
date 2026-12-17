@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TaskRowMenuProvider } from '@/features/tasks/components/task-row-menu';
 import { renderWithProviders, setupUser } from '@/test/test-utils';
 
+import type * as ProjectAccessModule from '../lib/project-access';
 import { ProjectListView } from './project-list-view';
 
 const mocks = vi.hoisted(() => ({
@@ -79,7 +80,7 @@ vi.mock('../hooks/use-projects', () => ({
 }));
 // The project's cap is project-access's own business; here the page's role stands.
 vi.mock('../lib/project-access', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../lib/project-access')>()),
+  ...(await importOriginal<typeof ProjectAccessModule>()),
   roleForProjectItem: (_projectId: unknown, _project: unknown, role: WorkspaceRole) => role,
 }));
 vi.mock('@/features/tasks/hooks/use-tasks', () => ({
