@@ -915,7 +915,19 @@ const goalsRoute = createRoute({
 const calendarRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: '/calendar',
-  component: CalendarPage,
+  // `?task=` or `?ticket=` names the entry open over the month, so a click on
+  // the calendar opens the thing in place and the link to it can be shared.
+  validateSearch: (search: Record<string, unknown>): { task?: string; ticket?: string } => {
+    const task = search['task'];
+    if (typeof task === 'string' && UUID_PATTERN.test(task)) return { task };
+    const ticket = search['ticket'];
+    if (typeof ticket === 'string' && /^[A-Z]{2,8}-\d+$/i.test(ticket)) return { ticket };
+    return {};
+  },
+  component: function CalendarRoute() {
+    const { task, ticket } = calendarRoute.useSearch();
+    return <CalendarPage taskId={task ?? null} ticketKey={ticket ?? null} />;
+  },
 });
 
 const reportsRoute = createRoute({
