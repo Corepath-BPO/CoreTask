@@ -15,7 +15,6 @@ import {
 } from '@coretask/contracts';
 import type { ProjectFieldMetadata, Task, TaskCustomFieldValue, TaskDetail } from '@coretask/types';
 import {
-  Archive,
   ArchiveRestore,
   ArrowRightToLine,
   Calendar,
@@ -35,6 +34,7 @@ import {
   MoreHorizontal,
   Plus,
   Repeat2,
+  Trash2,
   UserRound,
   Zap,
 } from 'lucide-react';
@@ -126,6 +126,7 @@ import { useCurrentUser } from '@/stores/auth.store';
 import {
   useArchiveTask,
   useCreateTask,
+  useDeleteTask,
   useMoveTaskToSection,
   useTaskDetail,
   useUpdateTask,
@@ -541,7 +542,9 @@ function TaskDetailBody({
   // A project COMMENTER writes in the thread though the rest stays read-only.
   const commentRole = conversationRoleForProjectItem(task.projectId, project, workspaceRole);
   const updateTask = useUpdateTask(workspaceId);
+  // Restore, for a deleted task opened here; deleting goes through `deleteTask`.
   const archiveTask = useArchiveTask(workspaceId);
+  const deleteTask = useDeleteTask(workspaceId);
   const createTask = useCreateTask(workspaceId);
   const moveTask = useMoveTaskToSection(workspaceId);
   // The ticket routes: a ticket's edits 404 on the task endpoints.
@@ -686,11 +689,7 @@ function TaskDetailBody({
           : null,
       archive:
         canArchive && !ticket && task.archivedAt === null
-          ? () =>
-              archiveTask.mutate(
-                { taskId: task.id, archived: false },
-                { onSuccess: () => onClose() },
-              )
+          ? () => deleteTask.mutate(task.id, { onSuccess: () => onClose() })
           : null,
     },
     { enabled: active, priority: SHORTCUT_PRIORITY.panel },
@@ -727,7 +726,7 @@ function TaskDetailBody({
             </>
           )}
           {task.section && <Badge variant="muted">{task.section.name}</Badge>}
-          {task.archivedAt && <Badge variant="destructive">Archived</Badge>}
+          {task.archivedAt && <Badge variant="destructive">Deleted</Badge>}
         </div>
 
         {task.parentTicket && (
@@ -1398,12 +1397,10 @@ function TaskDetailBody({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       variant="destructive"
-                      onSelect={() =>
-                        archiveTask.mutate({ taskId: menu.subtask.id, archived: false })
-                      }
+                      onSelect={() => deleteTask.mutate(menu.subtask.id)}
                     >
-                      <Archive />
-                      Archive subtask
+                      <Trash2 />
+                      Delete subtask
                     </DropdownMenuItem>
                   </>
                 )}
@@ -1426,23 +1423,23 @@ function TaskDetailBody({
           {task.completedAt ? ` · completed ${formatDueDate(task.completedAt)}` : ''}
         </span>
 
-        {/* Tickets archive through their own endpoints, which this panel does
-            not speak yet. */}
+        {/* Tickets are deleted through their own endpoints, which this panel
+            does not speak yet. Delete is the task route's reversible archive,
+            so a deleted task opened here offers Restore. */}
         {canArchive && !ticket && (
           <Button
             variant={task.archivedAt ? 'outline' : 'ghost'}
             size="sm"
             className={cn(!task.archivedAt && 'text-destructive hover:text-destructive')}
-            loading={archiveTask.isPending}
+            loading={archiveTask.isPending || deleteTask.isPending}
             onClick={() =>
-              archiveTask.mutate(
-                { taskId: task.id, archived: task.archivedAt !== null },
-                { onSuccess: () => task.archivedAt === null && onClose() },
-              )
+              task.archivedAt
+                ? archiveTask.mutate({ taskId: task.id, archived: true })
+                : deleteTask.mutate(task.id, { onSuccess: () => onClose() })
             }
           >
-            {task.archivedAt ? <ArchiveRestore /> : <Archive />}
-            {task.archivedAt ? 'Restore' : 'Archive'}
+            {task.archivedAt ? <ArchiveRestore /> : <Trash2 />}
+            {task.archivedAt ? 'Restore' : 'Delete'}
           </Button>
         )}
       </footer>
@@ -1691,7 +1688,7 @@ function TaskActionsMenu({
   onClose: () => void;
 }) {
   const createTask = useCreateTask(workspaceId);
-  const archiveTask = useArchiveTask(workspaceId);
+  const deleteTask = useDeleteTask(workspaceId);
   const { data: project } = useProject(workspaceId, task.projectId ?? '');
   // The same project cap the body applies — a viewer's menu offers no edits.
   const effective = roleForProjectItem(task.projectId, project, role);
@@ -1794,15 +1791,10 @@ function TaskActionsMenu({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={() =>
-                  archiveTask.mutate(
-                    { taskId: task.id, archived: false },
-                    { onSuccess: () => onClose() },
-                  )
-                }
+                onSelect={() => deleteTask.mutate(task.id, { onSuccess: () => onClose() })}
               >
-                <Archive />
-                Archive task
+                <Trash2 />
+                Delete task
               </DropdownMenuItem>
             </>
           )}

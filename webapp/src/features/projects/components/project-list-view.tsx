@@ -1246,7 +1246,7 @@ export function ProjectListView({
               `Set ${field.name} on`,
             )
           }
-          onArchive={() => runBulk({ archived: true }, 'Archived')}
+          onArchive={() => runBulk({ archived: true }, 'Deleted')}
           onClear={clearSelection}
           manualRules={manualRules}
           onRunRule={(rule) =>

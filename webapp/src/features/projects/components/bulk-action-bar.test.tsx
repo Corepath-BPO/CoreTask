@@ -76,24 +76,24 @@ describe('BulkActionBar', () => {
 
     expect(screen.getByRole('combobox', { name: 'Status' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Priority' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Archive' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Assignee' })).toBeEnabled();
   });
 
-  it('offers Archive only to those who may archive', () => {
+  it('offers Delete only to those who may archive', () => {
     renderBar({ canArchive: false });
 
-    expect(screen.queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
   });
 
-  it('confirms before archiving, then fires once', () => {
+  it('confirms before deleting, then fires once', () => {
     const { onArchive } = renderBar();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = screen.getByRole('alertdialog');
-    expect(dialog).toHaveTextContent('Archive 3 tasks?');
+    expect(dialog).toHaveTextContent('Delete 3 tasks?');
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
     expect(onArchive).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
