@@ -975,17 +975,22 @@ describe('Tasks (e2e)', () => {
       const notifications = await context.prisma.notification.findMany({
         where: { userId: member.userId, type: 'TASK_ASSIGNED' },
       });
-      expect(notifications).toHaveLength(1);
+      // Names who gave it, not only that it happened.
+      expect(notifications).toEqual([
+        expect.objectContaining({ title: 'Test User assigned you a task', body: 'For you' }),
+      ]);
     });
 
-    it('does not notify you about your own assignment', async () => {
+    it('tells you when you assign yourself', async () => {
       const scope = await setupScope();
       await createTask(scope, { title: 'Mine', assigneeId: scope.owner.userId });
 
       const notifications = await context.prisma.notification.findMany({
         where: { userId: scope.owner.userId, type: 'TASK_ASSIGNED' },
       });
-      expect(notifications).toHaveLength(0);
+      expect(notifications).toEqual([
+        expect.objectContaining({ title: 'You assigned yourself a task', body: 'Mine' }),
+      ]);
     });
   });
 

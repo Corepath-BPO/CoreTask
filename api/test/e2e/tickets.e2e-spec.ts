@@ -602,10 +602,10 @@ describe('Tickets (e2e)', () => {
       expect(inbox.body.data.unreadCount).toBeGreaterThan(0);
     });
 
-    it('does not notify someone who assigned a ticket to themselves', async () => {
+    it('tells someone who assigned a ticket to themselves, as their own act', async () => {
       const scope = await setupScope();
 
-      await createTicket(scope, { title: 'Mine', assigneeId: scope.owner.userId });
+      const ticket = await createTicket(scope, { title: 'Mine', assigneeId: scope.owner.userId });
 
       const inbox = await request(server())
         .get(url(`/workspaces/${scope.workspaceId}/notifications`))
@@ -613,9 +613,11 @@ describe('Tickets (e2e)', () => {
         .expect(200);
 
       const ticketNotifications = inbox.body.data.items.filter(
-        (item: { entity: string | null }) => item.entity === 'TICKET',
+        (item: { type: string }) => item.type === 'TICKET_ASSIGNED',
       );
-      expect(ticketNotifications).toHaveLength(0);
+      expect(ticketNotifications).toEqual([
+        expect.objectContaining({ title: `You assigned yourself ${ticket.key}`, body: 'Mine' }),
+      ]);
     });
   });
 
