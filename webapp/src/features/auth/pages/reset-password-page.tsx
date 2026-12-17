@@ -42,6 +42,9 @@ function takeToken(): string {
  */
 export function ResetPasswordPage() {
   const [token] = useState(takeToken);
+  // A set-up link, sent to a member who has never signed in, opens this page
+  // too: choosing a password is what sets the account up.
+  const [setup] = useState(() => new URLSearchParams(window.location.search).get('setup') === '1');
   const clearSession = useAuthStore((state) => state.clear);
   const reset = useMutation({
     mutationFn: (password: string) => authApi.resetPassword(token, password),
@@ -78,9 +81,13 @@ export function ResetPasswordPage() {
   if (reset.isSuccess) {
     return (
       <ResetShell>
-        <h1 className="text-2xl font-semibold tracking-tight">Password changed</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {setup ? 'Your account is ready' : 'Password changed'}
+        </h1>
         <p className="text-sm text-muted-foreground">
-          You have been signed out everywhere. Sign in with your new password.
+          {setup
+            ? 'Sign in with your e-mail address and the password you just chose.'
+            : 'You have been signed out everywhere. Sign in with your new password.'}
         </p>
         <Button asChild className="w-full">
           <Link to="/login">Sign in</Link>
@@ -101,7 +108,9 @@ export function ResetPasswordPage() {
   return (
     <ResetShell>
       <div className="space-y-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight">Choose a new password</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {setup ? 'Set up your account' : 'Choose a new password'}
+        </h1>
         <p className="text-sm text-muted-foreground">
           At least 10 characters, with three of: lowercase, uppercase, a number, a symbol.
         </p>
@@ -143,7 +152,7 @@ export function ResetPasswordPage() {
           />
         </Field>
         <Button type="submit" className="w-full" loading={busy}>
-          {busy ? 'Saving…' : 'Set new password'}
+          {busy ? 'Saving…' : setup ? 'Set password' : 'Set new password'}
         </Button>
       </form>
     </ResetShell>

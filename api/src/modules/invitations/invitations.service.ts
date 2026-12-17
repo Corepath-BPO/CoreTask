@@ -6,7 +6,9 @@ import {
   INVITATION_EXPIRY_DAYS,
   INVITATION_TOKEN_BYTES,
   MAX_PENDING_INVITATIONS,
+  MAX_RESEND_INVITES,
   NotificationType,
+  PASSWORD_RESET_RESEND_SECONDS,
   ProjectMemberRole,
   WorkspaceRole,
   canGrantRole,
@@ -15,6 +17,8 @@ import {
 import type {
   AcceptInvitationResult,
   AdminInvitationLink,
+  MemberAwaitingSignIn,
+  ResendInvitesResult,
   WorkspaceInvitation,
   WorkspaceInvitationPreview,
 } from '@coretask/types';
@@ -45,6 +49,32 @@ interface ProjectPlacement {
 type InvitationWithInviter = Prisma.WorkspaceInvitationGetPayload<{
   include: typeof invitationInclude;
 }>;
+
+/**
+ * An account nobody has ever signed in to: no password, no Google, Microsoft
+ * or SAML sign-in, never a session — what the Asana import leaves for each
+ * person it brings in. The admin console calls the same people "Not signed up".
+ */
+const NEVER_SIGNED_IN = {
+  isServiceAccount: false,
+  isActive: true,
+  deletedAt: null,
+  passwordHash: null,
+  lastLoginAt: null,
+  identities: { none: {} },
+  refreshTokens: { none: {} },
+} satisfies Prisma.UserWhereInput;
+
+/** What every e-mail of one "Resend invites" shares. */
+interface ResendContext {
+  workspaceId: string;
+  workspaceName: string;
+  actorId: string;
+  actorRole: WorkspaceRole;
+  actorName: string;
+  /** Anyone sent something after this is skipped: a double click, or two admins at once. */
+  since: Date;
+}
 
 @Injectable()
 export class InvitationsService {
@@ -286,6 +316,90 @@ export class InvitationsService {
       url: `${this.config.webOrigin}/invitations/${token}`,
       expiresAt: expiresAt.toISOString(),
     };
+  }
+
+  /**
+   * The members who have never signed in, for the Members page to offer them
+   * a set-up link. Deactivated members are left out: they could not get in.
+   */
+  async awaitingSignIn(workspaceId: string): Promise<MemberAwaitingSignIn[]> {
+    const members = await this.prisma.workspaceMember.findMany({
+      where: { workspaceId, deactivatedAt: null, user: NEVER_SIGNED_IN },
+      select: {
+        id: true,
+        user: {
+          select: {
+            passwordResetTokens: {
+              where: { usedAt: null },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              select: { createdAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    return members.map((member) => ({
+      memberId: member.id,
+      lastSentAt: member.user.passwordResetTokens[0]?.createdAt.toISOString() ?? null,
+    }));
+  }
+
+  /**
+   * "Resend invite", to one person or many.
+   *
+   * A pending invitation gets its e-mail again with a new link, which ends the
+   * old one, and a full week. A member who has never signed in cannot be
+   * invited, being one already, so they get a link to choose a password: the
+   * link "Forgot password" would send them, which anyone may ask for, lasting
+   * as long as an invitation does.
+   *
+   * Whoever it cannot reach is skipped rather than failing the rest: signed in
+   * since, sent something under a minute ago, no longer pending, or invited at
+   * a role the sender could not grant themselves.
+   */
+  async resend(
+    workspaceId: string,
+    actorId: string,
+    actorRole: WorkspaceRole,
+    input: { memberIds?: string[]; invitationIds?: string[] },
+  ): Promise<ResendInvitesResult> {
+    const memberIds = [...new Set(input.memberIds ?? [])];
+    const invitationIds = [...new Set(input.invitationIds ?? [])];
+    const asked = memberIds.length + invitationIds.length;
+    if (asked === 0) {
+      throw AppException.badRequest('BAD_REQUEST', 'Choose who to send it to.');
+    }
+    if (asked > MAX_RESEND_INVITES) {
+      throw AppException.badRequest(
+        'BAD_REQUEST',
+        `Send to at most ${MAX_RESEND_INVITES} people at a time.`,
+      );
+    }
+
+    const [workspace, actor] = await Promise.all([
+      this.prisma.workspace.findUniqueOrThrow({
+        where: { id: workspaceId },
+        select: { name: true },
+      }),
+      this.prisma.user.findUniqueOrThrow({ where: { id: actorId }, select: { name: true } }),
+    ]);
+    const context: ResendContext = {
+      workspaceId,
+      workspaceName: workspace.name,
+      actorId,
+      actorRole,
+      actorName: actor.name,
+      since: new Date(Date.now() - PASSWORD_RESET_RESEND_SECONDS * 1_000),
+    };
+
+    const sent =
+      (await this.sendSetUpLinks(context, memberIds)) +
+      (await this.resendInvitations(context, invitationIds));
+
+    this.logger.log({ workspaceId, sent, skipped: asked - sent }, 'Invitations resent');
+    return { sent, skipped: asked - sent };
   }
 
   async revoke(workspaceId: string, actorId: string, invitationId: string): Promise<void> {
@@ -530,6 +644,130 @@ export class InvitationsService {
   // -------------------------------------------------------------------------
 
   /**
+   * A set-up link for each named member who has still never signed in. The
+   * token is a reset token, as "Forgot password" makes, and replaces any
+   * unused one; using it sets the password and confirms the address.
+   */
+  private async sendSetUpLinks(context: ResendContext, memberIds: string[]): Promise<number> {
+    if (memberIds.length === 0) return 0;
+
+    const members = await this.prisma.workspaceMember.findMany({
+      where: {
+        id: { in: memberIds },
+        workspaceId: context.workspaceId,
+        deactivatedAt: null,
+        user: {
+          ...NEVER_SIGNED_IN,
+          passwordResetTokens: { none: { createdAt: { gt: context.since } } },
+        },
+      },
+      select: { user: { select: { id: true, email: true, name: true } } },
+    });
+
+    for (const { user } of members) {
+      const token = randomBytes(INVITATION_TOKEN_BYTES).toString('base64url');
+      const expiresAt = new Date(Date.now() + INVITATION_EXPIRY_DAYS * 86_400_000);
+      await this.prisma.$transaction([
+        this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } }),
+        this.prisma.passwordResetToken.create({
+          data: { userId: user.id, tokenHash: hashToken(token), expiresAt },
+        }),
+      ]);
+
+      await this.emails.enqueueAccountSetup({
+        email: user.email,
+        name: user.name,
+        token,
+        workspaceName: context.workspaceName,
+        invitedByName: context.actorName,
+        expiresAt: expiresAt.toISOString(),
+      });
+
+      await this.activity.record({
+        workspaceId: context.workspaceId,
+        actorId: context.actorId,
+        action: ActivityAction.UPDATED,
+        entity: ActivityEntity.WORKSPACE_MEMBER,
+        entityId: user.id,
+        summary: `Sent ${user.email} a link to set up their account`,
+        metadata: { email: user.email },
+      });
+    }
+
+    return members.length;
+  }
+
+  /**
+   * Each named invitation that is still pending, e-mailed again with a new
+   * link and a full week. It keeps its role, team, project and inviter.
+   */
+  private async resendInvitations(
+    context: ResendContext,
+    invitationIds: string[],
+  ): Promise<number> {
+    if (invitationIds.length === 0) return 0;
+
+    const invitations = await this.prisma.workspaceInvitation.findMany({
+      where: {
+        id: { in: invitationIds },
+        workspaceId: context.workspaceId,
+        acceptedAt: null,
+        revokedAt: null,
+        updatedAt: { lte: context.since },
+      },
+      include: invitationInclude,
+    });
+    // Someone who joined another way since has nothing left to accept.
+    const joined = await this.prisma.workspaceMember.findMany({
+      where: {
+        workspaceId: context.workspaceId,
+        user: { email: { in: invitations.map((invitation) => invitation.email) } },
+      },
+      select: { user: { select: { email: true } } },
+    });
+    const members = new Set(joined.map((member) => member.user.email));
+
+    let sent = 0;
+    for (const invitation of invitations) {
+      // Renewing an offer is making it again, so the rule for making one holds.
+      if (members.has(invitation.email) || !canGrantRole(context.actorRole, invitation.role)) {
+        continue;
+      }
+
+      const token = randomBytes(INVITATION_TOKEN_BYTES).toString('base64url');
+      const expiresAt = new Date(Date.now() + INVITATION_EXPIRY_DAYS * 86_400_000);
+      await this.prisma.workspaceInvitation.update({
+        where: { id: invitation.id },
+        data: { tokenHash: hashToken(token), expiresAt },
+      });
+
+      await this.emails.enqueueInvitation({
+        email: invitation.email,
+        token,
+        workspaceName: context.workspaceName,
+        invitedByName: invitation.invitedBy?.name ?? context.actorName,
+        role: invitation.role,
+        teamName: invitation.team?.name ?? null,
+        projectName: invitation.project?.name ?? null,
+        expiresAt: expiresAt.toISOString(),
+      });
+
+      await this.activity.record({
+        workspaceId: context.workspaceId,
+        actorId: context.actorId,
+        action: ActivityAction.UPDATED,
+        entity: ActivityEntity.WORKSPACE_MEMBER,
+        entityId: invitation.id,
+        summary: `Resent the invitation to ${invitation.email}`,
+        metadata: { email: invitation.email },
+      });
+      sent += 1;
+    }
+
+    return sent;
+  }
+
+  /**
    * Resolves a token to an invitation that can still be used.
    *
    * Every rejection is the same 404, whether the token is unknown, revoked,
@@ -608,7 +846,8 @@ export class InvitationsService {
 /**
  * SHA-256 rather than a slow KDF: the token already carries 256 bits of
  * entropy, so the hash exists to make a database leak unusable, not to resist
- * guessing. Same reasoning as refresh tokens.
+ * guessing. Same reasoning as refresh tokens. A set-up link's reset token is
+ * hashed with this too, so it must stay what `AuthService` checks a reset with.
  */
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');

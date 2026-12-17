@@ -144,6 +144,55 @@ export function invitationEmail(params: {
 }
 
 /**
+ * For a member who has never signed in: an account made for them, by the Asana
+ * import say. They are in the workspace already, so there is nothing to accept;
+ * the link opens the reset page, where choosing a password sets the account up.
+ * `setup=1` lets that page say so instead of talking about a reset.
+ */
+export function accountSetupEmail(params: {
+  to: string;
+  name: string;
+  token: string;
+  workspaceName: string;
+  invitedByName: string;
+  expiresAt: string;
+  webUrl: string;
+}): EmailMessage {
+  const firstName = params.name.split(' ')[0] ?? params.name;
+  const link = `${params.webUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(params.token)}&setup=1`;
+  const expires = new Date(params.expiresAt).toUTCString();
+  const note = `The link works once, until ${expires}. If you were not expecting it, you can ignore this e-mail.`;
+
+  return {
+    to: params.to,
+    subject: `${params.invitedByName} invited you to ${params.workspaceName} on CoreTask`,
+    text: [
+      `Hi ${firstName},`,
+      '',
+      `${params.invitedByName} has added you to the "${params.workspaceName}" workspace on CoreTask. Your account is ready: choose a password to sign in.`,
+      link,
+      '',
+      note,
+      '',
+      '— The CoreTask team',
+    ].join('\n'),
+    html: renderEmailHtml({
+      webUrl: params.webUrl,
+      preheader: `${params.invitedByName} invited you to ${params.workspaceName}.`,
+      heading: `${params.invitedByName} invited you to ${params.workspaceName}`,
+      bodyHtml: [
+        paragraph(`Hi ${escapeHtml(firstName)},`),
+        paragraph(
+          `You have been added to the <strong style="color:#18181b;">${escapeHtml(params.workspaceName)}</strong> workspace on CoreTask. Your account is ready: choose a password to sign in.`,
+        ),
+      ].join(''),
+      cta: { label: 'Set up my account', href: link },
+      note,
+    }),
+  };
+}
+
+/**
  * The "forgot password" link. Points at the web app's reset page; says how
  * long it works and what to do if the reader did not ask.
  */

@@ -473,6 +473,11 @@ export const ApiRoutes = {
     create: (workspaceId: string) => `/workspaces/${workspaceId}/invitations`,
     revoke: (workspaceId: string, invitationId: string) =>
       `/workspaces/${workspaceId}/invitations/${invitationId}`,
+    /** Members who have never signed in, so the Members page can offer them a new link. */
+    awaitingSignIn: (workspaceId: string) =>
+      `/workspaces/${workspaceId}/invitations/awaiting-sign-in`,
+    /** Sends again: a pending invitation's e-mail, or a member's set-up link. */
+    resend: (workspaceId: string) => `/workspaces/${workspaceId}/invitations/resend`,
     /** Readable without a session, so the sign-in page can name the workspace. */
     preview: (token: string) => `/invitations/${token}`,
     accept: (token: string) => `/invitations/${token}/accept`,

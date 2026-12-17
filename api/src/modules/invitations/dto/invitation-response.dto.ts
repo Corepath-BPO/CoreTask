@@ -1,6 +1,31 @@
 import { PROJECT_MEMBER_ROLES, WORKSPACE_ROLES } from '@coretask/contracts';
 import { ApiProperty } from '@nestjs/swagger';
 
+/** A member who has never signed in, as the Members page lists them. */
+export class MemberAwaitingSignInDto {
+  @ApiProperty({ format: 'uuid' })
+  memberId!: string;
+
+  @ApiProperty({
+    format: 'date-time',
+    nullable: true,
+    description: 'When the newest unused set-up or reset link went to them; null when none has.',
+  })
+  lastSentAt!: string | null;
+}
+
+export class ResendInvitesResultDto {
+  @ApiProperty({ example: 3, description: 'How many e-mails went out.' })
+  sent!: number;
+
+  @ApiProperty({
+    example: 1,
+    description:
+      'How many got nothing: signed in since, sent one under a minute ago, no longer pending, or at a role the sender may not grant.',
+  })
+  skipped!: number;
+}
+
 export class InvitationInviterDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;

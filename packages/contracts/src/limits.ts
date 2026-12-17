@@ -155,6 +155,8 @@ export const INVITATION_EXPIRY_DAYS = 7;
 export const INVITATION_TOKEN_BYTES = 32;
 /** A workspace cannot have an unbounded number of offers outstanding. */
 export const MAX_PENDING_INVITATIONS = 200;
+/** How many people one "Resend invites" may reach: members and invitations together. */
+export const MAX_RESEND_INVITES = 200;
 
 export const PAGINATION_DEFAULT_PAGE = 1;
 export const PAGINATION_DEFAULT_LIMIT = 20;

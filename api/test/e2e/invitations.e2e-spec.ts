@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto';
 import { API_PREFIX, INVITATION_EXPIRY_DAYS, WorkspaceRole } from '@coretask/contracts';
 import request from 'supertest';
 
+import { EmailQueue } from '../../src/jobs/email/email.queue';
+import type { AccountSetupEmailJobData, InvitationEmailJobData } from '../../src/jobs/queue-names';
+
 import {
   closeTestContext,
   confirmEmail,
@@ -572,6 +575,210 @@ describe('Invitations (e2e)', () => {
       await request(server())
         .get(url(`/invitations/${token}`))
         .expect(200);
+    });
+  });
+
+  /**
+   * "Resend invite": a pending invitation's e-mail again, or — for someone the
+   * Asana import made a member, who has never signed in — a link to choose a
+   * password. The queue is watched, as the password reset tests do, since that
+   * is the last place the raw token is seen.
+   */
+  describe('resending', () => {
+    let setUpLinks: AccountSetupEmailJobData[];
+    let invitationEmails: InvitationEmailJobData[];
+
+    beforeEach(() => {
+      setUpLinks = [];
+      invitationEmails = [];
+      const queue = context.app.get(EmailQueue);
+      jest.spyOn(queue, 'enqueueAccountSetup').mockImplementation(async (data) => {
+        setUpLinks.push(data);
+      });
+      jest.spyOn(queue, 'enqueueInvitation').mockImplementation(async (data) => {
+        invitationEmails.push(data);
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    /** What the Asana import leaves: an account with no password, made a member. */
+    const addNeverSignedIn = async (scope: Scope, name = 'Nora Jackson') => {
+      const user = await context.prisma.user.create({
+        data: { email: uniqueEmail('imported'), name, passwordHash: null },
+      });
+      const member = await context.prisma.workspaceMember.create({
+        data: { workspaceId: scope.workspaceId, userId: user.id, role: WorkspaceRole.MEMBER },
+      });
+      return { memberId: member.id, userId: user.id, email: user.email };
+    };
+
+    const resend = (
+      scope: Scope,
+      body: { memberIds?: string[]; invitationIds?: string[] },
+      actor?: Actor,
+    ) =>
+      request(server())
+        .post(`${invitationsUrl(scope)}/resend`)
+        .set('Authorization', `Bearer ${(actor ?? scope.owner).token}`)
+        .send(body);
+
+    const awaiting = async (scope: Scope) => {
+      const response = await request(server())
+        .get(`${invitationsUrl(scope)}/awaiting-sign-in`)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      return response.body.data as Array<{ memberId: string; lastSentAt: string | null }>;
+    };
+
+    /** Past the one-minute guard against sending twice. */
+    const age = async (invitationId: string) => {
+      await context.prisma.workspaceInvitation.update({
+        where: { id: invitationId },
+        data: { updatedAt: new Date(Date.now() - 5 * 60_000) },
+      });
+    };
+
+    it('lists only the members who have never signed in', async () => {
+      const scope = await setupScope();
+      const imported = await addNeverSignedIn(scope);
+      await addMember(scope, await registerUser('Signed Up'), WorkspaceRole.MEMBER);
+
+      expect(await awaiting(scope)).toEqual([{ memberId: imported.memberId, lastSentAt: null }]);
+    });
+
+    it('sends a member a set-up link that sets their password and lets them in', async () => {
+      const scope = await setupScope();
+      const imported = await addNeverSignedIn(scope);
+
+      const response = await resend(scope, { memberIds: [imported.memberId] }).expect(200);
+      expect(response.body.data).toEqual({ sent: 1, skipped: 0 });
+      expect(setUpLinks).toEqual([
+        expect.objectContaining({
+          email: imported.email,
+          name: 'Nora Jackson',
+          workspaceName: 'Acme Product',
+          invitedByName: 'Test User',
+          token: expect.any(String),
+        }),
+      ]);
+      // It lasts as long as an invitation, not an hour like a reset.
+      const expires = new Date(setUpLinks[0]!.expiresAt).getTime();
+      expect(expires).toBeGreaterThan(Date.now() + (INVITATION_EXPIRY_DAYS - 1) * 86_400_000);
+      expect((await awaiting(scope))[0]?.lastSentAt).toEqual(expect.any(String));
+
+      await request(server())
+        .post(url('/auth/reset-password'))
+        .send({ token: setUpLinks[0]!.token, password: VALID_PASSWORD })
+        .expect(204);
+      await request(server())
+        .post(url('/auth/login'))
+        .send({ email: imported.email, password: VALID_PASSWORD })
+        .expect(200);
+      expect(await awaiting(scope)).toEqual([]);
+    });
+
+    it('skips a member who has signed in, and one sent a link a moment ago', async () => {
+      const scope = await setupScope();
+      const imported = await addNeverSignedIn(scope);
+      const signedUp = await registerUser('Signed Up');
+      await addMember(scope, signedUp, WorkspaceRole.MEMBER);
+      const signedUpMember = await context.prisma.workspaceMember.findFirstOrThrow({
+        where: { workspaceId: scope.workspaceId, userId: signedUp.userId },
+      });
+
+      const first = await resend(scope, {
+        memberIds: [imported.memberId, signedUpMember.id],
+      }).expect(200);
+      expect(first.body.data).toEqual({ sent: 1, skipped: 1 });
+
+      const again = await resend(scope, { memberIds: [imported.memberId] }).expect(200);
+      expect(again.body.data).toEqual({ sent: 0, skipped: 1 });
+      expect(setUpLinks).toHaveLength(1);
+    });
+
+    it('sends a pending invitation again with a new link, and the old one stops working', async () => {
+      const scope = await setupScope();
+      const invitation = await invite(scope, 'ada@example.com', WorkspaceRole.ADMIN);
+      const oldToken = await setToken(invitation.id, 'old-token');
+      await age(invitation.id);
+      // The first e-mail, from inviting, is not the one under test.
+      invitationEmails = [];
+
+      const response = await resend(scope, { invitationIds: [invitation.id] }).expect(200);
+      expect(response.body.data).toEqual({ sent: 1, skipped: 0 });
+      expect(invitationEmails).toEqual([
+        expect.objectContaining({ email: 'ada@example.com', role: WorkspaceRole.ADMIN }),
+      ]);
+
+      await request(server())
+        .get(url(`/invitations/${oldToken}`))
+        .expect(404);
+      await request(server())
+        .get(url(`/invitations/${invitationEmails[0]!.token}`))
+        .expect(200);
+    });
+
+    it('skips an invitation sent under a minute ago', async () => {
+      const scope = await setupScope();
+      const invitation = await invite(scope, 'ada@example.com');
+
+      const response = await resend(scope, { invitationIds: [invitation.id] }).expect(200);
+      expect(response.body.data).toEqual({ sent: 0, skipped: 1 });
+    });
+
+    it('does both at once', async () => {
+      const scope = await setupScope();
+      const imported = await addNeverSignedIn(scope);
+      const invitation = await invite(scope, 'ada@example.com');
+      await age(invitation.id);
+
+      const response = await resend(scope, {
+        memberIds: [imported.memberId],
+        invitationIds: [invitation.id],
+      }).expect(200);
+      expect(response.body.data).toEqual({ sent: 2, skipped: 0 });
+    });
+
+    it('skips an invitation at a role above the sender’s own', async () => {
+      const scope = await setupScope();
+      const admin = await registerUser('An Admin');
+      await addMember(scope, admin, WorkspaceRole.ADMIN);
+      const invitation = await invite(scope, 'ada@example.com', WorkspaceRole.SUPER_ADMIN);
+      await age(invitation.id);
+
+      const response = await resend(scope, { invitationIds: [invitation.id] }, admin).expect(200);
+      expect(response.body.data).toEqual({ sent: 0, skipped: 1 });
+    });
+
+    it('will not reach into another workspace', async () => {
+      const scope = await setupScope();
+      const other = await setupScope();
+      const imported = await addNeverSignedIn(other);
+
+      const response = await resend(scope, { memberIds: [imported.memberId] }).expect(200);
+      expect(response.body.data).toEqual({ sent: 0, skipped: 1 });
+      expect(setUpLinks).toEqual([]);
+    });
+
+    it('refuses a member', async () => {
+      const scope = await setupScope();
+      const member = await registerUser('Plain Member');
+      await addMember(scope, member, WorkspaceRole.MEMBER);
+      const imported = await addNeverSignedIn(scope);
+
+      await resend(scope, { memberIds: [imported.memberId] }, member).expect(403);
+      await request(server())
+        .get(`${invitationsUrl(scope)}/awaiting-sign-in`)
+        .set('Authorization', `Bearer ${member.token}`)
+        .expect(403);
+    });
+
+    it('refuses a request that names nobody', async () => {
+      const scope = await setupScope();
+      await resend(scope, {}).expect(400);
     });
   });
 });

@@ -106,6 +106,27 @@ describe('choosing a new password', () => {
     );
   });
 
+  /** The link sent to a member who has never signed in lands here too. */
+  it('talks about setting up the account when the link was a set-up link', async () => {
+    window.history.replaceState(null, '', '/reset-password?token=tok-setup&setup=1');
+    resetPassword.mockResolvedValue(undefined);
+    const user = setupUser();
+    await renderWithRouter(ResetPasswordPage, {
+      initialPath: '/reset-password',
+    });
+
+    expect(screen.getByRole('heading', { name: 'Set up your account' })).toBeInTheDocument();
+    expect(window.location.search).toBe('?setup=1');
+    await user.type(screen.getByLabelText(/^new password/i), 'Brand-new-pass-2026');
+    await user.type(screen.getByLabelText(/^confirm new password/i), 'Brand-new-pass-2026');
+    await user.click(screen.getByRole('button', { name: 'Set password' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Your account is ready' }),
+    ).toBeInTheDocument();
+    expect(resetPassword).toHaveBeenCalledWith('tok-setup', 'Brand-new-pass-2026');
+  });
+
   it('says so when the link has no token', async () => {
     window.history.replaceState(null, '', '/reset-password');
     await renderWithRouter(ResetPasswordPage, {

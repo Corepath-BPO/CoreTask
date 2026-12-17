@@ -1,6 +1,8 @@
 import { WorkspaceRole } from '@coretask/contracts';
 import type {
   AcceptInvitationResult,
+  MemberAwaitingSignIn,
+  ResendInvitesResult,
   WorkspaceInvitation,
   WorkspaceInvitationPreview,
 } from '@coretask/types';
@@ -37,10 +39,12 @@ import { WorkspaceMemberGuard } from '../workspace-members/workspace-member.guar
 
 import {
   AcceptInvitationResultDto,
+  MemberAwaitingSignInDto,
+  ResendInvitesResultDto,
   WorkspaceInvitationDto,
   WorkspaceInvitationPreviewDto,
 } from './dto/invitation-response.dto';
-import { CreateInvitationDto } from './dto/invitation.dto';
+import { CreateInvitationDto, ResendInvitesDto } from './dto/invitation.dto';
 import { InvitationsService } from './invitations.service';
 
 /**
@@ -90,6 +94,41 @@ export class WorkspaceInvitationsController {
     @Body() dto: CreateInvitationDto,
   ): Promise<WorkspaceInvitation> {
     return this.invitations.invite(workspaceId, userId, role as WorkspaceRole, dto);
+  }
+
+  @Get('awaiting-sign-in')
+  @RequireWorkspaceRole(WorkspaceRole.ADMIN)
+  @ApiOperation({
+    summary: 'Members who have never signed in',
+    description:
+      'Accounts made for people — by the Asana import, say — that nobody has signed in to: no password, no SSO sign-in, never a session. Deactivated members are left out.',
+  })
+  @ApiEnvelopeResponse(MemberAwaitingSignInDto, { isArray: true })
+  awaitingSignIn(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+  ): Promise<MemberAwaitingSignIn[]> {
+    return this.invitations.awaitingSignIn(workspaceId);
+  }
+
+  @Post('resend')
+  @RequireVerifiedEmail()
+  @RequireWorkspaceRole(WorkspaceRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Send invitations again',
+    description:
+      'A pending invitation gets its e-mail again with a new link, which ends the old one. A member who has never signed in gets a link to choose a password. Anyone who has signed in since, was sent something under a minute ago, is no longer pending, or was invited at a role above the caller’s own is skipped, not failed.',
+  })
+  @ApiEnvelopeResponse(ResendInvitesResultDto)
+  @ApiErrorResponseDoc(400, 'Nobody named, or too many at once')
+  @ApiErrorResponseDoc(422, 'Validation failed')
+  resend(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @CurrentUser('id') userId: string,
+    @CurrentWorkspace('role') role: string,
+    @Body() dto: ResendInvitesDto,
+  ): Promise<ResendInvitesResult> {
+    return this.invitations.resend(workspaceId, userId, role as WorkspaceRole, dto);
   }
 
   @Delete(':invitationId')
