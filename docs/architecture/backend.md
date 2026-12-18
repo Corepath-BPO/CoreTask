@@ -628,6 +628,12 @@ rendering one inline would be stored XSS on the storage origin. Setting the
 disposition at signing time means it cannot be dropped by whatever wrote the
 object.
 
+`/attachments/:id/view` is the one exception, for the file viewer and images in a
+description. It signs an inline URL only for `INLINE_VIEW_MIME_TYPES`: raster
+images, PDFs, videos and text. Text, CSV, Markdown and JSON are always served as
+`text/plain`, so nothing in them is read as markup. SVG, Office files and archives
+are refused and stay downloads.
+
 `STORAGE_PUBLIC_ENDPOINT` exists because SigV4 signs the Host header. In Docker
 the API reaches storage at `coretask-storage:9000`, a name that resolves only on
 the compose network, so a URL signed with it is useless to a browser — and the

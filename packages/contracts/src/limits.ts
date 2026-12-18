@@ -196,6 +196,28 @@ export const INLINE_IMAGE_MIME_TYPES: readonly string[] = [
   'image/gif',
   'image/webp',
 ];
+
+/** Shown as text by the file viewer, and always served as plain text. */
+export const INLINE_TEXT_MIME_TYPES: readonly string[] = [
+  'text/plain',
+  'text/csv',
+  'text/markdown',
+  'application/json',
+];
+
+/**
+ * Every attachment type a browser may open in place: pictures, PDFs, videos and
+ * text. SVG is left out for the reason above, and Office files and archives
+ * because no browser can draw them; those stay downloads.
+ */
+export const INLINE_VIEW_MIME_TYPES: readonly string[] = [
+  ...INLINE_IMAGE_MIME_TYPES,
+  ...INLINE_TEXT_MIME_TYPES,
+  'application/pdf',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+];
 export const FILENAME_MAX_LENGTH = 255;
 
 /** Upload guardrails enforced by the storage integration. */
@@ -215,8 +237,7 @@ export const ALLOWED_UPLOAD_MIME_TYPES: readonly string[] = [
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  // Screen recordings and walkthroughs. Kept as downloads, like every type
-  // outside INLINE_IMAGE_MIME_TYPES.
+  // Screen recordings and walkthroughs.
   'video/mp4',
   'video/webm',
   'video/quicktime',

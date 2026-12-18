@@ -198,12 +198,13 @@ export class StorageService implements OnModuleDestroy {
   }
 
   /**
-   * A short-lived URL that renders in place — an image inside a description.
+   * A short-lived URL that renders in place — an image inside a description, or
+   * a PDF in the file viewer.
    *
    * Inline is the one thing {@link presignDownload} refuses to do, and for a
-   * reason: the caller has to have checked the type first. Only raster images
-   * come through here; an SVG rendered from the storage origin can carry
-   * script.
+   * reason: the caller has to have checked the type first. Only
+   * INLINE_VIEW_MIME_TYPES come through here; an SVG rendered from the storage
+   * origin can carry script.
    */
   async presignView(
     objectKey: string,

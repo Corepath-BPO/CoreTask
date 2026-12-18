@@ -2,7 +2,8 @@ import {
   ActivityAction,
   ActivityEntity,
   AttachmentStatus,
-  INLINE_IMAGE_MIME_TYPES,
+  INLINE_TEXT_MIME_TYPES,
+  INLINE_VIEW_MIME_TYPES,
   MAX_ATTACHMENTS_PER_ITEM,
   ServerEvent,
   WorkspaceRole,
@@ -319,15 +320,21 @@ export class AttachmentsService {
   ): Promise<AttachmentDownload> {
     const attachment = await this.requireAttachment(workspaceId, attachmentId, actor);
 
-    if (!INLINE_IMAGE_MIME_TYPES.includes(attachment.mimeType)) {
+    if (!INLINE_VIEW_MIME_TYPES.includes(attachment.mimeType)) {
       throw AppException.badRequest(
         'UNSUPPORTED_MEDIA_TYPE',
-        'Only images can be shown inline; download this file instead.',
-        { allowed: INLINE_IMAGE_MIME_TYPES, actual: attachment.mimeType },
+        'This file cannot be shown in the browser; download it instead.',
+        { allowed: INLINE_VIEW_MIME_TYPES, actual: attachment.mimeType },
       );
     }
 
-    return this.storage.presignView(attachment.objectKey, attachment.mimeType);
+    // Text goes out as plain text whatever it was stored as, so nothing in it
+    // is ever read as markup.
+    const mimeType = INLINE_TEXT_MIME_TYPES.includes(attachment.mimeType)
+      ? 'text/plain; charset=utf-8'
+      : attachment.mimeType;
+
+    return this.storage.presignView(attachment.objectKey, mimeType);
   }
 
   async remove(

@@ -222,6 +222,11 @@ tab**), collaborators, attachments, comments with likes and pins, All activity
 / Comments switch, **task likes**, **full screen**, **"…" menu** (duplicate,
 copy link, open in new tab, archive).
 
+**Files** show in the activity feed as well as in the strip: pictures whole,
+other files as a card, each opening the viewer. It shows pictures, PDFs, videos
+and text; Office files, archives and SVG are downloads. Files copied from Asana
+have no activity entry, so the feed places them by the date they were attached.
+
 **Set to repeat**: daily, weekly on chosen days, monthly, yearly, or N days
 after completion. Completing the task — from the pane, the list or a rule —
 creates the next one once, carrying its fields, collaborators and subtasks.
