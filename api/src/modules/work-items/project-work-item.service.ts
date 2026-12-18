@@ -17,7 +17,7 @@ import type {
   ReplaceAssigneeResult,
   UpdateWorkItemPayload,
 } from '@coretask/types';
-import { BULK_WORK_ITEM_LIMIT } from '@coretask/validation';
+import { BULK_WORK_ITEM_LIMIT, WORK_ITEM_PAGE_DEFAULT } from '@coretask/validation';
 import { Injectable, Optional } from '@nestjs/common';
 import {
   ActivityAction,
@@ -54,15 +54,11 @@ import { FollowersService } from '../followers/followers.service';
 import { taskLink, taskRef, ticketLink, ticketRef, type ItemRef } from '../followers/item-ref';
 import { FieldMetadataService } from '../project-views/field-metadata.service';
 import { compileOrder } from '../project-views/lib/order-compiler';
-import {
-  compileFilters,
-  compileTicketFilters,
-  type CustomFieldMap,
-} from '../project-views/lib/query-compiler';
+import { compileFilters, compileTicketFilters } from '../project-views/lib/query-compiler';
 import { ProjectsService } from '../projects/projects.service';
 
+import { decodeWorkItemCursor, encodeWorkItemCursor } from './lib/work-item-cursor';
 import {
-  compareWorkItems,
   inProject,
   taskToWorkItem,
   ticketToWorkItem,
@@ -132,7 +128,7 @@ export class ProjectWorkItemService {
     /*
      * The view's settings, compiled once for both kinds. The field map is
      * read only when something refers to a field, so the plain read — no
-     * filter, no sort — costs exactly what it always did.
+     * filter, no sort — does not pay for it.
      */
     const conditions = query.filters ?? [];
     const wantsFields =
@@ -143,82 +139,35 @@ export class ProjectWorkItemService {
     const taskFilters = compileFilters(conditions, customFields);
     const ticketFilters = compileTicketFilters(conditions, customFields);
 
-    if (query.sorts?.length || query.groupBy) {
-      return this.listOrdered(workspaceId, projectId, query, {
-        wantsTasks,
-        wantsTickets,
-        customFields,
-        taskFilters,
-        ticketFilters,
-      });
-    }
-
-    const [tasks, tickets] = await Promise.all([
-      wantsTasks
-        ? this.tasks.list(workspaceId, projectId, query, taskFilters)
-        : Promise.resolve([]),
-      wantsTickets
-        ? this.tickets.list(workspaceId, projectId, query, ticketFilters)
-        : Promise.resolve([]),
-    ]);
-
-    // A task linked in from another project reads as it sits here.
-    const items = [
-      ...tasks.map((task) => inProject(taskToWorkItem(task), projectId)),
-      ...tickets.map(ticketToWorkItem),
-    ].sort(compareWorkItems);
+    const plan = compileOrder(query.sorts ?? [], query.groupBy ?? null, customFields);
+    const after = decodeWorkItemCursor(query.cursor);
 
     /*
-     * Paged after merging, not before.
+     * Every matching id from Prisma, one raw ordering over them, then the rows
+     * of this page only.
      *
-     * Each repository is capped so one kind cannot exhaust the budget, but the
-     * page boundary has to be decided on the merged order — slicing each list
-     * to `limit` first would drop items that sort into the middle.
+     * One path whether or not the view sorts: a page boundary has to be drawn
+     * on the order the rows are shown in, and a task linked in from another
+     * project is shown at its link's position, not its own.
      */
-    const limit = query.limit ?? 200;
-    // Formula values are worked out for the page that is going out, not for
-    // every row that was read.
-    const page = await this.formulas.decorateWorkItems(projectId, items.slice(0, limit));
-
-    return {
-      items: page,
-      nextCursor: items.length > limit ? (page[page.length - 1]?.id ?? null) : null,
-    };
-  }
-
-  /**
-   * The ordered read: a sort, or a group key, that both kinds must obey at
-   * once.
-   *
-   * Two id allowlists from Prisma, one raw ordering over them, one hydration
-   * per kind in the order the database gave. The default path above is
-   * untouched, so a view with no sort reads exactly as it always has.
-   */
-  private async listOrdered(
-    workspaceId: string,
-    projectId: string,
-    query: ProjectWorkItemQuery,
-    scope: {
-      wantsTasks: boolean;
-      wantsTickets: boolean;
-      customFields: CustomFieldMap;
-      taskFilters: Prisma.TaskWhereInput[];
-      ticketFilters: Prisma.TicketWhereInput[] | 'NONE';
-    },
-  ): Promise<ProjectWorkItemPage> {
-    const plan = compileOrder(query.sorts ?? [], query.groupBy ?? null, scope.customFields);
-
     const [taskIds, ticketIds] = await Promise.all([
-      scope.wantsTasks
-        ? this.tasks.listIds(workspaceId, projectId, query, scope.taskFilters)
+      wantsTasks
+        ? this.tasks.listIds(workspaceId, projectId, query, taskFilters)
         : Promise.resolve([]),
-      scope.wantsTickets
-        ? this.tickets.listIds(workspaceId, projectId, query, scope.ticketFilters)
+      wantsTickets
+        ? this.tickets.listIds(workspaceId, projectId, query, ticketFilters)
         : Promise.resolve([]),
     ]);
 
-    const limit = query.limit ?? 200;
-    const ordered = await this.order.orderIds(taskIds, ticketIds, plan, limit + 1, projectId);
+    const limit = query.limit ?? WORK_ITEM_PAGE_DEFAULT;
+    const ordered = await this.order.orderIds(
+      taskIds,
+      ticketIds,
+      plan,
+      limit + 1,
+      projectId,
+      after,
+    );
     const page = ordered.slice(0, limit);
 
     const [tasks, tickets] = await Promise.all([
@@ -233,9 +182,12 @@ export class ProjectWorkItemService {
       .map((row) => byId.get(row.id))
       .filter((item): item is ProjectWorkItem => item !== undefined);
 
+    const last = page[page.length - 1];
     return {
+      // Formula values are worked out for the page that is going out, not for
+      // every row that matched.
       items: await this.formulas.decorateWorkItems(projectId, items),
-      nextCursor: ordered.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+      nextCursor: ordered.length > limit && last ? encodeWorkItemCursor(last) : null,
     };
   }
 

@@ -133,7 +133,8 @@ describe('projectWorkItemQuerySchema', () => {
   });
 
   it('caps the page size rather than letting a caller ask for everything', () => {
-    expect(projectWorkItemQuerySchema.safeParse({ limit: 500 }).success).toBe(false);
+    expect(projectWorkItemQuerySchema.safeParse({ limit: 500 }).success).toBe(true);
+    expect(projectWorkItemQuerySchema.safeParse({ limit: 501 }).success).toBe(false);
     expect(projectWorkItemQuerySchema.parse({ limit: '50' }).limit).toBe(50);
   });
 

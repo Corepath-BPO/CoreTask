@@ -13,8 +13,6 @@ import { toCalendarDate } from '../../../common/utils/schedule.util';
 import { PrismaService } from '../../../database/prisma.service';
 import { ticketToWorkItem, workItemTicketInclude } from '../lib/work-item.mapper';
 
-import { ORDER_CANDIDATE_LIMIT } from './task-work-item.repository';
-
 type TicketRow = Prisma.TicketGetPayload<{ include: typeof workItemTicketInclude }>;
 
 /** A ticket's deadline is a calendar date; whatever clock arrives is dropped. */
@@ -36,36 +34,19 @@ const RESOLVED_STATUSES = new Set<TicketStatus>([TicketStatus.RESOLVED, TicketSt
 export class TicketWorkItemRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(
-    workspaceId: string,
-    projectId: string,
-    query: ProjectWorkItemQuery,
-    filters: readonly Prisma.TicketWhereInput[] | 'NONE' = [],
-  ): Promise<TicketRow[]> {
-    // A filter a ticket can never satisfy: nothing to ask the database.
-    if (filters === 'NONE') return [];
-
-    return this.prisma.ticket.findMany({
-      where: this.buildWhere(workspaceId, projectId, query, filters),
-      include: workItemTicketInclude,
-      orderBy: [{ position: 'asc' }, { id: 'asc' }],
-      take: (query.limit ?? 200) + 1,
-    });
-  }
-
-  /** The ids that match, for the ordered path; see the task repository. */
+  /** The ids of every row that matches; see the task repository. */
   async listIds(
     workspaceId: string,
     projectId: string,
     query: ProjectWorkItemQuery,
     filters: readonly Prisma.TicketWhereInput[] | 'NONE',
   ): Promise<string[]> {
+    // A filter a ticket can never satisfy: nothing to ask the database.
     if (filters === 'NONE') return [];
 
     const rows = await this.prisma.ticket.findMany({
       where: this.buildWhere(workspaceId, projectId, query, filters),
       select: { id: true },
-      take: ORDER_CANDIDATE_LIMIT,
     });
     return rows.map((row) => row.id);
   }

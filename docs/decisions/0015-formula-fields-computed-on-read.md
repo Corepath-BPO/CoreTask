@@ -46,7 +46,7 @@ bulk bar, the rule builder and the import leave it out by one rule.
   Every bug in shape 1 that the team has seen elsewhere — a total that lagged
   its inputs by one save — is impossible here.
 - The cost is a handful of arithmetic evaluations per row per page. A page is
-  at most 200 rows and a project rarely has more than a few formulas; the work
+  at most 500 rows and a project rarely has more than a few formulas; the work
   is far below the cost of the query that fetched the rows.
 - Filtering and sorting by a formula would need shape 3 or a cache. Neither is
   ruled out; both are deferred until somebody needs them, and the grammar was

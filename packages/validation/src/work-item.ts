@@ -137,6 +137,11 @@ export const moveWorkItemSchema = z
     path: ['afterId'],
   });
 
+/** Rows on a page of a project's work items when the caller does not say. */
+export const WORK_ITEM_PAGE_DEFAULT = 200;
+/** The most one page may hold. A project with more is read a page at a time. */
+export const WORK_ITEM_PAGE_MAX = 500;
+
 /** How many rows one bulk request may touch. A selection is a screenful, not a project. */
 export const BULK_WORK_ITEM_LIMIT = 100;
 
@@ -243,7 +248,7 @@ export const projectWorkItemQuerySchema = z.object({
   includeCustomFields: z.coerce.boolean().optional(),
   includeSubtaskSummary: z.coerce.boolean().optional(),
   cursor: z.string().max(200).nullish(),
-  limit: z.coerce.number().int().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(WORK_ITEM_PAGE_MAX).optional(),
   /*
    * The view's settings, as JSON in the query string.
    *

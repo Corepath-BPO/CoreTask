@@ -21,8 +21,8 @@ a section's position space.
 | `search`              | Case-insensitive title match; for tickets, also the key.                                                                                               |
 | `includeArchived`     | Default false.                                                                                                                                         |
 | `includeCustomFields` | Values are included per item.                                                                                                                          |
-| `limit`               | 1–200, default 200.                                                                                                                                    |
-| `cursor`              | Opaque; null when there is nothing further.                                                                                                            |
+| `limit`               | 1–500, default 200.                                                                                                                                    |
+| `cursor`              | The previous page's `nextCursor`. Opaque.                                                                                                              |
 
 ```json
 {
@@ -33,6 +33,12 @@ a section's position space.
   }
 }
 ```
+
+`nextCursor` is null when there is nothing further. Read until it is: a page that
+is full says nothing about how many rows come after it. Rows added or deleted
+between two pages can make a row arrive twice, so key what you collect by `id`.
+One dragged from below the cursor to above it in that moment is only seen on the
+next read, which its `work-item:moved` event asks for.
 
 Top-level items only — subtasks are fetched when a row is expanded. A project of
 two hundred tasks would otherwise ship every child nobody looked at.
