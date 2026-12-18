@@ -152,9 +152,13 @@ coretask-ops test     # send a test alert
 coretask-ops watch    # run the checks now
 ```
 
-None of that can report the server itself being gone. `.github/workflows/uptime.yml` asks the three public addresses from GitHub every ten minutes and
-opens an issue titled "Production is down" when one stops answering, closing
-it when they are back.
+None of that can report the server itself being gone.
+`.github/workflows/uptime.yml` asks the three public addresses from GitHub,
+every ten minutes on paper and often hours apart in practice. When one stops
+answering, a second machine asks again, because some of GitHub's data centres
+have been unable to reach a server that was up. If that one gets no answer
+either, it opens an issue titled "Production is down", closed again when all
+three are back. Where each machine ran is in its log, under "Set up job".
 
 ## Who may sign up
 
