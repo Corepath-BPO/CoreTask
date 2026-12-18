@@ -1,4 +1,4 @@
-import type { InboundWebhook, InboundWebhookDetail } from '@coretask/types';
+import type { InboundWebhook, InboundWebhookDetail, UserRef } from '@coretask/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ const remove = vi.fn();
 const navigate = vi.fn();
 let webhooks: InboundWebhook[];
 let detail: InboundWebhookDetail;
+let metadata: { members: UserRef[]; assignees: UserRef[] } | undefined;
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
@@ -37,11 +38,19 @@ vi.mock('../../hooks/use-projects', () => ({
   }),
 }));
 
-vi.mock('@/features/workspaces/hooks/use-workspaces', () => ({
-  useWorkspaceMembers: () => ({
-    data: [{ user: { id: 'u-1', name: 'Bea Member' } }],
-  }),
+vi.mock('../../hooks/use-project-views', () => ({
+  useFieldMetadata: () => ({ data: metadata }),
 }));
+
+const person = (id: string, name: string): UserRef => ({
+  id,
+  name,
+  email: `${id}@example.com`,
+  avatarUrl: null,
+});
+const bea = person('u-1', 'Bea Member');
+/** In the workspace, but not given this project's tasks. */
+const cal = person('u-2', 'Cal Outsider');
 
 const WEBHOOK_URL =
   'https://api.example.org/api/v1/inbound/webhooks/cth_abcdefghijklmnopqrstuvwxyz012345';
@@ -55,6 +64,7 @@ const renderSection = (canEdit = true) =>
 
 beforeEach(() => {
   for (const mock of [create, update, reset, remove, navigate]) mock.mockReset();
+  metadata = { members: [bea, cal], assignees: [bea] };
   const webhook: InboundWebhook = {
     id: 'w-1',
     projectId: 'p-1',
@@ -97,6 +107,11 @@ beforeEach(() => {
     ],
   };
 });
+
+const assignTo = (assigneeId: string) => {
+  detail = { ...detail, assigneeId };
+  webhooks = [detail];
+};
 
 const openWebhook = async (user: ReturnType<typeof setupUser>) => {
   await user.click(screen.getByRole('button', { name: /GHL leads/ }));
@@ -162,6 +177,75 @@ describe('CustomizeWebhooksSection', () => {
     await user.type(screen.getByLabelText('Due after (days)'), '2');
     await user.tab();
     expect(update).toHaveBeenLastCalledWith({ dueInDays: 2 });
+  });
+
+  it('offers only people the project’s tasks can be given to', async () => {
+    const user = setupUser();
+    renderSection();
+    await openWebhook(user);
+
+    await user.click(screen.getByLabelText('Assign to'));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'No one',
+      'Bea Member',
+    ]);
+    await user.click(screen.getByRole('option', { name: 'Bea Member' }));
+    expect(update).toHaveBeenLastCalledWith({ assigneeId: 'u-1' });
+  });
+
+  it('says nothing about an assignee who can be given its tasks', async () => {
+    assignTo('u-1');
+    const user = setupUser();
+    renderSection();
+    await openWebhook(user);
+
+    const picker = screen.getByLabelText('Assign to');
+    expect(picker).toHaveTextContent('Bea Member');
+    expect(picker).not.toBeInvalid();
+    expect(screen.queryByText(/arrive unassigned/)).not.toBeInTheDocument();
+  });
+
+  it('keeps showing an assignee who left the project, says why, and lets them be replaced', async () => {
+    assignTo('u-2');
+    const user = setupUser();
+    renderSection();
+    await openWebhook(user);
+
+    const picker = screen.getByLabelText('Assign to');
+    expect(picker).toHaveTextContent('Cal Outsider');
+    expect(picker).toBeInvalid();
+    expect(picker).toHaveAccessibleDescription(
+      /Cal Outsider is not a member of this project, so new tasks arrive unassigned/,
+    );
+    // Opening the webhook must not clear or re-save what was chosen.
+    expect(update).not.toHaveBeenCalled();
+
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: 'No one' }));
+    expect(update).toHaveBeenLastCalledWith({ assigneeId: null });
+  });
+
+  it('shows an assignee who left the workspace as a former member', async () => {
+    assignTo('u-gone');
+    const user = setupUser();
+    renderSection();
+    await openWebhook(user);
+
+    const picker = screen.getByLabelText('Assign to');
+    expect(picker).toHaveTextContent('Former member');
+    expect(picker).toHaveAccessibleDescription(/no longer in the workspace/);
+  });
+
+  it('calls nobody unassignable before it knows who is', async () => {
+    assignTo('u-2');
+    metadata = undefined;
+    const user = setupUser();
+    renderSection();
+    await openWebhook(user);
+
+    expect(screen.getByLabelText('Assign to')).not.toBeInvalid();
+    expect(screen.queryByText(/arrive unassigned/)).not.toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('lists what arrived, why a request was turned away, and opens the task it made', async () => {
