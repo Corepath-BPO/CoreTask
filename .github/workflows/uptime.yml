@@ -5,10 +5,17 @@
 # something breaks, which covers everything except the server being gone. This
 # asks the three public addresses from GitHub's network every ten minutes.
 #
-# When one stops answering, an issue titled "Production is down" is opened (or
-# commented on, if it is already open), which notifies everyone watching the
-# repository; when all three answer again, it is closed. The run itself fails
-# too, so the Actions tab shows the outage.
+# One machine getting no answer is not an outage. Three times on 17 and 18
+# December 2026 a machine in GitHub's us-west-2 could not reach a server that
+# was up. So when an address stops answering, a second job asks again from a
+# fresh machine, and only that one raises the alarm. GitHub picks where it
+# runs, which can be the same data centre again: false alarms get rarer, not
+# impossible.
+#
+# When the second machine gets no answer either, an issue titled "Production is
+# down" is opened (or commented on, if it is already open), which notifies
+# everyone watching the repository; when all three answer again, it is closed.
+# The run itself fails too, so the Actions tab shows the outage.
 #
 # GitHub runs scheduled workflows late under load and pauses them after 60 days
 # without a commit, so this is a second opinion, not a pager.
@@ -28,6 +35,13 @@ concurrency:
 permissions:
   issues: write
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  SITE_URL: ${{ vars.UPTIME_SITE_URL || 'https://coretask.org/' }}
+  APP_URL: ${{ vars.UPTIME_APP_URL || 'https://app.coretask.org/' }}
+  API_URL: ${{ vars.UPTIME_API_URL || 'https://api.coretask.org/api/v1/health' }}
+
 jobs:
   check:
     name: Public addresses
@@ -35,18 +49,15 @@ jobs:
     timeout-minutes: 5
     # Forks have no production to watch.
     if: github.repository == 'Corepath-BPO/CoreTask'
+    outputs:
+      failed: ${{ steps.ask.outputs.failed }}
 
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      SITE_URL: ${{ vars.UPTIME_SITE_URL || 'https://coretask.org/' }}
-      APP_URL: ${{ vars.UPTIME_APP_URL || 'https://app.coretask.org/' }}
-      API_URL: ${{ vars.UPTIME_API_URL || 'https://api.coretask.org/api/v1/health' }}
-
+    # The steps marked `&` are used again, unchanged, by the job below.
     steps:
       # Three tries a few seconds apart: one dropped connection is not an
       # outage, and a release restarts the API for a moment.
-      - name: Ask each address
+      - &ask
+        name: Ask each address
         id: ask
         run: |
           failed=""
@@ -64,12 +75,33 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - &close
+        name: Close the outage issue
+        if: steps.ask.outputs.failed == ''
+        run: |
+          number=$(gh issue list --state open --search 'in:title "Production is down"' --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "All three addresses answer again, as of $(date -u +%FT%TZ)."
+          fi
+
+  confirm:
+    name: Second machine
+    needs: check
+    if: needs.check.outputs.failed != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - *ask
+
       - name: Open or update the outage issue
         if: steps.ask.outputs.failed != ''
         env:
-          FAILED: ${{ steps.ask.outputs.failed }}
+          FIRST: ${{ needs.check.outputs.failed }}
+          SECOND: ${{ steps.ask.outputs.failed }}
         run: |
-          body="Checked from GitHub Actions at $(date -u +%FT%TZ):"$'\n\n'"$FAILED"
+          body="Checked from two GitHub Actions machines, the second at $(date -u +%FT%TZ)."
+          body="$body"$'\n\nFirst machine:\n\n'"$FIRST"$'\n\nSecond machine:\n\n'"$SECOND"
           number=$(gh issue list --state open --search 'in:title "Production is down"' --json number --jq '.[0].number // empty')
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "$body"
@@ -78,10 +110,13 @@ jobs:
           fi
           exit 1
 
-      - name: Close the outage issue
+      # No alarm, but kept on the run's page: the same data centre failing
+      # again and again is worth seeing.
+      - name: Note what the first machine saw
         if: steps.ask.outputs.failed == ''
+        env:
+          FIRST: ${{ needs.check.outputs.failed }}
         run: |
-          number=$(gh issue list --state open --search 'in:title "Production is down"' --json number --jq '.[0].number // empty')
-          if [ -n "$number" ]; then
-            gh issue close "$number" --comment "All three addresses answer again, as of $(date -u +%FT%TZ)."
-          fi
+          printf 'No alarm: a second machine got an answer from all three addresses. The first did not:\n\n%s\n' "$FIRST" >> "$GITHUB_STEP_SUMMARY"
+
+      - *close
