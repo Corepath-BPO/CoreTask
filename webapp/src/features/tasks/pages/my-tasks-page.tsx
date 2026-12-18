@@ -329,6 +329,7 @@ export function MyTasksPage() {
         {(view === 'sections' || view === 'board') && !isLoading && !isError && (
           <MyTasksSections
             workspaceId={workspaceId}
+            workspaceName={workspace.name}
             tasks={tasks}
             canEdit={hasAtLeastRole(role, WorkspaceRole.MEMBER)}
             onOpen={openTask}

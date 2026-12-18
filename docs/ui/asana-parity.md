@@ -322,7 +322,10 @@ runs inside the same scope as every task list.
 
 - My Tasks opens on Asana's **sections** — Recently assigned, Do today, Do next
   week, Do later — stored per person, as a list or as a **Board** whose columns
-  are the same sections; the filtered list stays as "All tasks".
+  are the same sections; the filtered list stays as "All tasks". Every row is a
+  task or subtask assigned to the reader. The list is Asana's table: Name, Due
+  date (changed in place), Collaborators (the reader left out), Projects and
+  Task visibility. A row's arrow opens its subtasks, whoever has them.
 - Inbox has **Archive** and **Bookmarks** beside All / Unread / Mentions, with
   "Archive all".
 - **Settings › Notifications** chooses which kinds also arrive by email, per

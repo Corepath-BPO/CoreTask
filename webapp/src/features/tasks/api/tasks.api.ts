@@ -1,9 +1,8 @@
-import { ApiRoutes, MY_TASKS_FAMILIES_MAX, PAGINATION_MAX_LIMIT } from '@coretask/contracts';
+import { ApiRoutes, PAGINATION_MAX_LIMIT } from '@coretask/contracts';
 import type {
   AddTaskToProjectPayload,
   CreateTaskPayload,
   MoveTaskPayload,
-  MyTaskFamilies,
   Task,
   TaskDetail,
   TaskListMeta,
@@ -78,20 +77,6 @@ export const tasksApi = {
   /** Every subtask of one task, finished ones included. */
   subtasks: (workspaceId: string, taskId: string): Promise<Task[]> =>
     apiClient.get<Task[]>(ApiRoutes.tasks.subtasks(workspaceId, taskId)),
-
-  /** Parents with their open subtasks, however many parents are asked for. */
-  families: async (workspaceId: string, parentIds: string[]): Promise<MyTaskFamilies> => {
-    const families: MyTaskFamilies = { parents: [], subtasks: [] };
-    for (let start = 0; start < parentIds.length; start += MY_TASKS_FAMILIES_MAX) {
-      const some = await apiClient.get<MyTaskFamilies>(ApiRoutes.myTaskFamilies(workspaceId), {
-        params: { parentId: parentIds.slice(start, start + MY_TASKS_FAMILIES_MAX) },
-        paramsSerializer: { indexes: null },
-      });
-      families.parents.push(...some.parents);
-      families.subtasks.push(...some.subtasks);
-    }
-    return families;
-  },
 
   create: (workspaceId: string, payload: CreateTaskPayload): Promise<Task> =>
     apiClient.post<Task>(ApiRoutes.tasks.create(workspaceId), payload),

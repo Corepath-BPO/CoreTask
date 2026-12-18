@@ -309,6 +309,37 @@ describe('Asana parity (e2e)', () => {
       await request(server()).put(rules).set(as(scope.owner)).send({ dueToday: 'yes' }).expect(422);
     });
 
+    it('lists only what is assigned to the reader, with who follows each', async () => {
+      const scope = await setupScope();
+      const parentId = await createTask(scope, scope.owner, {
+        title: 'Inspection',
+        sectionId: scope.sectionId,
+        assigneeId: scope.member.userId,
+      });
+      await createTask(scope, scope.owner, {
+        title: 'Place the sign',
+        parentTaskId: parentId,
+        assigneeId: scope.owner.userId,
+      });
+
+      const listed = await request(server())
+        .get(url(`/workspaces/${scope.workspaceId}/tasks`))
+        .query({ assigneeId: 'me', includeSubtasks: true })
+        .set(as(scope.member))
+        .expect(200);
+      expect(listed.body.data.map((task: { id: string }) => task.id)).toEqual([parentId]);
+      const people = (task: { collaborators: { id: string }[] }) =>
+        task.collaborators.map((person) => person.id).sort();
+      expect(people(listed.body.data[0])).toEqual([scope.owner.userId, scope.member.userId].sort());
+
+      // The arrow's subtasks carry theirs too.
+      const below = await request(server())
+        .get(url(`/workspaces/${scope.workspaceId}/tasks/${parentId}/subtasks`))
+        .set(as(scope.member))
+        .expect(200);
+      expect(people(below.body.data[0])).toEqual([scope.owner.userId]);
+    });
+
     it('names the parents with their open subtasks, leaving out what the reader cannot see', async () => {
       const scope = await setupScope();
       const families = url(`/workspaces/${scope.workspaceId}/my-tasks/families`);

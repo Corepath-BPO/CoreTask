@@ -53,17 +53,6 @@ export function useAllTasks(
   });
 }
 
-/** My Tasks' nested rows: the parents on screen and every open subtask of theirs. */
-export function useTaskFamilies(workspaceId: string | undefined, parentIds: string[]) {
-  return useQuery({
-    queryKey: queryKeys.tasks.families(workspaceId ?? '', parentIds),
-    queryFn: () => tasksApi.families(workspaceId as string, parentIds),
-    enabled: Boolean(workspaceId) && parentIds.length > 0,
-    // Completing a task changes which parents are asked for; the rows stay meanwhile.
-    placeholderData: keepPreviousData,
-  });
-}
-
 /** Every subtask of one task, finished ones included. */
 export function useTaskSubtasks(workspaceId: string | undefined, taskId: string, enabled: boolean) {
   return useQuery({

@@ -370,13 +370,13 @@ export class TasksService {
 
     const subtasks = await this.prisma.task.findMany({
       where: { parentTaskId, workspaceId, archivedAt: null },
-      include: taskInclude,
+      include: taskListInclude,
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
 
     // A subtask can have its own, so each carries how many of those are done.
     const completed = await this.completedSubtaskCounts(subtasks.map((subtask) => subtask.id));
-    return subtasks.map((subtask) => toTaskDto(subtask, completed.get(subtask.id) ?? 0));
+    return subtasks.map((subtask) => toTaskListDto(subtask, completed.get(subtask.id) ?? 0));
   }
 
   /**

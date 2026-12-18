@@ -163,6 +163,11 @@ export interface Task {
    * top-level work; absent from responses that do not carry it.
    */
   parent?: { id: string; title: string } | null;
+  /**
+   * Who follows it, first to join first — Asana's "Collaborators". Carried by
+   * the task list and a task's subtasks; absent from other responses.
+   */
+  collaborators?: UserRef[];
   title: string;
   description: string | null;
   status: TaskStatus;

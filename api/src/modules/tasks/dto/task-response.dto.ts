@@ -64,6 +64,13 @@ export class TaskDto {
   })
   parent?: TaskParentDto | null;
 
+  @ApiPropertyOptional({
+    type: () => [TaskUserDto],
+    description:
+      'Who follows the task, first to join first. Carried by the task list and a task’s subtasks.',
+  })
+  collaborators?: TaskUserDto[];
+
   @ApiProperty({ example: 'Wire the dashboard summary endpoints' })
   title!: string;
 

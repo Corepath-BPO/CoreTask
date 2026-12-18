@@ -1,4 +1,4 @@
-import type { MyTaskFamilies, Task } from '@coretask/types';
+import type { Task } from '@coretask/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,9 +9,10 @@ import { MyTasksSections } from './my-tasks-sections';
 
 const place = vi.fn();
 
-let askedFor: string[] = [];
-let families: MyTaskFamilies | undefined;
-let finished: Task[] = [];
+const update = vi.fn();
+
+let asked: string[] = [];
+let subtasks: Task[] = [];
 let rules = { dueToday: false, dueThisWeek: false };
 
 vi.mock('../hooks/use-my-task-placements', () => ({
@@ -20,18 +21,24 @@ vi.mock('../hooks/use-my-task-placements', () => ({
   useMyTasksRules: () => ({ data: rules }),
 }));
 vi.mock('../hooks/use-tasks', () => ({
-  useUpdateTask: () => ({ mutate: vi.fn(), isPending: false }),
-  useTaskFamilies: (_workspaceId: string, ids: string[]) => {
-    askedFor = ids;
-    return { data: families };
+  useUpdateTask: () => ({ mutate: update, isPending: false }),
+  useTaskSubtasks: (_workspaceId: string, taskId: string, enabled: boolean) => {
+    if (enabled) asked.push(taskId);
+    return { data: enabled ? subtasks : undefined, isLoading: false, isError: false };
   },
-  useTaskSubtasks: (_workspaceId: string, _taskId: string, enabled: boolean) => ({
-    data: enabled ? finished : undefined,
-  }),
 }));
 vi.mock('@/features/projects/hooks/use-projects', () => ({
-  useProjects: () => ({ data: { items: [{ id: 'p-1', name: 'Maintenance', color: '#f00' }] } }),
+  useProjects: () => ({
+    data: {
+      items: [
+        { id: 'p-1', name: 'Maintenance', color: '#f00', visibility: 'PUBLIC' },
+        { id: 'p-2', name: 'Payroll', color: '#0f0', visibility: 'PRIVATE' },
+      ],
+    },
+  }),
 }));
+
+vi.mock('@/stores/auth.store', () => ({ useCurrentUser: () => ({ id: 'me' }) }));
 
 const task = (id: string, title: string, over: Partial<Task> = {}): Task =>
   ({
@@ -57,6 +64,7 @@ const renderSections = (layout: 'list' | 'board', extra: Task[] = []) =>
     <QueryClientProvider client={new QueryClient()}>
       <MyTasksSections
         workspaceId="ws-1"
+        workspaceName="Texas Renters"
         tasks={[
           task('t-1', 'Leak under the sink', {
             tags: [{ id: 'g-1', name: 'Urgent', color: 'red' }],
@@ -73,9 +81,9 @@ const renderSections = (layout: 'list' | 'board', extra: Task[] = []) =>
 
 beforeEach(() => {
   place.mockReset();
-  askedFor = [];
-  families = undefined;
-  finished = [];
+  update.mockReset();
+  asked = [];
+  subtasks = [];
   rules = { dueToday: false, dueThisWeek: false };
 });
 
@@ -103,85 +111,110 @@ describe('MyTasksSections', () => {
     expect(place).toHaveBeenCalledWith({ taskId: 't-1', bucket: 'LATER' });
   });
 
-  it('stacks them as sections in the list layout', () => {
+  const row = (name: RegExp) => screen.getByRole('row', { name });
+
+  it('stacks them as sections of one table in the list layout', () => {
     renderSections('list');
     expect(screen.queryByLabelText('My tasks board')).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Do today' })).toHaveTextContent('Replace the bulb');
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Name',
+      'Due date',
+      'Collaborators',
+      'Projects',
+      'Task visibility',
+    ]);
+    expect(screen.getByRole('rowgroup', { name: 'Do today' })).toHaveTextContent(
+      'Replace the bulb',
+    );
   });
 
-  it('nests a subtask under its main task, though that is somebody else’s', () => {
-    const step = task('t-4', 'Edit the custom field', {
-      parentTaskId: 't-9',
-      parent: { id: 't-9', title: '17007 Maravillas Cove Drive' },
-    });
-
-    const { unmount } = renderSections('list', [step]);
-    const steps = screen.getByRole('list', { name: 'Subtasks of 17007 Maravillas Cove Drive' });
-    expect(within(steps).getByText('Edit the custom field')).toBeInTheDocument();
-    expect(askedFor).toEqual(['t-9']);
-    // Only the reader's own work has a place in My Tasks to change.
-    expect(
-      screen.queryByRole('button', {
-        name: 'Move "17007 Maravillas Cove Drive" to another section',
+  it('fills the columns, leaving the reader out of the collaborators', () => {
+    const person = (id: string, name: string) => ({ id, name, email: '', avatarUrl: null });
+    renderSections('list', [
+      task('t-3', 'Pay the crew', {
+        projectId: 'p-2',
+        dueDate: '2020-12-14T00:00:00.000Z',
+        collaborators: [person('me', 'Ernie A'), person('u-2', 'John Clavite')],
       }),
-    ).not.toBeInTheDocument();
-    unmount();
+    ]);
 
-    renderSections('board', [step]);
-    expect(screen.getByRole('region', { name: 'Recently assigned' })).toHaveTextContent(
+    const late = row(/Pay the crew/);
+    expect(within(late).getByText('Dec 14, 2020')).toHaveClass('text-destructive');
+    expect(within(late).getByText('John Clavite')).toBeInTheDocument();
+    expect(within(late).queryByText(/Ernie/)).not.toBeInTheDocument();
+    expect(within(late).getByText('Payroll')).toBeInTheDocument();
+    expect(within(late).getByText('Project members')).toBeInTheDocument();
+    expect(within(row(/Leak under the sink/)).getByText('Texas Renters')).toBeInTheDocument();
+  });
+
+  it('changes a due date from its cell', async () => {
+    const user = setupUser();
+    renderSections('list');
+    await user.click(
+      screen.getByRole('button', { name: 'Due date for "Leak under the sink": none' }),
+    );
+    const day = screen.getAllByRole('gridcell')[10] as HTMLElement;
+    await user.click(within(day).getByRole('button'));
+    expect(update).toHaveBeenCalledWith({
+      taskId: 't-1',
+      payload: expect.objectContaining({ dueDate: expect.any(String) }),
+    });
+  });
+
+  it('lists a subtask of the reader’s as its own row, without its parent’s', () => {
+    renderSections('list', [
+      task('t-4', 'Edit the custom field', {
+        parentTaskId: 't-9',
+        parent: { id: 't-9', title: '17007 Maravillas Cove Drive' },
+      }),
+    ]);
+    expect(row(/Edit the custom field/)).toHaveTextContent(
       '‹, subtask of 17007 Maravillas Cove Drive',
     );
+    // The parent is somebody else's: named, never a row to complete or open.
+    expect(
+      screen.queryByRole('button', { name: 'Mark "17007 Maravillas Cove Drive" complete' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('rowgroup', { name: 'Recently assigned' })).toHaveTextContent(
+      /^Recently assigned2/,
+    );
   });
 
-  it('shows every open subtask of a main task, and its finished ones when asked', async () => {
+  it('keeps other people’s subtasks out until the arrow is clicked', async () => {
     const user = setupUser();
-    const main = task('t-5', 'Review the CoreTask system', {
-      subtaskCount: 3,
-      completedSubtaskCount: 1,
-    });
-    const step = (id: string, title: string, over: Partial<Task> = {}) =>
-      task(id, title, { parentTaskId: 't-5', parent: { id: 't-5', title: main.title }, ...over });
-    families = { parents: [main], subtasks: [step('s-1', 'Check'), step('s-2', 'Report')] };
-    finished = [step('s-1', 'Check'), step('s-3', 'Plan', { status: 'DONE' })];
-    renderSections('list', [main]);
+    subtasks = [
+      task('s-1', 'Check', {
+        assignee: { id: 'u-2', name: 'John Clavite', email: '', avatarUrl: null },
+      }),
+      task('s-2', 'Plan', { status: 'DONE' }),
+    ];
+    renderSections('list', [task('t-5', 'Review the CoreTask system', { subtaskCount: 2 })]);
+    expect(screen.queryByText('Check')).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
 
-    const steps = screen.getByRole('list', { name: 'Subtasks of Review the CoreTask system' });
-    expect(within(steps).getByText('Check')).toBeInTheDocument();
-    expect(within(steps).getByText('Report')).toBeInTheDocument();
-    expect(within(steps).queryByText('Plan')).not.toBeInTheDocument();
+    const arrow = screen.getByRole('button', { name: 'Subtasks of "Review the CoreTask system"' });
+    await user.click(arrow);
+    expect(screen.getByText('Check')).toBeInTheDocument();
+    expect(screen.getByTitle('Assigned to John Clavite')).toBeInTheDocument();
+    expect(new Set(asked)).toEqual(new Set(['t-5']));
+    // Only the reader's own rows have a section to move between.
+    expect(
+      screen.queryByRole('button', { name: 'Move "Check" to another section' }),
+    ).not.toBeInTheDocument();
 
-    await user.click(within(steps).getByRole('button', { name: 'Show 1 completed' }));
-    expect(within(steps).getByText('Plan')).toBeInTheDocument();
-    expect(within(steps).getAllByText('Check')).toHaveLength(1);
+    expect(screen.queryByText('Plan')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show 1 completed' }));
+    expect(screen.getByText('Plan')).toBeInTheDocument();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Subtasks of "Review the CoreTask system"' }),
-    );
-    expect(screen.queryByText('Report')).not.toBeInTheDocument();
-  });
-
-  it('shows a subtask of the reader’s once, in the section it is in', () => {
-    const main = task('t-6', 'Crystal Creek Air website', { subtaskCount: 1 });
-    // Placed in Do today, while its main task is in Recently assigned.
-    const step = task('t-2', 'Replace the bulb', { parentTaskId: 't-6' });
-    families = { parents: [main], subtasks: [step] };
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MyTasksSections workspaceId="ws-1" tasks={[main, step]} canEdit onOpen={vi.fn()} />
-      </QueryClientProvider>,
-    );
-
-    expect(screen.getAllByText('Replace the bulb')).toHaveLength(1);
-    const today = screen.getByRole('region', { name: 'Do today' });
-    expect(within(today).getByText('Crystal Creek Air website')).toBeInTheDocument();
-    expect(within(today).getByText('Replace the bulb')).toBeInTheDocument();
+    await user.click(arrow);
+    expect(screen.queryByText('Check')).not.toBeInTheDocument();
   });
 
   it('leaves a task due today where it is while the Do today rule is off', () => {
     const due = task('t-3', 'Pay the water bill', { dueDate: todayIso });
 
     renderSections('list', [due]);
-    expect(screen.getByRole('region', { name: 'Recently assigned' })).toHaveTextContent(
+    expect(screen.getByRole('rowgroup', { name: 'Recently assigned' })).toHaveTextContent(
       'Pay the water bill',
     );
   });
@@ -191,7 +224,7 @@ describe('MyTasksSections', () => {
     const due = task('t-3', 'Pay the water bill', { dueDate: todayIso });
 
     renderSections('list', [due]);
-    expect(screen.getByRole('region', { name: 'Do today' })).toHaveTextContent(
+    expect(screen.getByRole('rowgroup', { name: 'Do today' })).toHaveTextContent(
       'Pay the water bill',
     );
   });

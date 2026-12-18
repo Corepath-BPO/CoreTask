@@ -49,6 +49,11 @@ export const taskListInclude = {
   ...taskInclude,
   parentTask: { select: { id: true, title: true } },
   parentTicket: { select: { id: true, title: true } },
+  // Asana's Collaborators column, in the order they joined.
+  followers: {
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { user: { select: USER_SELECT } },
+  },
 } satisfies Prisma.TaskInclude;
 
 export type TaskListRow = Prisma.TaskGetPayload<{ include: typeof taskListInclude }>;
@@ -57,6 +62,7 @@ export function toTaskListDto(task: TaskListRow, completedSubtaskCount = 0): Tas
   return {
     ...toTaskDto(task, completedSubtaskCount),
     parent: task.parentTask ?? task.parentTicket ?? null,
+    collaborators: task.followers.map((follower) => follower.user),
   };
 }
 

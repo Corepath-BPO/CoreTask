@@ -125,6 +125,21 @@ function dayWord(iso: string): string {
 }
 
 /**
+ * A due date as Asana's My Tasks column writes it: "Today", "Monday" for a day
+ * in the coming week, otherwise "Dec 14". Never a countdown — the colour says
+ * it is late, and a column of dates can be compared down the page.
+ */
+export function formatDueDay(schedule: Pick<Schedule, 'dueDate' | 'dueAt'>): string {
+  if (!schedule.dueDate) return '';
+  const days = daysUntil(schedule.dueDate);
+  const day =
+    days > 1 && days < 7
+      ? formatDate(asLocalDate(schedule.dueDate), { weekday: 'long' })
+      : dayWord(schedule.dueDate);
+  return schedule.dueAt ? `${day} at ${formatTime(schedule.dueAt)}` : day;
+}
+
+/**
  * The words the app uses for a due date.
  *
  * Date-only keeps the countdown vocabulary the list, board and dashboard

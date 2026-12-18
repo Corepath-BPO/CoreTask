@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   calendarDateOf,
   formatDue,
+  formatDueDay,
   formatSchedule,
   fromYmd,
   isOverdue,
@@ -44,6 +45,25 @@ describe('instants', () => {
     const at = toInstant('2026-09-05', '15:30');
     expect(timeOf(at)).toBe('15:30');
     expect(localCalendarDateOf(at)).toBe('2026-09-05');
+  });
+});
+
+describe('formatDueDay', () => {
+  it('names a day in the coming week, and dates the rest', () => {
+    const weekday = new Intl.DateTimeFormat('en', { weekday: 'long' }).format(dayFromNow(3));
+    expect(formatDueDay({ dueDate: isoDay(3), dueAt: null })).toBe(weekday);
+    expect(formatDueDay({ dueDate: isoDay(0), dueAt: null })).toBe('Today');
+    // A week out is the same weekday as today, so it needs its date.
+    expect(formatDueDay({ dueDate: isoDay(7), dueAt: null })).toMatch(/^[A-Z][a-z]{2} \d/);
+    expect(formatDueDay({ dueDate: isoDay(-12), dueAt: null })).toMatch(/^[A-Z][a-z]{2} \d/);
+    expect(formatDueDay({ dueDate: null, dueAt: null })).toBe('');
+  });
+
+  it('adds the time when there is one', () => {
+    const day = ymd(dayFromNow(1));
+    expect(formatDueDay({ dueDate: toIsoCalendarDate(day), dueAt: toInstant(day, '15:00') })).toBe(
+      'Tomorrow at 3:00 PM',
+    );
   });
 });
 
