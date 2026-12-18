@@ -161,6 +161,39 @@ describe('MyTasksSections', () => {
     });
   });
 
+  it('puts the due date under the name on a phone, in place of its column', async () => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query.includes('max-width'),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }) as unknown as MediaQueryList,
+    );
+    const user = setupUser();
+    renderSections('list', [task('t-3', 'Pay the crew', { dueDate: '2020-12-14T00:00:00.000Z' })]);
+    expect(media).toHaveBeenCalled();
+
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Name',
+      'Collaborators',
+      'Projects',
+      'Task visibility',
+    ]);
+    const name = screen.getByRole('rowheader', { name: /Pay the crew/ });
+    expect(within(name).getByText('Dec 14, 2020')).toHaveClass('text-destructive');
+    // A task without a date takes no second line.
+    expect(screen.queryByRole('button', { name: /"Leak under the sink": none/ })).toBeNull();
+
+    await user.click(within(name).getByRole('button', { name: /^Due date for "Pay the crew"/ }));
+    const day = screen.getAllByRole('gridcell')[10] as HTMLElement;
+    await user.click(within(day).getByRole('button'));
+    expect(update).toHaveBeenCalledWith({
+      taskId: 't-3',
+      payload: expect.objectContaining({ dueDate: expect.any(String) }),
+    });
+  });
+
   it('lists a subtask of the reader’s as its own row, without its parent’s', () => {
     renderSections('list', [
       task('t-4', 'Edit the custom field', {
