@@ -53,7 +53,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { useWorkspaceMembers } from '@/features/workspaces/hooks/use-workspaces';
+import { assignablePeople } from '@/features/tasks/lib/assignable';
 import { formatRelativeTime } from '@/lib/utils/format';
 
 import {
@@ -64,6 +64,7 @@ import {
   useResetInboundWebhookUrl,
   useUpdateInboundWebhook,
 } from '../../hooks/use-inbound-webhooks';
+import { useFieldMetadata } from '../../hooks/use-project-views';
 import { useProject } from '../../hooks/use-projects';
 
 const FIRST_SECTION = 'FIRST_SECTION';
@@ -256,7 +257,7 @@ function WebhookEditor({
   const reset = useResetInboundWebhookUrl(workspaceId, projectId, summary.id);
   const remove = useDeleteInboundWebhook(workspaceId, projectId);
   const { data: project } = useProject(workspaceId, projectId);
-  const { data: members } = useWorkspaceMembers(workspaceId);
+  const { data: metadata } = useFieldMetadata(workspaceId, projectId);
 
   // Drafts start from the webhook once: polling must not overwrite typing.
   const [drafts, setDrafts] = useState({
@@ -324,6 +325,14 @@ function WebhookEditor({
     ? renderInboundTemplate(drafts.titleTemplate || INBOUND_WEBHOOK_DEFAULT_TITLE, sample).trim() ||
       `Request from ${webhook.name}`
     : null;
+
+  // The people the List and Board offer, which the API holds a webhook to as
+  // well. Whoever is set already stays listed, with why they get nothing.
+  const assignee = metadata?.members.find((person) => person.id === webhook.assigneeId);
+  const assigneeRefused =
+    metadata !== undefined &&
+    webhook.assigneeId !== null &&
+    !metadata.assignees.some((person) => person.id === webhook.assigneeId);
 
   return (
     <div className="space-y-5">
@@ -523,16 +532,27 @@ function WebhookEditor({
                 if (assigneeId !== webhook.assigneeId) save({ assigneeId });
               }}
             >
-              <SelectTrigger id="webhook-assignee" className="w-full">
+              <SelectTrigger
+                id="webhook-assignee"
+                className="w-full"
+                aria-invalid={assigneeRefused || undefined}
+                aria-describedby={assigneeRefused ? 'webhook-assignee-refused' : undefined}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NOBODY}>No one</SelectItem>
-                {(members ?? []).map((member) => (
-                  <SelectItem key={member.user.id} value={member.user.id}>
-                    {member.user.name}
-                  </SelectItem>
-                ))}
+                {assignablePeople(metadata?.assignees, metadata?.members, assignee).map(
+                  (person) => (
+                    <SelectItem key={person.id} value={person.id}>
+                      {person.name}
+                    </SelectItem>
+                  ),
+                )}
+                {/* Gone from the workspace, so there is no name to show. */}
+                {assigneeRefused && !assignee && webhook.assigneeId && (
+                  <SelectItem value={webhook.assigneeId}>Former member</SelectItem>
+                )}
               </SelectContent>
             </Select>
           </Field>
@@ -554,6 +574,13 @@ function WebhookEditor({
             />
           </Field>
         </div>
+        {assigneeRefused && (
+          <p id="webhook-assignee-refused" className="text-xs text-destructive">
+            {assignee
+              ? `${assignee.name} is not a member of this project, so new tasks arrive unassigned. Add them to the project, or choose someone else.`
+              : 'This person is no longer in the workspace, so new tasks arrive unassigned. Choose someone else.'}
+          </p>
+        )}
       </section>
 
       <section className="space-y-2" aria-labelledby="webhook-recent">
