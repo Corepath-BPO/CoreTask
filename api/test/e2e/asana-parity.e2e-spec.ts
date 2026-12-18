@@ -311,6 +311,14 @@ describe('Asana parity (e2e)', () => {
 
     it('lists only what is assigned to the reader, with who follows each', async () => {
       const scope = await setupScope();
+      // Only a project's members can be given its tasks.
+      await context.prisma.projectMember.create({
+        data: {
+          workspaceId: scope.workspaceId,
+          projectId: scope.projectId,
+          userId: scope.member.userId,
+        },
+      });
       const parentId = await createTask(scope, scope.owner, {
         title: 'Inspection',
         sectionId: scope.sectionId,
