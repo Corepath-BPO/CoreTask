@@ -390,7 +390,10 @@ function organisation() {
 
 type Search = (params: AsanaParams) => Row[];
 
-function fakeAsana(routes: (path: string, params: AsanaParams) => unknown[], search?: Search) {
+function fakeAsana(
+  routes: (path: string, params: AsanaParams) => unknown[] | Promise<unknown[]>,
+  search?: Search,
+) {
   const client = {
     requestCount: 0,
     list: jest.fn(async (path: string, params: AsanaParams = {}) => {
@@ -2080,6 +2083,13 @@ describe('AsanaImportRun live sync', () => {
       return snapshot.memberships[0]?.section.gid;
     };
 
+    /**
+     * An answer from Asana takes a moment to arrive. Given at once, every read
+     * after a change was sent could begin in the millisecond it was sent in,
+     * and be taken for one from before it.
+     */
+    const aMoment = () => new Promise((resolve) => setTimeout(resolve, 5));
+
     /** A full run that lists the task, which is then closed here before it is saved. */
     async function closedWhileListed(readAgain?: () => never) {
       const closed = await closedHere();
@@ -2087,13 +2097,14 @@ describe('AsanaImportRun live sync', () => {
       let listed = false;
       const paths: string[] = [];
       const org = liveOrg({ T1: () => inSection(asana.section) });
-      const client = fakeAsana((path, params) => {
+      const client = fakeAsana(async (path, params) => {
         paths.push(path);
         if (path === '/tasks/T1') readAgain?.();
         const answer = org.routes(path, params);
         if (path === '/tasks' && params['project'] === 'P1' && !listed) {
           listed = true;
           close();
+          await aMoment();
         }
         return answer;
       });
@@ -2138,10 +2149,13 @@ describe('AsanaImportRun live sync', () => {
       const { context, ledger, task, done, asana, inSection, close } = await closedHere();
       let reads = 0;
       const org = liveOrg({
-        T1: () => {
+        T1: async () => {
           const copy = inSection(asana.section);
           reads += 1;
-          if (reads === 1) close();
+          if (reads === 1) {
+            close();
+            await aMoment();
+          }
           return copy;
         },
       });
@@ -2157,7 +2171,7 @@ describe('AsanaImportRun live sync', () => {
       const { context, ledger, task, asana, inSection, close } = await closedHere();
       const toDo = task['sectionId'];
       close();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await aMoment();
       asana.section = 'S1';
       const { run } = await liveRun(
         context,
