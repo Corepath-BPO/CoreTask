@@ -10,6 +10,7 @@ import {
   type AsanaParams,
 } from '../../integrations/asana/asana-api.client';
 import type { StorageService } from '../../integrations/storage/storage.service';
+import { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
 
 import {
   AsanaImportRun,
@@ -2022,6 +2023,154 @@ describe('AsanaImportRun live sync', () => {
     });
   });
 
+  /*
+   * A move made here is held only until it is sent. Asana does not count a
+   * move as modifying the task, so a copy read before the move looks as new as
+   * one read after it: written once the hold is off, it put the task back.
+   */
+  describe('a task closed here while a sync holds an older copy of it', () => {
+    /** Fix the boiler, dragged to Done here and sent; Asana has it there from then on. */
+    async function closedHere() {
+      const context = await setUp();
+      await runImport(context);
+      const task = titled(context, 'Fix the boiler');
+      const done = rows(context, 'section').find((row) => row['name'] === 'Done') as Row;
+      const changes: Row[] = [];
+      const ledger = new AsanaWriteBackLedger({
+        asanaWriteBack: {
+          findUnique: async () => ({
+            enabled: true,
+            allProjects: true,
+            projectIds: [],
+            actorGid: null,
+          }),
+        },
+        asanaWriteBackChange: { findMany: async () => changes.map((change) => ({ ...change })) },
+      } as unknown as PrismaService);
+      const inSection = (gid: string) => ({
+        ...organisation().tasks['T1'],
+        memberships: [{ project: { gid: 'P1' }, section: { gid } }],
+      });
+      const asana = { section: 'S1' };
+      const close = () => {
+        task['sectionId'] = done['id'];
+        asana.section = 'S2';
+        const now = new Date();
+        changes.push({
+          taskId: task['id'],
+          projectId: task['projectId'],
+          kind: 'MOVE_TASK',
+          fields: ['section'],
+          status: 'SENT',
+          asanaGid: 'T1',
+          sendStartedAt: now,
+          sentAt: now,
+          task: { title: 'Fix the boiler' },
+        });
+        ledger.forget(context.workspaceId);
+      };
+      return { context, ledger, task, done, asana, inSection, close };
+    }
+
+    const keptSection = (context: Awaited<ReturnType<typeof setUp>>) => {
+      const ref = rows(context, 'externalRef').find(
+        (row) => row['entityType'] === 'task' && row['externalId'] === 'T1',
+      ) as Row;
+      const snapshot = ref['snapshot'] as { memberships: { section: { gid: string } }[] };
+      return snapshot.memberships[0]?.section.gid;
+    };
+
+    /** A full run that lists the task, which is then closed here before it is saved. */
+    async function closedWhileListed(readAgain?: () => never) {
+      const closed = await closedHere();
+      const { context, ledger, asana, inSection, close } = closed;
+      let listed = false;
+      const paths: string[] = [];
+      const org = liveOrg({ T1: () => inSection(asana.section) });
+      const client = fakeAsana((path, params) => {
+        paths.push(path);
+        if (path === '/tasks/T1') readAgain?.();
+        const answer = org.routes(path, params);
+        if (path === '/tasks' && params['project'] === 'P1' && !listed) {
+          listed = true;
+          close();
+        }
+        return answer;
+      });
+      const run = new AsanaImportRun(
+        {
+          prisma: context.db.prisma,
+          asana: client as unknown as AsanaApiClient,
+          storage: fakeStorage() as unknown as StorageService,
+          logger: logger as never,
+          concurrency: 3,
+          writeBack: ledger,
+        },
+        context.runId,
+        context.workspaceId,
+        WS,
+        context.starterId,
+      );
+      await run.execute();
+      expect(listed).toBe(true);
+      return { ...closed, paths };
+    }
+
+    it('stays closed when a full run listed it before', async () => {
+      const { context, task, done } = await closedWhileListed();
+
+      expect(task['sectionId']).toBe(done['id']);
+      // Kept as Asana has it now: the next change here is not taken for a conflict.
+      expect(keptSection(context)).toBe('S2');
+    });
+
+    it('stays closed, its subtasks and comments still read, when it cannot be read again', async () => {
+      const { task, done, paths } = await closedWhileListed(() => {
+        throw new Error('Asana is down');
+      });
+
+      expect(task['sectionId']).toBe(done['id']);
+      expect(paths).toContain('/tasks/T1');
+      expect(paths).toContain('/tasks/T1/stories');
+    });
+
+    it('stays closed when live sync read it before', async () => {
+      const { context, ledger, task, done, asana, inSection, close } = await closedHere();
+      let reads = 0;
+      const org = liveOrg({
+        T1: () => {
+          const copy = inSection(asana.section);
+          reads += 1;
+          if (reads === 1) close();
+          return copy;
+        },
+      });
+      const { run } = await liveRun(context, org, ledger);
+
+      await run.syncTasks(['T1'], new Set());
+
+      expect(task['sectionId']).toBe(done['id']);
+      expect(keptSection(context)).toBe('S2');
+    });
+
+    it('still goes where somebody moves it in Asana afterwards', async () => {
+      const { context, ledger, task, asana, inSection, close } = await closedHere();
+      const toDo = task['sectionId'];
+      close();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      asana.section = 'S1';
+      const { run } = await liveRun(
+        context,
+        liveOrg({ T1: () => inSection(asana.section) }),
+        ledger,
+      );
+
+      await run.syncTasks(['T1'], new Set());
+
+      expect(task['sectionId']).toBe(toDo);
+    });
+  });
+
   it('puts a new subtask under its parent, last', async () => {
     const context = await setUp();
     await runImport(context);
@@ -2112,8 +2261,10 @@ describe('AsanaImportRun live sync', () => {
       link['sectionId'] = done['id'];
       const writeBack = {
         settingsOf: async () => null,
-        heldColumns: async (_workspaceId: string, taskId: string) =>
-          new Set(taskId === subtask['id'] ? ['sectionId', 'position'] : []),
+        copyState: async (_workspaceId: string, taskId: string) => ({
+          held: new Set(taskId === subtask['id'] ? ['sectionId', 'position'] : []),
+          outdated: false,
+        }),
         isOwnHistory: async () => false,
         isPostedComment: async () => false,
         isBeingCreated: async () => false,
@@ -2325,7 +2476,7 @@ describe('AsanaImportRun live sync', () => {
         projectIds: new Set<string>(),
         actorGid: null,
       }),
-      heldColumns: async () => new Set(['title', 'tags']),
+      copyState: async () => ({ held: new Set(['title', 'tags']), outdated: false }),
       isOwnHistory: async () => false,
       isPostedComment: async () => false,
       isBeingCreated: async () => false,
@@ -3064,8 +3215,10 @@ describe('AsanaImportRun catch-up', () => {
       );
       const writeBack = {
         settingsOf: async () => null,
-        heldColumns: async (_workspaceId: string, taskId: string) =>
-          new Set(held.has(taskId) ? ['position'] : []),
+        copyState: async (_workspaceId: string, taskId: string) => ({
+          held: new Set(held.has(taskId) ? ['position'] : []),
+          outdated: false,
+        }),
         isOwnHistory: async () => false,
         isPostedComment: async () => false,
         isBeingCreated: async () => false,
