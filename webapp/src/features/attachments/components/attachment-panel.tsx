@@ -29,10 +29,10 @@ import {
 } from '../hooks/use-attachments';
 import { MAX_FILE_SIZE_MB, acceptUpload } from '../lib/accept-upload';
 import { formatBytes } from '../lib/format-bytes';
-import { isImage } from '../lib/is-image';
+import { isViewable } from '../lib/view-kind';
 
-import { AttachmentLightbox } from './attachment-lightbox';
 import { AttachmentThumbnail } from './attachment-thumbnail';
+import { AttachmentViewer } from './attachment-viewer';
 
 interface AttachmentPanelProps {
   workspaceId: string | undefined;
@@ -43,7 +43,7 @@ interface AttachmentPanelProps {
 
 /**
  * Asana's attachment strip: a row of cards, a picture on each that is one,
- * the name and size underneath, a viewer behind every picture. Files posted
+ * the name and size underneath, a viewer behind every file a browser can show. Files posted
  * with a comment are here too — they belong to the item — and say so.
  */
 export function AttachmentPanel({ workspaceId, parent, canManageAny }: AttachmentPanelProps) {
@@ -60,7 +60,7 @@ export function AttachmentPanel({ workspaceId, parent, canManageAny }: Attachmen
   const remove = useDeleteAttachment(workspaceId, parent);
 
   const files = attachments ?? [];
-  const pictures = files.filter(isImage);
+  const viewable = files.filter(isViewable);
   const full = files.length >= MAX_ATTACHMENTS_PER_ITEM;
 
   const send = (list: FileList | null) => {
@@ -170,7 +170,7 @@ export function AttachmentPanel({ workspaceId, parent, canManageAny }: Attachmen
         <ul className="flex flex-wrap gap-3">
           {files.map((file) => {
             const mine = file.uploadedBy?.id === currentUser?.id;
-            const pictureIndex = pictures.findIndex((picture) => picture.id === file.id);
+            const viewIndex = viewable.findIndex((candidate) => candidate.id === file.id);
 
             return (
               <li
@@ -181,7 +181,7 @@ export function AttachmentPanel({ workspaceId, parent, canManageAny }: Attachmen
                 <AttachmentThumbnail
                   workspaceId={workspaceId}
                   attachment={file}
-                  onOpen={pictureIndex >= 0 ? () => setOpen(pictureIndex) : undefined}
+                  onOpen={viewIndex >= 0 ? () => setOpen(viewIndex) : undefined}
                   className="h-24 w-full rounded-none border-0 border-b"
                 />
 
@@ -233,9 +233,9 @@ export function AttachmentPanel({ workspaceId, parent, canManageAny }: Attachmen
         </ul>
       )}
 
-      <AttachmentLightbox
+      <AttachmentViewer
         workspaceId={workspaceId}
-        images={pictures}
+        files={viewable}
         index={open}
         onIndexChange={setOpen}
       />

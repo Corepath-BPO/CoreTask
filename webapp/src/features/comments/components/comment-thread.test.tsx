@@ -1,8 +1,8 @@
 import { WorkspaceRole } from '@coretask/contracts';
-import type { Comment } from '@coretask/types';
+import type { Attachment, Comment } from '@coretask/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAuthStore } from '@/stores/auth.store';
@@ -27,8 +27,18 @@ vi.mock('../api/comments.api', () => ({
 }));
 
 // The item's stories are a separate feed; these tests are about the thread.
+const stories = vi.fn();
 vi.mock('@/features/activity/api/activity.api', () => ({
-  activityApi: { forItem: () => Promise.resolve({ items: [], nextCursor: null }) },
+  activityApi: { forItem: () => Promise.resolve({ items: stories() ?? [], nextCursor: null }) },
+}));
+
+const files = vi.fn();
+vi.mock('@/features/attachments/api/attachments.api', () => ({
+  attachmentsApi: {
+    list: () => Promise.resolve(files() ?? []),
+    view: (_workspaceId: string, id: string) =>
+      Promise.resolve({ url: `https://files.test/${id}`, expiresInSeconds: 300 }),
+  },
 }));
 
 /*
@@ -116,7 +126,7 @@ function comment(overrides: Partial<Comment> = {}): Comment {
     body: 'Reproduced on staging',
     authorId: ME,
     author: { id: ME, name: 'Demo Owner', email: 'demo@coretask.dev', avatarUrl: null },
-    taskId: '019fc880-0000-7000-8000-00000000t001',
+    taskId: '019fc880-0000-7000-8000-00000000a001',
     ticketId: null,
     editedAt: null,
     mentions: [],
@@ -141,7 +151,7 @@ function renderThread(role: WorkspaceRole = WorkspaceRole.MEMBER) {
       <TooltipProvider>
         <CommentThread
           workspaceId={WORKSPACE}
-          parent={{ kind: 'task', id: '019fc880-0000-7000-8000-00000000t001' }}
+          parent={{ kind: 'task', id: '019fc880-0000-7000-8000-00000000a001' }}
           role={role}
         />
       </TooltipProvider>
@@ -481,5 +491,83 @@ describe('CommentThread', () => {
 
     renderThread();
     await waitFor(() => expect(screen.getByText('Removed account')).toBeInTheDocument());
+  });
+});
+
+describe('files in the feed', () => {
+  const file = (id: string, filename: string, mimeType: string, over: Partial<Attachment> = {}) =>
+    ({
+      id,
+      workspaceId: WORKSPACE,
+      taskId: 't-1',
+      ticketId: null,
+      commentId: null,
+      filename,
+      mimeType,
+      sizeBytes: 2048,
+      status: 'READY',
+      uploadedBy: null,
+      createdAt: '2026-08-01T09:00:00.000Z',
+      ...over,
+    }) as Attachment;
+
+  beforeEach(() => {
+    list.mockResolvedValue({ items: [], meta: { total: 0, nextCursor: null } });
+  });
+
+  afterEach(() => {
+    files.mockReset();
+    stories.mockReset();
+  });
+
+  it('shows a file copied in with no story, and opens it', async () => {
+    const user = setupUser();
+    files.mockReturnValue([file('f-1', 'lease.pdf', 'application/pdf')]);
+    renderThread();
+
+    expect(await screen.findByText(/was attached/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Open lease.pdf' }));
+
+    const frame = await within(await screen.findByRole('dialog')).findByTitle('lease.pdf');
+    expect(frame).toHaveAttribute('src', 'https://files.test/f-1#navpanes=0');
+  });
+
+  it('puts a file under its own story once, and leaves a comment’s file to the comment', async () => {
+    files.mockReturnValue([
+      file('f-1', 'gate.png', 'image/png'),
+      file('f-2', 'reply.pdf', 'application/pdf', { commentId: 'c-9' }),
+    ]);
+    stories.mockReturnValue([
+      {
+        id: 's-1',
+        workspaceId: WORKSPACE,
+        action: 'ATTACHED',
+        entity: 'TASK',
+        entityId: 't-1',
+        summary: 'Attached "gate.png"',
+        metadata: { attachmentId: 'f-1', filename: 'gate.png', mimeType: 'image/png' },
+        actor: {
+          id: SOMEONE_ELSE,
+          name: 'Maya Okafor',
+          email: 'maya@coretask.dev',
+          avatarUrl: null,
+        },
+        createdAt: '2026-08-01T09:00:00.000Z',
+      },
+    ]);
+    renderThread();
+
+    expect(await screen.findByRole('button', { name: 'Open gate.png' })).toBeInTheDocument();
+    expect(screen.getByText(/attached gate\.png/)).toBeInTheDocument();
+    expect(screen.queryByText(/was attached/)).not.toBeInTheDocument();
+    expect(screen.queryByText('reply.pdf')).not.toBeInTheDocument();
+  });
+
+  it('offers only a download for a file no browser can draw', async () => {
+    files.mockReturnValue([file('f-1', 'photos.zip', 'application/zip')]);
+    renderThread();
+
+    expect(await screen.findByRole('button', { name: 'Download photos.zip' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open photos.zip' })).not.toBeInTheDocument();
   });
 });

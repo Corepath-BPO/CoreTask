@@ -26,6 +26,10 @@ async function invalidateThread(workspaceId: string, parent: CommentParent) {
     queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all(workspaceId) }),
     queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all(workspaceId) }),
     queryClient.invalidateQueries({ queryKey: ['work-items', workspaceId] }),
+    // Posting claims the files sent with it, and deleting lets them go.
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.attachments.forParent(workspaceId, parent.kind, parent.id),
+    }),
   ]);
 }
 
