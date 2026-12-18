@@ -65,7 +65,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: ['Tab', 'T'], description: 'Due tomorrow' },
       { keys: ['Tab', 'C'], description: 'Comment' },
       { keys: ['Tab', 'S'], description: 'Add subtask' },
-      { keys: ['Tab', 'Backspace'], description: 'Archive' },
+      { keys: ['Tab', 'Backspace'], description: 'Delete' },
       { keys: [MOD_KEY, 'Enter'], description: 'Mark complete or incomplete' },
     ],
   },

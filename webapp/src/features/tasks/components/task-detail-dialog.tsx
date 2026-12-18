@@ -15,7 +15,6 @@ import {
 } from '@coretask/contracts';
 import type { ProjectFieldMetadata, Task, TaskCustomFieldValue, TaskDetail } from '@coretask/types';
 import {
-  Archive,
   ArchiveRestore,
   ArrowRightToLine,
   Calendar,
@@ -35,6 +34,7 @@ import {
   MoreHorizontal,
   Plus,
   Repeat2,
+  Trash2,
   UserRound,
   Zap,
 } from 'lucide-react';
@@ -126,6 +126,7 @@ import { useCurrentUser } from '@/stores/auth.store';
 import {
   useArchiveTask,
   useCreateTask,
+  useDeleteTask,
   useMoveTaskToSection,
   useTaskDetail,
   useUpdateTask,
@@ -134,6 +135,9 @@ import { useClearDuplicate } from '../hooks/use-task-duplicates';
 import { FollowUpTaskDialog, type FollowUpSource } from './follow-up-task-dialog';
 import { MarkDuplicateDialog } from './mark-duplicate-dialog';
 import { completeLabel, kindOf } from '../lib/task-kinds';
+import { duplicateTaskPayload } from '../lib/duplicate-task';
+import { takeSubtaskInput } from '../lib/subtask-intent';
+import { taskLink } from '../lib/task-link';
 
 import { ApprovalDecision } from './approval-decision';
 import { TaskDatePopover } from './task-date-popover';
@@ -538,7 +542,9 @@ function TaskDetailBody({
   // A project COMMENTER writes in the thread though the rest stays read-only.
   const commentRole = conversationRoleForProjectItem(task.projectId, project, workspaceRole);
   const updateTask = useUpdateTask(workspaceId);
+  // Restore, for a deleted task opened here; deleting goes through `deleteTask`.
   const archiveTask = useArchiveTask(workspaceId);
+  const deleteTask = useDeleteTask(workspaceId);
   const createTask = useCreateTask(workspaceId);
   const moveTask = useMoveTaskToSection(workspaceId);
   // The ticket routes: a ticket's edits 404 on the task endpoints.
@@ -596,6 +602,16 @@ function TaskDetailBody({
 
   const focusOnMount = useCallback((node: HTMLInputElement | null) => node?.focus(), []);
 
+  /*
+   * A row menu's "Add subtask" opened the pane to write one. The input opens a
+   * frame after the pane has taken focus for itself — opened sooner, that
+   * focus would blur the empty input, and an empty input closes on blur.
+   */
+  useEffect(() => {
+    if (!canEdit || !takeSubtaskInput(task.id)) return;
+    requestAnimationFrame(() => setAddingSubtask(true));
+  }, [canEdit, task.id]);
+
   const save = (payload: Parameters<typeof updateTask.mutate>[0]['payload']) => {
     if (!canEdit) return;
     if (ticket) {
@@ -633,17 +649,6 @@ function TaskDetailBody({
   };
 
   const subtaskProgress = percentage(task.completedSubtaskCount, task.subtaskCount);
-
-  /*
-   * A subtask's address is this page's with the subtask in the `task`
-   * parameter — every surface that opens the pane reads it from there, so a
-   * copied link opens the subtask wherever the parent was being viewed.
-   */
-  const linkTo = (taskId: string) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('task', taskId);
-    return url.toString();
-  };
 
   const taskDone = !ticket && task.status === TaskStatus.DONE;
 
@@ -684,11 +689,7 @@ function TaskDetailBody({
           : null,
       archive:
         canArchive && !ticket && task.archivedAt === null
-          ? () =>
-              archiveTask.mutate(
-                { taskId: task.id, archived: false },
-                { onSuccess: () => onClose() },
-              )
+          ? () => deleteTask.mutate(task.id, { onSuccess: () => onClose() })
           : null,
     },
     { enabled: active, priority: SHORTCUT_PRIORITY.panel },
@@ -725,7 +726,7 @@ function TaskDetailBody({
             </>
           )}
           {task.section && <Badge variant="muted">{task.section.name}</Badge>}
-          {task.archivedAt && <Badge variant="destructive">Archived</Badge>}
+          {task.archivedAt && <Badge variant="destructive">Deleted</Badge>}
         </div>
 
         {task.parentTicket && (
@@ -1375,14 +1376,14 @@ function TaskDetailBody({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
-                  onSelect={() => window.open(linkTo(menu.subtask.id), '_blank', 'noopener')}
+                  onSelect={() => window.open(taskLink(menu.subtask.id), '_blank', 'noopener')}
                 >
                   <ExternalLink />
                   Open in new tab
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() =>
-                    void navigator.clipboard.writeText(linkTo(menu.subtask.id)).then(
+                    void navigator.clipboard.writeText(taskLink(menu.subtask.id)).then(
                       () => toast.success('Subtask link copied'),
                       () => toast.error('Could not copy the link'),
                     )
@@ -1396,12 +1397,10 @@ function TaskDetailBody({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       variant="destructive"
-                      onSelect={() =>
-                        archiveTask.mutate({ taskId: menu.subtask.id, archived: false })
-                      }
+                      onSelect={() => deleteTask.mutate(menu.subtask.id)}
                     >
-                      <Archive />
-                      Archive subtask
+                      <Trash2 />
+                      Delete subtask
                     </DropdownMenuItem>
                   </>
                 )}
@@ -1424,23 +1423,23 @@ function TaskDetailBody({
           {task.completedAt ? ` · completed ${formatDueDate(task.completedAt)}` : ''}
         </span>
 
-        {/* Tickets archive through their own endpoints, which this panel does
-            not speak yet. */}
+        {/* Tickets are deleted through their own endpoints, which this panel
+            does not speak yet. Delete is the task route's reversible archive,
+            so a deleted task opened here offers Restore. */}
         {canArchive && !ticket && (
           <Button
             variant={task.archivedAt ? 'outline' : 'ghost'}
             size="sm"
             className={cn(!task.archivedAt && 'text-destructive hover:text-destructive')}
-            loading={archiveTask.isPending}
+            loading={archiveTask.isPending || deleteTask.isPending}
             onClick={() =>
-              archiveTask.mutate(
-                { taskId: task.id, archived: task.archivedAt !== null },
-                { onSuccess: () => task.archivedAt === null && onClose() },
-              )
+              task.archivedAt
+                ? archiveTask.mutate({ taskId: task.id, archived: true })
+                : deleteTask.mutate(task.id, { onSuccess: () => onClose() })
             }
           >
-            {task.archivedAt ? <ArchiveRestore /> : <Archive />}
-            {task.archivedAt ? 'Restore' : 'Archive'}
+            {task.archivedAt ? <ArchiveRestore /> : <Trash2 />}
+            {task.archivedAt ? 'Restore' : 'Delete'}
           </Button>
         )}
       </footer>
@@ -1689,7 +1688,7 @@ function TaskActionsMenu({
   onClose: () => void;
 }) {
   const createTask = useCreateTask(workspaceId);
-  const archiveTask = useArchiveTask(workspaceId);
+  const deleteTask = useDeleteTask(workspaceId);
   const { data: project } = useProject(workspaceId, task.projectId ?? '');
   // The same project cap the body applies — a viewer's menu offers no edits.
   const effective = roleForProjectItem(task.projectId, project, role);
@@ -1706,26 +1705,11 @@ function TaskActionsMenu({
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const convert = useUpdateTask(workspaceId);
 
-  /*
-   * A copy carries what describes the work — name, notes, dates, owner,
-   * priority, place — and leaves its history behind: comments, attachments
-   * and completion stay with the original, as in Asana's default duplicate.
-   */
+  // The same copy the row menu makes, opened here so it can be edited at once.
   const duplicate = () =>
-    createTask.mutate(
-      {
-        title: `${task.title} (copy)`.slice(0, 500),
-        ...(task.description ? { description: task.description } : {}),
-        projectId: task.projectId,
-        sectionId: task.sectionId,
-        parentTaskId: task.parentTaskId,
-        priority: task.priority,
-        assigneeId: task.assigneeId,
-        startDate: task.startDate,
-        dueDate: task.dueDate,
-      },
-      { onSuccess: (created) => onOpenTask?.(created.id) },
-    );
+    createTask.mutate(duplicateTaskPayload(task), {
+      onSuccess: (created) => onOpenTask?.(created.id),
+    });
 
   return (
     <>
@@ -1807,15 +1791,10 @@ function TaskActionsMenu({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={() =>
-                  archiveTask.mutate(
-                    { taskId: task.id, archived: false },
-                    { onSuccess: () => onClose() },
-                  )
-                }
+                onSelect={() => deleteTask.mutate(task.id, { onSuccess: () => onClose() })}
               >
-                <Archive />
-                Archive task
+                <Trash2 />
+                Delete task
               </DropdownMenuItem>
             </>
           )}

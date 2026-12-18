@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TaskDetailPanel } from '@/features/tasks/components/task-detail-dialog';
+import { TaskRowMenuProvider } from '@/features/tasks/components/task-row-menu';
 import { CreateWorkItemDialog } from '@/features/work-items/components/create-work-item-dialog';
 import { useShortcutActions } from '@/lib/shortcuts/shortcut-registry';
 import { ProjectWorkItemCreateButton } from '@/features/work-items/components/project-work-item-create-button';
@@ -243,40 +244,49 @@ export function ProjectBoardPage({ projectId }: { projectId: string }) {
         </Card>
       )}
 
-      {groupedByValue ? (
-        <GroupedBoard
-          workspaceId={workspaceId}
-          projectId={project.id}
-          tasks={tasks}
-          settings={settings}
-          metadata={metadata}
-          canEdit={canEdit && !archived}
-          onOpenTask={openTask}
-        />
-      ) : project.sections.length === 0 ? (
-        <EmptyState
-          icon={FolderKanban}
-          title="No sections yet"
-          description="Add a section to start shaping this board."
-        />
-      ) : (
-        <SectionBoard
-          workspaceId={workspaceId}
-          projectId={project.id}
-          sections={project.sections}
-          tasks={tasks}
-          totalTaskCount={tasks.length}
-          canEdit={canEdit && !archived}
-          canDelete={canManage && !archived}
-          manualOrder={manualOrder}
-          cardFields={settings.cardFields ?? []}
-          metadata={metadata}
-          onOpenTask={openTask}
-          onAddSection={() => setAddingSection(true)}
-          selectedSectionId={selectedSectionId}
-          onSelectSection={selectSection}
-        />
-      )}
+      <TaskRowMenuProvider
+        workspaceId={workspaceId}
+        role={role}
+        // An archived project's board is read-only; its menu offers no edits.
+        canEdit={canEdit && !archived}
+        canArchive={canManage && !archived}
+        onOpenTask={openTask}
+      >
+        {groupedByValue ? (
+          <GroupedBoard
+            workspaceId={workspaceId}
+            projectId={project.id}
+            tasks={tasks}
+            settings={settings}
+            metadata={metadata}
+            canEdit={canEdit && !archived}
+            onOpenTask={openTask}
+          />
+        ) : project.sections.length === 0 ? (
+          <EmptyState
+            icon={FolderKanban}
+            title="No sections yet"
+            description="Add a section to start shaping this board."
+          />
+        ) : (
+          <SectionBoard
+            workspaceId={workspaceId}
+            projectId={project.id}
+            sections={project.sections}
+            tasks={tasks}
+            totalTaskCount={tasks.length}
+            canEdit={canEdit && !archived}
+            canDelete={canManage && !archived}
+            manualOrder={manualOrder}
+            cardFields={settings.cardFields ?? []}
+            metadata={metadata}
+            onOpenTask={openTask}
+            onAddSection={() => setAddingSection(true)}
+            selectedSectionId={selectedSectionId}
+            onSelectSection={selectSection}
+          />
+        )}
+      </TaskRowMenuProvider>
 
       <SaveViewDialog
         open={savingAs}

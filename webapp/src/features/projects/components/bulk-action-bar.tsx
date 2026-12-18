@@ -1,6 +1,6 @@
 import { TASK_PRIORITIES, TASK_STATUSES, isComputedFieldType } from '@coretask/contracts';
 import type { CustomField, ProjectFieldMetadata } from '@coretask/types';
-import { Archive, Calendar, ChevronLeft, SlidersHorizontal, UserRound, X } from 'lucide-react';
+import { Calendar, ChevronLeft, SlidersHorizontal, Trash2, UserRound, X } from 'lucide-react';
 import { useImperativeHandle, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -368,7 +368,7 @@ export function BulkActionBar({
         )}
 
         {canArchive && (
-          <span title={hasTicket ? 'Tickets cannot be archived from here' : undefined}>
+          <span title={hasTicket ? 'Tickets cannot be deleted from here' : undefined}>
             <Button
               variant="ghost"
               size="sm"
@@ -376,8 +376,8 @@ export function BulkActionBar({
               disabled={hasTicket}
               onClick={() => setConfirmingArchive(true)}
             >
-              <Archive />
-              Archive
+              <Trash2 />
+              Delete
             </Button>
           </span>
         )}
@@ -397,7 +397,7 @@ export function BulkActionBar({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Archive {count} {noun}?
+              Delete {count} {noun}?
             </AlertDialogTitle>
             <AlertDialogDescription>
               They leave every list and board, subtasks included. A manager can restore them from
@@ -413,7 +413,7 @@ export function BulkActionBar({
                 onArchive();
               }}
             >
-              Archive
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

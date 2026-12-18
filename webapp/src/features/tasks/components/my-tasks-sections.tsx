@@ -43,6 +43,7 @@ import {
 } from '../hooks/use-my-task-placements';
 import { useTaskFamilies, useTaskSubtasks, useUpdateTask } from '../hooks/use-tasks';
 import { familiesOf, parentsToRead, type FamilyRow } from '../lib/my-task-families';
+import { useTaskRowMenu } from '../lib/task-row-menu-context';
 
 /** Main tasks a section draws before "Show more": one person here has 345. */
 const SECTION_PAGE = 50;
@@ -527,12 +528,14 @@ function TaskLine({
     disabled: !mine,
   });
   const updateTask = useUpdateTask(workspaceId);
+  const openMenu = useTaskRowMenu();
   const done = task.status === TaskStatus.DONE;
   const overdue = !done && isOverdue(task);
 
   return (
     <div
       ref={setNodeRef}
+      onContextMenu={openMenu ? (event) => openMenu(event, task) : undefined}
       style={
         variant === 'line' && depth > 0
           ? { paddingLeft: `${depth * INDENT_REM + 0.5}rem` }

@@ -20,6 +20,7 @@ import {
 import { useProject } from '../hooks/use-projects';
 import { useProjectAccess } from '../lib/project-access';
 import { TaskDetailPanel } from '@/features/tasks/components/task-detail-dialog';
+import { TaskRowMenuProvider } from '@/features/tasks/components/task-row-menu';
 
 /** Accepts any RFC 4122 version, including the v7 ids this schema generates. */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -127,7 +128,13 @@ export function ProjectListPage({ projectId }: { projectId: string }) {
   }
 
   return (
-    <>
+    <TaskRowMenuProvider
+      workspaceId={workspaceId}
+      role={role}
+      canEdit={access.canEdit}
+      canArchive={access.canManage}
+      onOpenTask={openTask}
+    >
       <ProjectListView
         workspaceId={workspaceId}
         projectId={projectId}
@@ -202,6 +209,6 @@ export function ProjectListPage({ projectId }: { projectId: string }) {
         onOpenTask={openTask}
         onClose={closeTask}
       />
-    </>
+    </TaskRowMenuProvider>
   );
 }
