@@ -164,6 +164,8 @@ const MAX_VIEW_COLUMNS = 50;
 
 /** How far live sync walks up to a subtask's parent that is not here yet. */
 const MAX_LIVE_DEPTH = 5;
+/** Times a task is read again because a change made here was sent meanwhile. */
+const MAX_READS = 3;
 /**
  * A catch-up reads from this long before the time it was given. Search is
  * indexed a little behind Asana's writes, and a task read twice costs only
@@ -228,6 +230,8 @@ interface FieldRef {
 /** A top-level task as listed, with where it sits in each project it is in. */
 interface ListedTask {
   task: AsanaTask;
+  /** When the list it came from was asked for. */
+  readAt: Date;
   /** Project gid → index in that project's list. */
   order: Map<string, number>;
   /** The project it was first listed in, the home when its memberships say nothing. */
@@ -1727,6 +1731,7 @@ export class AsanaImportRun {
 
     for (const project of projects) {
       try {
+        const readAt = new Date();
         const tasks = await this.asana.list<AsanaTask>('/tasks', {
           project: project.gid,
           opt_fields: TASK_FIELDS,
@@ -1740,6 +1745,7 @@ export class AsanaImportRun {
           }
           listed.set(task.gid, {
             task,
+            readAt,
             order: new Map([[project.gid, index]]),
             firstProject: project.gid,
           });
@@ -1780,7 +1786,7 @@ export class AsanaImportRun {
 
     await pool(entries, this.deps.concurrency, async (entry) => {
       try {
-        const taskId = await this.importTask(entry.task, null, entry);
+        const taskId = await this.importTask(entry.task, entry.readAt, null, entry);
         items.push({
           gid: entry.task.gid,
           taskId,
@@ -1803,6 +1809,7 @@ export class AsanaImportRun {
    */
   private importTask(
     task: AsanaTask,
+    readAt: Date,
     parent: { taskId: string; projectId: string | null; position: number } | null,
     listed: ListedTask | null,
   ): Promise<string> {
@@ -1813,8 +1820,8 @@ export class AsanaImportRun {
       // new in Asana is never made twice.
       const syncing = this.syncingTasks.get(task.gid)?.done;
       written = syncing
-        ? syncing.catch(() => null).then(() => this.writeUnlessSynced(task, parent, listed))
-        : this.writeUnlessSynced(task, parent, listed);
+        ? syncing.catch(() => null).then(() => this.writeUnlessSynced(task, readAt, parent, listed))
+        : this.writeUnlessSynced(task, readAt, parent, listed);
       this.writtenTasks.set(task.gid, written);
     }
     return written;
@@ -1823,15 +1830,17 @@ export class AsanaImportRun {
   /** A task live sync read since this run listed it is here already, and newer. */
   private async writeUnlessSynced(
     task: AsanaTask,
+    readAt: Date,
     parent: { taskId: string; projectId: string | null; position: number } | null,
     listed: ListedTask | null,
   ): Promise<string> {
     const synced = this.syncedBeside.has(task.gid) ? this.ref('task', task.gid) : undefined;
-    return synced ?? this.writeTask(task, parent, listed);
+    return synced ?? this.writeTask(task, readAt, parent, listed);
   }
 
   private async writeTask(
     task: AsanaTask,
+    readAt: Date,
     parent: { taskId: string; projectId: string | null; position: number } | null,
     listed: ListedTask | null,
   ): Promise<string> {
@@ -1841,9 +1850,35 @@ export class AsanaImportRun {
     // A subtask's place in each project that lists it, from those lists; one
     // a list did not have it in keeps its place, or goes last.
     const asRow = listed ? null : this.listedSubtasks.get(task.gid);
-    return this.saveTask(task, { ...home, parentTaskId: parent?.taskId ?? null }, (projectGid) =>
-      listed ? (listed.order.get(projectGid) ?? 0) : (asRow?.order.get(projectGid) ?? null),
+    return this.saveListed(
+      task,
+      readAt,
+      { ...home, parentTaskId: parent?.taskId ?? null },
+      (projectGid) =>
+        listed ? (listed.order.get(projectGid) ?? 0) : (asRow?.order.get(projectGid) ?? null),
     );
+  }
+
+  /**
+   * A task from a list, which a long run may have read most of an hour ago.
+   * One changed here and sent to Asana since is read again: the list still
+   * has it as it was, and would put it back.
+   */
+  private async saveListed(
+    task: AsanaTask,
+    readAt: Date,
+    placement: Placement,
+    orderIn: (projectGid: string) => number | null,
+  ): Promise<string> {
+    const saved = await this.saveTask(task, readAt, placement, orderIn);
+    if (saved.written) return saved.taskId;
+    try {
+      await this.readAndSaveTask(task.gid, false, 0);
+    } catch (error) {
+      // It stays as it is here, and its subtasks and comments are still read.
+      this.fail('task', task, error);
+    }
+    return saved.taskId;
   }
 
   /**
@@ -1851,12 +1886,16 @@ export class AsanaImportRun {
    * followers, likes, custom field values, other projects and time spent.
    * `orderIn` gives its index in another project's list, or null to keep the
    * place it has there.
+   *
+   * Nothing is written when a change made here reached Asana after `readAt`,
+   * when this copy was asked for: it may be from before that change.
    */
   private async saveTask(
     task: AsanaTask,
+    readAt: Date,
     placement: Placement,
     orderIn: (projectGid: string) => number | null,
-  ): Promise<string> {
+  ): Promise<{ taskId: string; written: boolean }> {
     const [assignee, creator] = await Promise.all([
       this.personOf(task.assignee),
       this.personOf(task.created_by),
@@ -1885,20 +1924,24 @@ export class AsanaImportRun {
       approvalStatus: approvalStatus(kind, task.approval_status),
     };
 
-    if (inlineImageGids(task.html_notes).some((gid) => !this.image(gid))) {
-      this.waitingImages.set(task.gid, task.html_notes ?? '');
-    }
-
     // Back out of Asana's trash: an earlier run archived it when it was deleted.
     const restored = this.sourceDeleted.has(`task:${task.gid}`);
     const existing = await this.awaitRef(task);
     // Read before the write below replaces it.
     const before = await this.previousTask(task.gid);
     // Read before CoreTask's last write to it, which kept Asana's newer copy.
-    if (existing && isOlder(task.modified_at, before?.modified_at)) return existing;
-    const held = existing
-      ? ((await this.deps.writeBack?.heldColumns(this.workspaceId, existing)) ?? new Set<string>())
-      : new Set<string>();
+    if (existing && isOlder(task.modified_at, before?.modified_at)) {
+      return { taskId: existing, written: true };
+    }
+    const copy = existing
+      ? await this.deps.writeBack?.copyState(this.workspaceId, existing, readAt)
+      : undefined;
+    if (existing && copy?.outdated) return { taskId: existing, written: false };
+    const held = copy?.held ?? new Set<string>();
+
+    if (inlineImageGids(task.html_notes).some((gid) => !this.image(gid))) {
+      this.waitingImages.set(task.gid, task.html_notes ?? '');
+    }
 
     const taskId = await this.upsert(
       'task',
@@ -1944,7 +1987,7 @@ export class AsanaImportRun {
         task.dependencies.map((dependency) => dependency.gid),
       );
     }
-    return taskId;
+    return { taskId, written: true };
   }
 
   /**
@@ -2398,6 +2441,7 @@ export class AsanaImportRun {
     items: DetailItem[],
     depth: number,
   ): Promise<void> {
+    const readAt = new Date();
     const children = await this.asana.list<AsanaTask>(`/tasks/${asanaParentGid}/subtasks`, {
       opt_fields: TASK_FIELDS,
     });
@@ -2407,6 +2451,7 @@ export class AsanaImportRun {
       try {
         const taskId = await this.importTask(
           child,
+          readAt,
           { taskId: parentTaskId, projectId, position: (index + 1) * POSITION_STEP },
           null,
         );
@@ -3125,6 +3170,7 @@ export class AsanaImportRun {
     const result: CatchUpResult = { changes: [], read: 0, reorderedProjectIds: [] };
 
     const searched = await this.searchModifiedSince(new Date(since.getTime() - CATCH_UP_MARGIN_MS));
+    const listedAt = new Date();
     const lists = await this.listFollowedProjects();
     const kept = await this.keptModifiedAt([
       ...searched.map((task) => task.gid),
@@ -3191,7 +3237,7 @@ export class AsanaImportRun {
     }
 
     for (const [projectGid, tasks] of lists) {
-      if (await this.reorderLike(projectGid, tasks, gidOf)) {
+      if (await this.reorderLike(projectGid, tasks, gidOf, listedAt)) {
         result.reorderedProjectIds.push(this.ref('project', projectGid) as string);
       }
     }
@@ -3570,6 +3616,7 @@ export class AsanaImportRun {
     projectGid: string,
     tasks: readonly AsanaTask[],
     gidOf: Map<string, string>,
+    listedAt: Date,
   ): Promise<boolean> {
     const projectId = this.ref('project', projectGid);
     if (!projectId) return false;
@@ -3597,8 +3644,9 @@ export class AsanaImportRun {
 
       for (const { row, position } of entries) {
         if (row.position === position) continue;
-        const held = await this.deps.writeBack?.heldColumns(this.workspaceId, row.taskId);
-        if (held?.has('position')) continue;
+        const copy = await this.deps.writeBack?.copyState(this.workspaceId, row.taskId, listedAt);
+        // Moved here, and on its way to Asana or sent since the list was read.
+        if (copy?.held.has('position') || copy?.outdated) continue;
         if (row.home) {
           await this.prisma.task.update({ where: { id: row.taskId }, data: { position } });
         } else {
@@ -3745,7 +3793,12 @@ export class AsanaImportRun {
       try {
         const placement = await this.livePlacement(entry.task, 0);
         if (placement) {
-          await this.saveTask(entry.task, placement, (other) => entry.order.get(other) ?? null);
+          await this.saveListed(
+            entry.task,
+            entry.readAt,
+            placement,
+            (other) => entry.order.get(other) ?? null,
+          );
         }
       } catch (error) {
         this.fail('task', entry.task, error);
@@ -3759,7 +3812,12 @@ export class AsanaImportRun {
       try {
         const placement = await this.livePlacement(entry.task, 0);
         if (placement) {
-          await this.saveTask(entry.task, placement, (other) => entry.order.get(other) ?? null);
+          await this.saveListed(
+            entry.task,
+            entry.readAt,
+            placement,
+            (other) => entry.order.get(other) ?? null,
+          );
         }
       } catch (error) {
         this.fail('subtask', entry.task, error);
@@ -3876,7 +3934,9 @@ export class AsanaImportRun {
     gid: string,
     history: boolean,
     depth: number,
+    tries = 1,
   ): Promise<LiveChange | null> {
+    const readAt = new Date();
     let task: AsanaTask;
     try {
       task = await this.asana.get<AsanaTask>(`/tasks/${gid}`, { opt_fields: TASK_FIELDS });
@@ -3896,7 +3956,12 @@ export class AsanaImportRun {
     // Read first: a project the task leaves must be told too, or a board open
     // on it would go on showing the task.
     const projectIds = await this.projectsShowing(gid);
-    const taskId = await this.saveTask(task, placement, () => null);
+    const { taskId, written } = await this.saveTask(task, readAt, placement, () => null);
+    // A change made here was sent while this was read: read it as it is now.
+    // One changed again every time is left to the last change's own event.
+    if (!written && tries < MAX_READS) {
+      return this.readAndSaveTask(gid, history, depth, tries + 1);
+    }
     // Its comments and files when the events were about those; what changed always.
     await this.readHistory(
       { gid, taskId, name: task.name ?? '', subtasks: 0, isSubtask: Boolean(task.parent) },
