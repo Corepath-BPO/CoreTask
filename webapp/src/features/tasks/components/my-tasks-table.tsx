@@ -22,6 +22,7 @@ import { PersonAvatar } from '@/components/data-display/person-avatar';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CellButton } from '@/features/projects/components/cells/editable-cell';
+import { useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn, formatDueDay, isOverdue } from '@/lib/utils';
 import { useCurrentUser } from '@/stores/auth.store';
 
@@ -38,6 +39,15 @@ const COLUMNS = [
   { label: 'Projects', width: '15rem' },
   { label: 'Task visibility', width: '12rem' },
 ] as const;
+
+/**
+ * Below Tailwind's `sm`, the name fills the screen and a Due date column would
+ * start past its edge. There the date sits under the name instead.
+ */
+const PHONE = '(max-width: 639.98px)';
+const PHONE_COLUMNS = COLUMNS.filter((column) => column.label !== 'Due date');
+
+const columnCount = (phone: boolean) => (phone ? PHONE_COLUMNS : COLUMNS).length;
 
 const INDENT_REM = 1.75;
 /** Faces a Collaborators cell shows before "+2". */
@@ -59,6 +69,8 @@ interface RowContext {
   workspaceId: string | undefined;
   workspaceName: string;
   canEdit: boolean;
+  /** The date goes under the name, and there is no Due date column. */
+  phone: boolean;
   projectById: ReadonlyMap<string, Project>;
   onOpen: (taskId: string) => void;
   onMove: (taskId: string, bucket: MyTasksBucket) => void;
@@ -78,8 +90,8 @@ export function MyTasksTable({
   onToggle,
   shown,
   onShowMore,
-  ...context
-}: RowContext & {
+  ...rest
+}: Omit<RowContext, 'phone'> & {
   buckets: ReadonlyMap<MyTasksBucket, Task[]>;
   collapsed: ReadonlySet<MyTasksBucket>;
   onToggle: (bucket: MyTasksBucket) => void;
@@ -87,22 +99,30 @@ export function MyTasksTable({
   shown: (bucket: MyTasksBucket) => number;
   onShowMore: (bucket: MyTasksBucket) => void;
 }) {
+  const phone = useMediaQuery(PHONE);
+  const columns = phone ? PHONE_COLUMNS : COLUMNS;
+  const context: RowContext = { ...rest, phone };
+
   return (
     /* Positioned, so the rows' `sr-only` text stays inside it and cannot widen the page. */
     <div className="relative overflow-x-auto">
       <table
         aria-label="My tasks"
-        className="w-full min-w-[69rem] table-fixed border-separate border-spacing-0 text-sm"
+        className={cn(
+          'w-full table-fixed border-separate border-spacing-0 text-sm',
+          // The fixed columns plus a name of 24rem, or one that fits a phone.
+          phone ? 'min-w-[56rem]' : 'min-w-[69rem]',
+        )}
       >
         <colgroup>
-          {COLUMNS.map((column, index) => (
+          {columns.map((column, index) => (
             // The name takes whatever width is left over.
             <col key={column.label} style={index === 0 ? undefined : { width: column.width }} />
           ))}
         </colgroup>
         <thead>
           <tr>
-            {COLUMNS.map((column, index) => (
+            {columns.map((column, index) => (
               <th
                 key={column.label}
                 scope="col"
@@ -164,7 +184,7 @@ function BucketRows({
       <tr>
         <th
           scope="rowgroup"
-          colSpan={COLUMNS.length}
+          colSpan={columnCount(context.phone)}
           className="border-b border-border/60 px-1 pb-2 pt-5 text-left font-normal"
         >
           <span className="sticky left-1 inline-flex items-center gap-1.5">
@@ -189,7 +209,7 @@ function BucketRows({
       </tr>
 
       {!collapsed && tasks.length === 0 && (
-        <FullRow>
+        <FullRow phone={context.phone}>
           <span className="text-muted-foreground">
             {bucket === MyTasksBucket.RECENTLY_ASSIGNED
               ? 'Nothing new. Tasks assigned to you land here first.'
@@ -202,7 +222,7 @@ function BucketRows({
           .slice(0, limit)
           .map((task) => <TaskRows key={task.id} task={task} bucket={bucket} context={context} />)}
       {!collapsed && tasks.length > limit && (
-        <FullRow>
+        <FullRow phone={context.phone}>
           <Button variant="ghost" size="sm" onClick={onShowMore}>
             Show more ({(tasks.length - limit).toLocaleString()} left)
           </Button>
@@ -213,11 +233,19 @@ function BucketRows({
 }
 
 /** A row that says something rather than holding a task. */
-function FullRow({ children, depth = 0 }: { children: React.ReactNode; depth?: number }) {
+function FullRow({
+  children,
+  phone,
+  depth = 0,
+}: {
+  children: React.ReactNode;
+  phone: boolean;
+  depth?: number;
+}) {
   return (
     <tr>
       <td
-        colSpan={COLUMNS.length}
+        colSpan={columnCount(phone)}
         className="border-b border-border/60 px-3 py-2"
         style={depth > 0 ? { paddingLeft: `${depth * INDENT_REM + 2.25}rem` } : undefined}
       >
@@ -266,18 +294,18 @@ function TaskRows({
         onToggle={() => setExpanded((now) => !now)}
       />
       {expanded && isLoading && (
-        <FullRow depth={below}>
+        <FullRow phone={context.phone} depth={below}>
           <Skeleton className="h-4 w-48" />
         </FullRow>
       )}
       {expanded && isError && (
-        <FullRow depth={below}>
+        <FullRow phone={context.phone} depth={below}>
           <span className="text-xs text-destructive">Could not load these subtasks.</span>
         </FullRow>
       )}
       {expanded && rowsOf(open)}
       {expanded && finished.length > 0 && (
-        <FullRow depth={below}>
+        <FullRow phone={context.phone} depth={below}>
           <button
             type="button"
             aria-expanded={showFinished}
@@ -309,7 +337,7 @@ function TaskTableRow({
   expanded: boolean | undefined;
   onToggle: () => void;
 }) {
-  const { workspaceName, canEdit, projectById, onOpen, onMove, onUpdate } = context;
+  const { workspaceName, canEdit, phone, projectById, onOpen, onMove, onUpdate } = context;
   const me = useCurrentUser();
   const openMenu = useTaskRowMenu();
   // A subtask sits under its task here; only a row of its own has a section.
@@ -320,6 +348,15 @@ function TaskTableRow({
   });
   const done = task.status === TaskStatus.DONE;
   const project = task.projectId ? projectById.get(task.projectId) : undefined;
+  const due = (
+    <DueCell
+      task={task}
+      canEdit={canEdit}
+      onSave={(payload) => onUpdate(task.id, payload)}
+      className={phone ? 'w-auto text-xs text-muted-foreground' : undefined}
+    />
+  );
+  const parent = placed ? task.parent : undefined;
 
   return (
     <tr
@@ -387,8 +424,8 @@ function TaskTableRow({
                 </span>
               </span>
             )}
-            {task.parent && placed && (
-              <ParentNote title={task.parent.title} className="max-w-[45%] shrink-0" />
+            {parent && !phone && (
+              <ParentNote title={parent.title} className="max-w-[45%] shrink-0" />
             )}
           </button>
           {/* Whose step it is: under the reader's own task it may be anyone's. */}
@@ -409,10 +446,15 @@ function TaskTableRow({
             />
           )}
         </div>
+        {/* Lined up with the title, past the arrow and the tick. */}
+        {phone && (task.dueDate || parent) && (
+          <div className="flex items-center gap-1 pb-1 pl-[3.25rem]">
+            {task.dueDate && <div className="shrink-0">{due}</div>}
+            {parent && <ParentNote title={parent.title} className="min-w-0 px-1" />}
+          </div>
+        )}
       </th>
-      <td className={CELL}>
-        <DueCell task={task} canEdit={canEdit} onSave={(payload) => onUpdate(task.id, payload)} />
-      </td>
+      {!phone && <td className={CELL}>{due}</td>}
       <td className={CELL}>
         <Faces people={(task.collaborators ?? []).filter((person) => person.id !== me?.id)} />
       </td>
@@ -442,10 +484,12 @@ function DueCell({
   task,
   canEdit,
   onSave,
+  className,
 }: {
   task: Task;
   canEdit: boolean;
   onSave: (payload: UpdateTaskPayload) => void;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const late = !isFinished(task) && isOverdue(task);
@@ -456,7 +500,7 @@ function DueCell({
         onOpen={() => setOpen(true)}
         disabled={!canEdit}
         ariaLabel={`Due date for "${task.title}": ${formatDueDay(task) || 'none'}${late ? ', overdue' : ''}`}
-        className={cn(late && 'text-destructive')}
+        className={cn(className, late && 'text-destructive')}
       >
         {task.dueDate ? (
           formatDueDay(task)
