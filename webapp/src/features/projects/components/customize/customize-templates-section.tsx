@@ -31,8 +31,9 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { useWorkspaceMembers } from '@/features/workspaces/hooks/use-workspaces';
+import { assignablePeople } from '@/features/tasks/lib/assignable';
 
+import { useFieldMetadata } from '../../hooks/use-project-views';
 import {
   useDeleteTaskTemplate,
   useSaveTaskTemplate,
@@ -173,7 +174,7 @@ function TemplateForm({
   onDone: () => void;
 }) {
   const save = useSaveTaskTemplate(workspaceId, projectId);
-  const { data: members } = useWorkspaceMembers(workspaceId);
+  const { data: metadata } = useFieldMetadata(workspaceId, projectId);
 
   const [name, setName] = useState(template?.name ?? '');
   const [title, setTitle] = useState(template?.title ?? '');
@@ -191,6 +192,14 @@ function TemplateForm({
 
   // A row added by the button takes the caret, so typing lands in it.
   const [focusNew, setFocusNew] = useState(false);
+
+  // The people the List and Board offer, which the API holds a template's tasks
+  // to as well. Whoever is chosen already stays listed, with why they get none.
+  const assignee = metadata?.members.find((person) => person.id === assigneeId);
+  const assigneeRefused =
+    metadata !== undefined &&
+    assigneeId !== NOBODY &&
+    !metadata.assignees.some((person) => person.id === assigneeId);
 
   const ready = name.trim() !== '' && title.trim() !== '' && !save.isPending;
 
@@ -263,16 +272,25 @@ function TemplateForm({
         </Field>
         <Field label="Assignee" htmlFor="template-assignee">
           <Select value={assigneeId} onValueChange={setAssigneeId}>
-            <SelectTrigger id="template-assignee" className="w-full">
+            <SelectTrigger
+              id="template-assignee"
+              className="w-full"
+              aria-invalid={assigneeRefused || undefined}
+              aria-describedby={assigneeRefused ? 'template-assignee-refused' : undefined}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={NOBODY}>Nobody</SelectItem>
-              {(members ?? []).map((member) => (
-                <SelectItem key={member.user.id} value={member.user.id}>
-                  {member.user.name}
+              {assignablePeople(metadata?.assignees, metadata?.members, assignee).map((person) => (
+                <SelectItem key={person.id} value={person.id}>
+                  {person.name}
                 </SelectItem>
               ))}
+              {/* Gone from the workspace, so there is no name to show. */}
+              {assigneeRefused && !assignee && (
+                <SelectItem value={assigneeId}>Former member</SelectItem>
+              )}
             </SelectContent>
           </Select>
         </Field>
@@ -287,6 +305,13 @@ function TemplateForm({
           />
         </Field>
       </div>
+      {assigneeRefused && (
+        <p id="template-assignee-refused" className="text-xs text-destructive">
+          {assignee
+            ? `${assignee.name} is not a member of this project, so new tasks arrive unassigned. Add them to the project, or choose someone else.`
+            : 'This person is no longer in the workspace, so new tasks arrive unassigned. Choose someone else.'}
+        </p>
+      )}
 
       <div className="space-y-2">
         <p className="text-sm font-medium">Subtasks</p>
