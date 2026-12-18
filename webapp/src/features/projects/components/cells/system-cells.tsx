@@ -12,7 +12,6 @@ import {
   BadgeCheck,
   CircleCheck,
   Diamond,
-  MessageSquare,
   Paperclip,
   Pencil,
 } from 'lucide-react';
@@ -35,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { RowCount, TaskCounts } from '@/features/tasks/components/task-counts';
 import { TaskDatePopover } from '@/features/tasks/components/task-date-popover';
 import { assignablePeople } from '@/features/tasks/lib/assignable';
 import { cn, daysUntil, formatDate, formatDue, formatTime, isOverdue } from '@/lib/utils';
@@ -206,36 +206,19 @@ export function TitleCell({
         {task.title}
       </button>
 
-      {/* How much of the work under this row is done, without opening it. */}
-      {task.subtaskCount > 0 && (
-        <span
-          className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] tabular-nums text-muted-foreground"
-          title={`${task.completedSubtaskCount} of ${task.subtaskCount} subtasks complete`}
-        >
-          {task.completedSubtaskCount}/{task.subtaskCount}
-        </span>
-      )}
-
-      {/* Asana's bubble and clip beside the name: how much conversation and
-          how many files sit behind this row. */}
-      {task.commentCount > 0 && (
-        <span
-          className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-muted-foreground"
-          aria-label={`${task.commentCount} ${task.commentCount === 1 ? 'comment' : 'comments'}`}
-        >
-          <MessageSquare className="size-3" aria-hidden="true" />
-          {task.commentCount}
-        </span>
-      )}
-      {task.attachmentCount > 0 && (
-        <span
-          className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-muted-foreground"
-          aria-label={`${task.attachmentCount} ${task.attachmentCount === 1 ? 'attachment' : 'attachments'}`}
-        >
-          <Paperclip className="size-3" aria-hidden="true" />
-          {task.attachmentCount}
-        </span>
-      )}
+      {/* How much is done under this row, how much has been said on it, and how
+          many files it holds, without opening it. */}
+      {/* Wider gaps between the pairs than within them, so a number reads with its own icon. */}
+      <span className="flex shrink-0 items-center gap-2.5 px-1 empty:hidden">
+        <TaskCounts task={task} />
+        {task.attachmentCount > 0 && (
+          <RowCount
+            icon={Paperclip}
+            value={task.attachmentCount}
+            label={`${task.attachmentCount} ${task.attachmentCount === 1 ? 'attachment' : 'attachments'}`}
+          />
+        )}
+      </span>
 
       {/* Asana's hover tail: quick actions surface at the right edge of the
           Name cell while the row is hovered, and stay reachable by keyboard.

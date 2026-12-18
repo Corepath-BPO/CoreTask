@@ -51,6 +51,7 @@ const task = (id: string, title: string, over: Partial<Task> = {}): Task =>
     parentTaskId: null,
     subtaskCount: 0,
     completedSubtaskCount: 0,
+    commentCount: 0,
     assignee: null,
     tags: [],
     ...over,
@@ -145,6 +146,18 @@ describe('MyTasksSections', () => {
     expect(within(late).getByText('Payroll')).toBeInTheDocument();
     expect(within(late).getByText('Project members')).toBeInTheDocument();
     expect(within(row(/Leak under the sink/)).getByText('Texas Renters')).toBeInTheDocument();
+  });
+
+  it('counts the subtasks done and the comments beside the name', () => {
+    renderSections('list', [
+      task('t-1', 'Busy', { subtaskCount: 6, completedSubtaskCount: 2, commentCount: 1 }),
+      task('t-2', 'Quiet'),
+    ]);
+
+    const busy = screen.getByTitle('Busy');
+    expect(within(busy).getByTitle('2 of 6 subtasks done')).toHaveTextContent('2/6');
+    expect(within(busy).getByTitle('1 comment')).toHaveTextContent('1');
+    expect(screen.getByTitle('Quiet')).toHaveTextContent(/^Quiet$/);
   });
 
   it('changes a due date from its cell', async () => {
