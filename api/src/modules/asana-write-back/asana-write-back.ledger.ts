@@ -123,29 +123,33 @@ export class AsanaWriteBackLedger {
   }
 
   /**
-   * The task columns the import keeps as CoreTask has them, because a change
-   * to them is still on its way to Asana — sending, or waiting (also while
-   * sending is switched off, which holds changes rather than losing them).
+   * What the import may do with a copy of a task it began reading at `readAt`:
+   * the columns to keep as CoreTask has them, because a change to them is
+   * still on its way to Asana (sending, or waiting, also while sending is
+   * switched off), and whether the copy is out of date because a change made
+   * here reached Asana since. Such a copy may be from before the
+   * change, and Asana's `modified_at` cannot say so: a move to another section
+   * does not count as modifying the task there.
+   *
+   * Both from one look at the changes, so one that is sent in between is seen
+   * as either on its way or sent, never as neither.
    */
-  async heldColumns(workspaceId: string, taskId: string): Promise<Set<string>> {
-    const held = new Set<string>();
-    const open = await this.openChanges(workspaceId);
-    for (const change of open?.byTask.get(taskId) ?? []) {
-      if (
-        change.status !== AsanaWriteBackStatus.PENDING &&
-        change.status !== AsanaWriteBackStatus.SENDING
-      ) {
-        continue;
-      }
-      for (const field of change.kind === AsanaWriteBackKind.MOVE_TASK
-        ? ['section']
-        : change.fields) {
-        // A custom field is held by its own name: the import checks each one.
-        const columns = COLUMNS_OF_FIELD[field] ?? (customFieldId(field) ? [field] : []);
-        for (const column of columns) held.add(column);
-      }
-    }
-    return held;
+  async copyState(
+    workspaceId: string,
+    taskId: string,
+    readAt: Date,
+  ): Promise<{ held: Set<string>; outdated: boolean }> {
+    const changes = (await this.openChanges(workspaceId))?.byTask.get(taskId) ?? [];
+    return {
+      held: columnsHeldBy(changes),
+      outdated: changes.some(
+        (change) =>
+          (change.kind === AsanaWriteBackKind.MOVE_TASK ||
+            change.kind === AsanaWriteBackKind.UPDATE_TASK) &&
+          change.sentAt !== null &&
+          change.sentAt >= readAt,
+      ),
+    };
   }
 
   /**
@@ -253,4 +257,25 @@ export class AsanaWriteBackLedger {
     this.open.set(workspaceId, open);
     return open;
   }
+}
+
+/** The task columns changes still on their way to Asana hold. */
+function columnsHeldBy(changes: readonly OpenChange[]): Set<string> {
+  const held = new Set<string>();
+  for (const change of changes) {
+    if (
+      change.status !== AsanaWriteBackStatus.PENDING &&
+      change.status !== AsanaWriteBackStatus.SENDING
+    ) {
+      continue;
+    }
+    for (const field of change.kind === AsanaWriteBackKind.MOVE_TASK
+      ? ['section']
+      : change.fields) {
+      // A custom field is held by its own name: the import checks each one.
+      const columns = COLUMNS_OF_FIELD[field] ?? (customFieldId(field) ? [field] : []);
+      for (const column of columns) held.add(column);
+    }
+  }
+  return held;
 }

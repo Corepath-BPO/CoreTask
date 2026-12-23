@@ -353,7 +353,7 @@ describe('Asana write-back (e2e)', () => {
       });
       expect(change!.fields.sort()).toEqual(['due', 'name']);
       // Until it lands, the import keeps CoreTask's values.
-      const held = await ledger.heldColumns(scope.workspaceId, taskId);
+      const { held } = await ledger.copyState(scope.workspaceId, taskId, new Date());
       expect([...held].sort()).toEqual(['dueAt', 'dueDate', 'title']);
 
       // The same event again — a retried job — is the same change.
@@ -449,6 +449,45 @@ describe('Asana write-back (e2e)', () => {
         status: AsanaWriteBackStatus.CONFLICT,
         detail: { name: { coretask: 'Renamed', asana: 'Edited in Asana' } },
       });
+    });
+
+    it('tells the import a copy read before a move was sent is out of date', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      const closed = await context.prisma.section.findFirstOrThrow({
+        where: { projectId: scope.projectId, id: { not: scope.sectionId } },
+      });
+      await ref(scope.workspaceId, 'section', 's-2', closed.id);
+      await switchOn(scope).expect(200);
+      const { capture, sender, writer, ledger } = worker();
+
+      const readBefore = new Date();
+      await as(scope.owner)
+        .patch(`/workspaces/${scope.workspaceId}/tasks/${taskId}/move`, {
+          sectionId: closed.id,
+          afterTaskId: null,
+        })
+        .expect(200);
+      await capture.capture((await eventsFor(taskId, AutomationTrigger.TASK_MOVED_TO_SECTION))[0]!);
+      const waiting = await ledger.copyState(scope.workspaceId, taskId, readBefore);
+      expect(waiting.held.has('sectionId')).toBe(true);
+      expect(waiting.outdated).toBe(false);
+
+      await context.prisma.asanaWriteBackChange.updateMany({
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await sender.send(taskId);
+      expect(writer.addToSection).toHaveBeenCalledWith('s-2', 't-1', expect.anything());
+      const [change] = await changesOf(taskId);
+      expect(change).toMatchObject({ kind: 'MOVE_TASK', status: AsanaWriteBackStatus.SENT });
+
+      // Nothing is held any more, so only its age tells the old copy apart.
+      const stale = await ledger.copyState(scope.workspaceId, taskId, readBefore);
+      expect([...stale.held]).toEqual([]);
+      expect(stale.outdated).toBe(true);
+      // One read since is Asana's word, whatever section it has the task in.
+      const readAfter = new Date(change!.sentAt!.getTime() + 1);
+      expect((await ledger.copyState(scope.workspaceId, taskId, readAfter)).outdated).toBe(false);
     });
 
     it('makes a new task in Asana, in its section, and remembers it', async () => {
@@ -858,7 +897,7 @@ describe('Asana write-back (e2e)', () => {
         .send({ optionIds: [signed!.id] })
         .expect(200);
       await capture.capture((await eventsFor(taskId, AutomationTrigger.CUSTOM_FIELD_CHANGED))[0]!);
-      expect([...(await ledger.heldColumns(scope.workspaceId, taskId))]).toEqual([
+      expect([...(await ledger.copyState(scope.workspaceId, taskId, new Date())).held]).toEqual([
         `custom:${fieldId}`,
       ]);
 
@@ -905,7 +944,9 @@ describe('Asana write-back (e2e)', () => {
       const [change] = await changesOf(taskId);
       expect(change).toMatchObject({ kind: 'UPDATE_TASK', fields: ['tags'] });
       ledger.forget(scope.workspaceId);
-      expect([...(await ledger.heldColumns(scope.workspaceId, taskId))]).toEqual(['tags']);
+      expect([...(await ledger.copyState(scope.workspaceId, taskId, new Date())).held]).toEqual([
+        'tags',
+      ]);
 
       await sendNow(sender, taskId);
       expect(writer.createTag).toHaveBeenCalledWith('1000', 'Urgent');
