@@ -86,7 +86,7 @@ interface TaskRowMenuProviderProps {
   role: WorkspaceRole;
   /** The page's own ceiling — false on an archived project's board. */
   canEdit?: boolean;
-  /** The page's own ceiling on Delete, which the task route keeps for managers. */
+  /** The page's own ceiling on Delete, which the task route allows anyone who may edit. */
   canArchive?: boolean;
   onOpenTask: (taskId: string) => void;
   children: ReactNode;
@@ -191,7 +191,7 @@ function TaskRowMenu({
   const effective = roleForProjectItem(task.projectId, project, role);
   // A ticket is changed through its own routes, which this menu does not speak.
   const editable = canEdit && !ticket && hasAtLeastRole(effective, WorkspaceRole.MEMBER);
-  const deletable = canArchive && !ticket && hasAtLeastRole(effective, WorkspaceRole.MANAGER);
+  const deletable = canArchive && !ticket && hasAtLeastRole(effective, WorkspaceRole.MEMBER);
 
   const { data: manualRules = [] } = useManualRules(
     editable ? workspaceId : undefined,

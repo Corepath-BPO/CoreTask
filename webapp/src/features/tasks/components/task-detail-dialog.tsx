@@ -554,7 +554,8 @@ function TaskDetailBody({
   const sections = project?.sections ?? [];
 
   const canEdit = hasAtLeastRole(role, WorkspaceRole.MEMBER);
-  const canArchive = hasAtLeastRole(role, WorkspaceRole.MANAGER);
+  // Other people's logged time is a manager's to change; the task is any editor's.
+  const canManage = hasAtLeastRole(role, WorkspaceRole.MANAGER);
   const ticket = isTicketRow(task);
 
   /*
@@ -688,7 +689,7 @@ function TaskDetailBody({
           ? () => save({ status: taskDone ? TaskStatus.TODO : TaskStatus.DONE })
           : null,
       archive:
-        canArchive && !ticket && task.archivedAt === null
+        canEdit && !ticket && task.archivedAt === null
           ? () => deleteTask.mutate(task.id, { onSuccess: () => onClose() })
           : null,
     },
@@ -935,7 +936,7 @@ function TaskDetailBody({
               taskId={task.id}
               estimatedMinutes={task.estimatedMinutes}
               canEdit={canEdit}
-              canManage={canArchive}
+              canManage={canManage}
               currentUserId={me?.id}
               onEstimate={(estimatedMinutes) => save({ estimatedMinutes })}
             />
@@ -1392,7 +1393,7 @@ function TaskDetailBody({
                   <Link2 />
                   Copy subtask link
                 </DropdownMenuItem>
-                {canArchive && (
+                {canEdit && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
@@ -1426,7 +1427,7 @@ function TaskDetailBody({
         {/* Tickets are deleted through their own endpoints, which this panel
             does not speak yet. Delete is the task route's reversible archive,
             so a deleted task opened here offers Restore. */}
-        {canArchive && !ticket && (
+        {canEdit && !ticket && (
           <Button
             variant={task.archivedAt ? 'outline' : 'ghost'}
             size="sm"
@@ -1694,7 +1695,6 @@ function TaskActionsMenu({
   const effective = roleForProjectItem(task.projectId, project, role);
   const ticket = isTicketRow(task);
   const canEdit = hasAtLeastRole(effective, WorkspaceRole.MEMBER);
-  const canArchive = hasAtLeastRole(effective, WorkspaceRole.MANAGER);
   // Asana's "Run rule": the project's live manual rules, for anyone who can edit.
   const { data: manualRules = [] } = useManualRules(
     canEdit && !ticket ? workspaceId : undefined,
@@ -1786,7 +1786,7 @@ function TaskActionsMenu({
             <ExternalLink />
             Open in new tab
           </DropdownMenuItem>
-          {canArchive && !ticket && !task.archivedAt && (
+          {canEdit && !ticket && !task.archivedAt && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem

@@ -162,11 +162,12 @@ export class TasksController {
   }
 
   @Delete(':taskId')
-  @RequireWorkspaceRole(WorkspaceRole.MANAGER)
+  @RequireWorkspaceRole(WorkspaceRole.MEMBER)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Archive a task',
-    description: 'Reversible, and takes the task’s subtasks with it. Requires MANAGER.',
+    description:
+      'Reversible, and takes the task’s subtasks with it. Anyone who may edit the task may archive it.',
   })
   @ApiParam({ name: 'taskId', format: 'uuid' })
   @ApiEnvelopeResponse(TaskDto)
@@ -180,9 +181,12 @@ export class TasksController {
   }
 
   @Post(':taskId/restore')
-  @RequireWorkspaceRole(WorkspaceRole.MANAGER)
+  @RequireWorkspaceRole(WorkspaceRole.MEMBER)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Restore an archived task', description: 'Requires MANAGER.' })
+  @ApiOperation({
+    summary: 'Restore an archived task',
+    description: 'Anyone who may edit the task may restore it.',
+  })
   @ApiParam({ name: 'taskId', format: 'uuid' })
   @ApiEnvelopeResponse(TaskDto)
   @ApiErrorResponseDoc(409, 'The task is not archived')

@@ -890,7 +890,7 @@ describe('Tasks (e2e)', () => {
         .expect(404);
     });
 
-    it('lets a MEMBER create, edit and move but not archive', async () => {
+    it('lets a MEMBER create, edit, move, archive and restore', async () => {
       const scope = await setupScope();
       const member = await registerUser('Member');
       await addMember(scope, member, WorkspaceRole.MEMBER);
@@ -909,15 +909,60 @@ describe('Tasks (e2e)', () => {
         .send({ sectionId: scope.sections[1]!.id, afterTaskId: null })
         .expect(200);
 
-      const denied = await request(server())
+      const archived = await request(server())
         .delete(`${tasksUrl(scope)}/${task.id}`)
         .set('Authorization', `Bearer ${member.token}`)
-        .expect(403);
+        .expect(200);
+      expect(archived.body.data.archivedAt).not.toBeNull();
 
-      expect(denied.body.error.code).toBe('INSUFFICIENT_WORKSPACE_ROLE');
+      // Undo is the restore route, so whoever may delete may take it back.
+      const restored = await request(server())
+        .post(`${tasksUrl(scope)}/${task.id}/restore`)
+        .set('Authorization', `Bearer ${member.token}`)
+        .expect(200);
+      expect(restored.body.data.archivedAt).toBeNull();
     });
 
-    it('lets a GUEST read but not create', async () => {
+    it("lets a project's EDITOR archive a task somebody else made, and its VIEWER not", async () => {
+      const scope = await setupScope();
+      const editor = await registerUser('Editor');
+      const viewer = await registerUser('Viewer');
+      // The project role caps the workspace one: a MANAGER who is an EDITOR
+      // here acts as a MEMBER, and one who is a VIEWER only reads.
+      for (const [person, role] of [
+        [editor, 'EDITOR'],
+        [viewer, 'VIEWER'],
+      ] as const) {
+        await addMember(scope, person, WorkspaceRole.MANAGER);
+        await context.prisma.projectMember.create({
+          data: {
+            projectId: scope.projectId,
+            userId: person.userId,
+            workspaceId: scope.workspaceId,
+            role,
+          },
+        });
+      }
+      const task = await createTask(scope, { projectId: scope.projectId });
+
+      const refused = await request(server())
+        .delete(`${tasksUrl(scope)}/${task.id}`)
+        .set('Authorization', `Bearer ${viewer.token}`)
+        .expect(403);
+      expect(refused.body.error.code).toBe('INSUFFICIENT_PROJECT_ROLE');
+
+      await request(server())
+        .delete(`${tasksUrl(scope)}/${task.id}`)
+        .set('Authorization', `Bearer ${editor.token}`)
+        .expect(200);
+
+      await request(server())
+        .post(`${tasksUrl(scope)}/${task.id}/restore`)
+        .set('Authorization', `Bearer ${viewer.token}`)
+        .expect(403);
+    });
+
+    it('lets a GUEST read but not create or archive', async () => {
       const scope = await setupScope();
       const guest = await registerUser('Guest');
       await addMember(scope, guest, WorkspaceRole.GUEST);
@@ -931,6 +976,12 @@ describe('Tasks (e2e)', () => {
         .post(tasksUrl(scope))
         .set('Authorization', `Bearer ${guest.token}`)
         .send({ title: 'Guest task' })
+        .expect(403);
+
+      const task = await createTask(scope);
+      await request(server())
+        .delete(`${tasksUrl(scope)}/${task.id}`)
+        .set('Authorization', `Bearer ${guest.token}`)
         .expect(403);
     });
   });

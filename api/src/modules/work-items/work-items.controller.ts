@@ -162,11 +162,11 @@ export class WorkItemsController {
       'What the List’s selection bar sends. Fields, a section, or archiving — applied to every ' +
       'id in the order given through the same paths a single edit takes, so each row produces ' +
       'its own activity, rules and socket events. Every id must be in this project, or nothing ' +
-      'is changed. Archiving needs MANAGER and is refused for tickets.',
+      'is changed. Archiving is refused for tickets.',
   })
   @ApiEnvelopeResponse(BulkWorkItemResultDto)
   @ApiErrorResponseDoc(400, 'A status or priority a ticket cannot hold, or a ticket to archive')
-  @ApiErrorResponseDoc(403, 'Archiving without MANAGER')
+  @ApiErrorResponseDoc(403, 'The caller may not edit this project')
   @ApiErrorResponseDoc(404, 'An id that is not in this project')
   async bulk(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
@@ -180,12 +180,6 @@ export class WorkItemsController {
     const parsed = bulkWorkItemSchema.safeParse(body);
     if (!parsed.success) {
       invalid('Invalid bulk request.', parsed.error);
-    }
-
-    // Archiving hides work from everyone, which is why the task route reserves
-    // it for managers; the bulk route holds the same line.
-    if (parsed.data.archived && !hasAtLeastRole(role, WorkspaceRole.MANAGER)) {
-      throw AppException.forbidden('FORBIDDEN', 'Only a manager can archive.');
     }
 
     const items = await this.workItems.bulk(workspaceId, projectId, userId, parsed.data);
