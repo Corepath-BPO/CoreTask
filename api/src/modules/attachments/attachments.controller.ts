@@ -130,13 +130,14 @@ export class AttachmentsController {
   @ApiOperation({
     summary: 'Get a short-lived URL that renders inline',
     description:
-      'For images shown inside a description, which stores the attachment id rather than a URL. ' +
-      'Raster images only: an SVG is refused, because rendered from the storage origin it can carry ' +
-      'script. Expires as quickly as the download URL.',
+      'For the file viewer, and for images shown inside a description, which stores the attachment ' +
+      'id rather than a URL. Raster images, PDFs, videos and text; text is served as plain text. An ' +
+      'SVG is refused, because rendered from the storage origin it can carry script. Expires as ' +
+      'quickly as the download URL.',
   })
   @ApiParam({ name: 'attachmentId', format: 'uuid' })
   @ApiEnvelopeResponse(AttachmentDownloadDto)
-  @ApiErrorResponseDoc(400, 'Not an image that can be shown inline')
+  @ApiErrorResponseDoc(400, 'Not a type that can be shown inline')
   @ApiErrorResponseDoc(404, 'No such attachment in this workspace')
   view(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,

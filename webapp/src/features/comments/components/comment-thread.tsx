@@ -1,10 +1,11 @@
-import { WorkspaceRole, hasAtLeastRole } from '@coretask/contracts';
+import { ActivityAction, WorkspaceRole, hasAtLeastRole } from '@coretask/contracts';
 import type { ActivityEntry, Attachment, Comment, WorkspaceMember } from '@coretask/types';
 import {
   Bot,
   Link2,
   MessageSquare,
   MoreHorizontal,
+  Paperclip,
   Pencil,
   Pin,
   PinOff,
@@ -39,6 +40,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useItemActivity } from '@/features/activity/hooks/use-activity';
 import { describeStory } from '@/features/activity/lib/story-text';
+import { useAttachments } from '@/features/attachments/hooks/use-attachments';
 import { useWorkspaceMembers } from '@/features/workspaces/hooks/use-workspaces';
 import { cn, formatRelativeTime, initials } from '@/lib/utils';
 import { useCurrentUser } from '@/stores/auth.store';
@@ -77,12 +79,13 @@ interface CommentThreadProps {
 
 type FeedItem =
   | { kind: 'comment'; at: string; comment: Comment }
-  | { kind: 'story'; at: string; story: ActivityEntry };
+  | { kind: 'story'; at: string; story: ActivityEntry; file?: Attachment | undefined }
+  | { kind: 'file'; at: string; file: Attachment };
 
 /**
  * Asana's thread: the item's stories — "changed the due date", "moved to In
- * Review" — interleaved with its comments, oldest at the top, the composer
- * at the bottom, and a switch to hide the stories when only the conversation
+ * Review" — and its files interleaved with its comments, oldest at the top,
+ * the composer at the bottom, and a switch to hide the stories when only the conversation
  * matters.
  */
 export function CommentThread({
@@ -104,6 +107,7 @@ export function CommentThread({
     fetchPreviousPage,
   } = useComments(workspaceId, parent);
   const activity = useItemActivity(workspaceId, parent);
+  const { data: attachments } = useAttachments(workspaceId, parent);
   const createComment = useCreateComment(workspaceId, parent);
   const { data: memberData } = useWorkspaceMembers(workspaceId);
   const members = memberData ?? [];
@@ -189,20 +193,38 @@ export function CommentThread({
     [activity.data],
   );
 
+  const storiesLoading = activity.isLoading;
+
   const feed = useMemo<FeedItem[]>(() => {
     const pinned = comments.find((comment) => comment.pinnedAt !== null);
     const items: FeedItem[] = comments
       .filter((comment) => comment !== pinned)
       .map((comment) => ({ kind: 'comment', at: comment.createdAt, comment }));
     if (mode === 'all') {
-      for (const story of stories) items.push({ kind: 'story', at: story.createdAt, story });
+      // A file posted with a comment is shown by that comment.
+      const files = new Map(
+        (attachments ?? []).filter((file) => !file.commentId).map((file) => [file.id, file]),
+      );
+      for (const story of stories) {
+        const file =
+          story.action === ActivityAction.ATTACHED
+            ? files.get(String(story.metadata?.['attachmentId']))
+            : undefined;
+        if (file) files.delete(file.id);
+        items.push({ kind: 'story', at: story.createdAt, story, file });
+      }
+      // Files with no story of their own, such as those copied from Asana. Not
+      // before the stories are in, or each would show here and then move.
+      if (!storiesLoading) {
+        for (const file of files.values()) items.push({ kind: 'file', at: file.createdAt, file });
+      }
     }
     // Oldest first: a conversation reads top to bottom, and a story sits
     // where it happened between the comments around it. The pinned comment
     // stays above all of it, whatever its date.
     items.sort((a, b) => a.at.localeCompare(b.at));
     return pinned ? [{ kind: 'comment', at: pinned.createdAt, comment: pinned }, ...items] : items;
-  }, [comments, stories, mode]);
+  }, [comments, stories, storiesLoading, attachments, mode]);
 
   // A reply that just arrived from the other browser: bring it into view,
   // but only when the reader is already at the bottom, not while they are
@@ -361,10 +383,19 @@ export function CommentThread({
                 highlighted={highlighted === item.comment.id}
                 onCopyLink={permalink ? () => copyLink(item.comment.id) : undefined}
               />
+            ) : item.kind === 'file' ? (
+              <FileRow
+                key={item.file.id}
+                file={item.file}
+                workspaceId={workspaceId}
+                meId={currentUser?.id}
+              />
             ) : (
               <StoryRow
                 key={item.story.id}
                 story={item.story}
+                file={item.file}
+                workspaceId={workspaceId}
                 itemWord={itemWord}
                 meId={currentUser?.id}
               />
@@ -409,10 +440,15 @@ export function CommentThread({
 /** "**Ada** changed the due date from Sep 1 to Sep 12 · 2h" */
 function StoryRow({
   story,
+  file,
+  workspaceId,
   itemWord,
   meId,
 }: {
   story: ActivityEntry;
+  /** The file it says was attached, while the item still has it. */
+  file: Attachment | undefined;
+  workspaceId: string | undefined;
   itemWord: 'task' | 'ticket';
   meId: string | undefined;
 }) {
@@ -420,25 +456,81 @@ function StoryRow({
   const name = actor ? (actor.id === meId ? 'You' : actor.name) : 'An automation';
 
   return (
-    <li className="flex items-center gap-3" data-story-id={story.id}>
-      {actor ? (
-        <PersonAvatar
-          name={actor.name}
-          avatarUrl={actor.avatarUrl}
-          className="size-5 shrink-0"
-          fallbackClassName="text-[9px]"
-        />
-      ) : (
-        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted">
-          <Bot className="size-3 text-muted-foreground" aria-hidden="true" />
-        </span>
+    <li data-story-id={story.id}>
+      <div className="flex items-center gap-3">
+        {actor ? (
+          <PersonAvatar
+            name={actor.name}
+            avatarUrl={actor.avatarUrl}
+            className="size-5 shrink-0"
+            fallbackClassName="text-[9px]"
+          />
+        ) : (
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted">
+            <Bot className="size-3 text-muted-foreground" aria-hidden="true" />
+          </span>
+        )}
+        <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">{name}</span>{' '}
+          {actor?.isServiceAccount && <IntegrationBadge className="mr-1 align-middle" />}
+          {describeStory(story, { itemWord, meId })}
+          <span className="whitespace-nowrap"> · {formatRelativeTime(story.createdAt)}</span>
+        </p>
+      </div>
+      {file && (
+        <div className="pl-8">
+          <CommentAttachments workspaceId={workspaceId} attachments={[file]} />
+        </div>
       )}
-      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">{name}</span>{' '}
-        {actor?.isServiceAccount && <IntegrationBadge className="mr-1 align-middle" />}
-        {describeStory(story, { itemWord, meId })}
-        <span className="whitespace-nowrap"> · {formatRelativeTime(story.createdAt)}</span>
-      </p>
+    </li>
+  );
+}
+
+/** A file the feed has no story for, on the day it was attached. */
+function FileRow({
+  file,
+  workspaceId,
+  meId,
+}: {
+  file: Attachment;
+  workspaceId: string | undefined;
+  meId: string | undefined;
+}) {
+  const by = file.uploadedBy;
+  return (
+    <li>
+      <div className="flex items-center gap-3">
+        {by ? (
+          <PersonAvatar
+            name={by.name}
+            avatarUrl={by.avatarUrl}
+            className="size-5 shrink-0"
+            fallbackClassName="text-[9px]"
+          />
+        ) : (
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted">
+            <Paperclip className="size-3 text-muted-foreground" aria-hidden="true" />
+          </span>
+        )}
+        <p className="min-w-0 flex-1 break-words text-xs text-muted-foreground">
+          {by ? (
+            <>
+              <span className="font-medium text-foreground">
+                {by.id === meId ? 'You' : by.name}
+              </span>{' '}
+              attached {file.filename}
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-foreground">{file.filename}</span> was attached
+            </>
+          )}
+          <span className="whitespace-nowrap"> · {formatRelativeTime(file.createdAt)}</span>
+        </p>
+      </div>
+      <div className="pl-8">
+        <CommentAttachments workspaceId={workspaceId} attachments={[file]} />
+      </div>
     </li>
   );
 }

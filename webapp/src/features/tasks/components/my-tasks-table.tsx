@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleCheck,
-  ListTree,
   Lock,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -30,6 +29,7 @@ import { useTaskSubtasks } from '../hooks/use-tasks';
 import { useTaskRowMenu } from '../lib/task-row-menu-context';
 
 import { MoveToSectionMenu, ParentNote } from './my-tasks-parts';
+import { TaskCounts } from './task-counts';
 import { TaskDatePopover } from './task-date-popover';
 
 const COLUMNS = [
@@ -413,17 +413,7 @@ function TaskTableRow({
             <span className={cn('truncate', done && 'text-muted-foreground line-through')}>
               {task.title}
             </span>
-            {task.subtaskCount > 0 && (
-              <span className="inline-flex shrink-0 items-center gap-1 self-center text-xs tabular-nums text-muted-foreground">
-                <span aria-hidden="true">
-                  {task.completedSubtaskCount}/{task.subtaskCount}
-                </span>
-                <ListTree className="size-3.5" aria-hidden="true" />
-                <span className="sr-only">
-                  , {task.completedSubtaskCount} of {task.subtaskCount} subtasks done
-                </span>
-              </span>
-            )}
+            <TaskCounts task={task} />
             {parent && !phone && (
               <ParentNote title={parent.title} className="max-w-[45%] shrink-0" />
             )}

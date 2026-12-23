@@ -405,9 +405,37 @@ describe('Attachments (e2e)', () => {
       expect(fetched.headers.get('content-type')).toBe('image/png');
     });
 
-    it('refuses anything that is not a raster image, SVG included', async () => {
+    it('renders PDFs and videos in place, and text only ever as plain text', async () => {
       const scope = await setupScope();
-      const text = await attach(scope, scope.owner, Buffer.from('not a picture'));
+      const cases = [
+        ['application/pdf', 'lease.pdf', 'application/pdf'],
+        ['video/mp4', 'walkthrough.mp4', 'video/mp4'],
+        ['text/csv', 'units.csv', 'text/plain; charset=utf-8'],
+        ['application/json', 'export.json', 'text/plain; charset=utf-8'],
+      ] as const;
+
+      for (const [mimeType, filename, served] of cases) {
+        const file = await attach(scope, scope.owner, Buffer.from('<script>1</script>'), {
+          filename,
+          mimeType,
+        });
+        const response = await request(server())
+          .get(url(`/workspaces/${scope.workspaceId}/attachments/${file.id}/view`))
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .expect(200);
+
+        const fetched = await fetch(response.body.data.url);
+        expect(fetched.headers.get('content-disposition')).toBe('inline');
+        expect(fetched.headers.get('content-type')).toBe(served);
+      }
+    });
+
+    it('refuses an SVG, and anything a browser cannot draw', async () => {
+      const scope = await setupScope();
+      const zip = await attach(scope, scope.owner, Buffer.from('not a picture'), {
+        filename: 'photos.zip',
+        mimeType: 'application/zip',
+      });
       const svg = await attach(
         scope,
         scope.owner,
@@ -418,7 +446,7 @@ describe('Attachments (e2e)', () => {
         },
       );
 
-      for (const attachment of [text, svg]) {
+      for (const attachment of [zip, svg]) {
         await request(server())
           .get(url(`/workspaces/${scope.workspaceId}/attachments/${attachment.id}/view`))
           .set('Authorization', `Bearer ${scope.owner.token}`)
