@@ -1,3 +1,4 @@
+import { CONTACT_MESSAGES_UNAVAILABLE_REASON, SMS_UNAVAILABLE_REASON } from '@coretask/contracts';
 import { Injectable } from '@nestjs/common';
 
 import { getEnv } from './env';
@@ -154,6 +155,38 @@ export class AppConfigService {
       timeoutMs: this.env.AI_TIMEOUT_MS,
       enabled: Boolean(this.env.ANTHROPIC_API_KEY),
     } as const;
+  }
+
+  /** Twilio, behind "Send a text message". `enabled` checks one value: the schema refuses a partial set. */
+  get sms() {
+    return {
+      accountSid: this.env.TWILIO_ACCOUNT_SID ?? null,
+      authToken: this.env.TWILIO_AUTH_TOKEN ?? null,
+      fromNumber: this.env.TWILIO_FROM_NUMBER ?? null,
+      messagingServiceSid: this.env.TWILIO_MESSAGING_SERVICE_SID ?? null,
+      baseUrl: this.env.TWILIO_BASE_URL.replace(/\/+$/, ''),
+      timeoutMs: this.env.TWILIO_TIMEOUT_MS,
+      enabled: Boolean(this.env.TWILIO_ACCOUNT_SID),
+    } as const;
+  }
+
+  /**
+   * Why a workspace's rules may not write to people outside it, or null when
+   * they may. The builder shows it, publishing refuses with it, and the runner
+   * asks again on every run — so taking a workspace off the list stops its
+   * rules at once.
+   */
+  contactEmailProblem(workspaceId: string): string | null {
+    return this.env.CONTACT_MESSAGES_WORKSPACE_IDS.includes(workspaceId.toLowerCase())
+      ? null
+      : CONTACT_MESSAGES_UNAVAILABLE_REASON;
+  }
+
+  /** The same for a text, which needs somebody to carry it as well. */
+  contactSmsProblem(workspaceId: string): string | null {
+    return (
+      this.contactEmailProblem(workspaceId) ?? (this.sms.enabled ? null : SMS_UNAVAILABLE_REASON)
+    );
   }
 
   /**

@@ -522,11 +522,40 @@ export const AUTOMATION_TEXT_VARIABLES = [
 ] as const;
 export type AutomationTextVariable = (typeof AUTOMATION_TEXT_VARIABLES)[number]['key'];
 
+/**
+ * A custom field as a variable: `{{field:<id>}}`. By id, so renaming a field
+ * does not break the rules that write it.
+ */
+export type AutomationFieldVariable = `field:${string}`;
+/** What a rule's text is filled in with, by variable. */
+export type AutomationTextValues = Partial<
+  Record<AutomationTextVariable | AutomationFieldVariable, string>
+>;
+
 const KNOWN_VARIABLES = new Set<string>(AUTOMATION_TEXT_VARIABLES.map((entry) => entry.key));
-const VARIABLE_PATTERN = /\{\{\s*([a-z_.]+)\s*\}\}/g;
+const FIELD_VARIABLE = /^field:([0-9a-f-]{36})$/i;
+/** Anything written as a variable, known or not: `{{ … }}` with no braces inside. */
+const VARIABLE_PATTERN = /\{\{([^{}]*)\}\}/g;
+
+/** Every variable in some text, handed over without the spaces around its key. */
+function replaceVariables(template: string, write: (key: string, written: string) => string) {
+  return template.replace(VARIABLE_PATTERN, (written: string, key: string) =>
+    write(key.trim(), written),
+  );
+}
+
+function variableKeys(template: string): string[] {
+  return [...template.matchAll(VARIABLE_PATTERN)].map((match) => (match[1] ?? '').trim());
+}
+
+const isKnownVariable = (key: string) => KNOWN_VARIABLES.has(key) || FIELD_VARIABLE.test(key);
+
+export function fieldVariable(fieldId: string): AutomationFieldVariable {
+  return `field:${fieldId.toLowerCase()}`;
+}
 
 /** How a variable is written into text. */
-export function variableToken(key: AutomationTextVariable): string {
+export function variableToken(key: AutomationTextVariable | AutomationFieldVariable): string {
   return `{{${key}}}`;
 }
 
@@ -538,21 +567,81 @@ export function variableToken(key: AutomationTextVariable): string {
  * unknown one is left exactly as written: it may be literal text that happens
  * to use braces.
  */
-export function renderAutomationText(
-  template: string,
-  values: Partial<Record<AutomationTextVariable, string>>,
-): string {
-  return template.replace(VARIABLE_PATTERN, (written, key: string) =>
-    KNOWN_VARIABLES.has(key) ? (values[key as AutomationTextVariable] ?? '') : written,
+export function renderAutomationText(template: string, values: AutomationTextValues): string {
+  return replaceVariables(template, (key, written) =>
+    isKnownVariable(key) ? (values[canonical(key)] ?? '') : written,
   );
+}
+
+/** A known variable as `values` is keyed: field ids in lower case. */
+function canonical(key: string): keyof AutomationTextValues {
+  const field = FIELD_VARIABLE.exec(key);
+  return field ? fieldVariable(field[1] as string) : (key as AutomationTextVariable);
+}
+
+/** The known variables a text uses, each once — what a message needs filled in. */
+export function variablesIn(template: string): (keyof AutomationTextValues)[] {
+  return [...new Set(variableKeys(template).filter(isKnownVariable).map(canonical))];
+}
+
+/** The ids of the custom fields written into some text. */
+export function fieldIdsInText(template: string): string[] {
+  return variablesIn(template)
+    .filter((key): key is AutomationFieldVariable => key.startsWith('field:'))
+    .map((key) => key.slice('field:'.length));
+}
+
+/** The text with each field variable replaced by whatever `write` makes of its id. */
+export function mapFieldVariables(template: string, write: (fieldId: string) => string): string {
+  return replaceVariables(template, (key, written) => {
+    const field = FIELD_VARIABLE.exec(key);
+    return field ? write((field[1] as string).toLowerCase()) : written;
+  });
+}
+
+interface NamedField {
+  id: string;
+  name: string;
+}
+
+/**
+ * The names a person can write a field by: ones no other field shares, that
+ * no built-in variable uses, and that braces cannot confuse.
+ */
+function writableNames(fields: readonly NamedField[]): Map<string, NamedField> {
+  const byName = new Map<string, NamedField | null>();
+  for (const field of fields) {
+    const name = field.name.trim().toLowerCase();
+    if (!name || /[{}]/.test(name) || isKnownVariable(name)) continue;
+    byName.set(name, byName.has(name) ? null : field);
+  }
+  return new Map([...byName].filter((entry): entry is [string, NamedField] => entry[1] !== null));
+}
+
+/**
+ * `{{field:<id>}}` → `{{Owner First Name}}`, for the box a person edits. A
+ * field that is gone, or whose name does not say which it is, keeps its id.
+ */
+export function fieldVariablesToNames(template: string, fields: readonly NamedField[]): string {
+  const names = new Map(
+    [...writableNames(fields).values()].map((field) => [field.id.toLowerCase(), field.name.trim()]),
+  );
+  return mapFieldVariables(template, (id) => {
+    const name = names.get(id);
+    return name === undefined ? variableToken(fieldVariable(id)) : `{{${name}}}`;
+  });
+}
+
+/** `{{Owner First Name}}` → `{{field:<id>}}`, for storing. Unknown names stay as written. */
+export function fieldNamesToVariables(template: string, fields: readonly NamedField[]): string {
+  const names = writableNames(fields);
+  return replaceVariables(template, (key, written) => {
+    const field = isKnownVariable(key) ? undefined : names.get(key.toLowerCase());
+    return field ? variableToken(fieldVariable(field.id)) : written;
+  });
 }
 
 /** Variables written in text that this engine does not know — for a warning. */
 export function unknownVariables(template: string): string[] {
-  const unknown = new Set<string>();
-  for (const match of template.matchAll(VARIABLE_PATTERN)) {
-    const key = match[1] ?? '';
-    if (!KNOWN_VARIABLES.has(key)) unknown.add(key);
-  }
-  return [...unknown];
+  return [...new Set(variableKeys(template).filter((key) => key !== '' && !isKnownVariable(key)))];
 }

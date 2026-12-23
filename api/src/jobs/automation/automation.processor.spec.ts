@@ -22,6 +22,7 @@ describe('AutomationProcessor', () => {
 
   const webhooks = { enqueueRuleSend: jest.fn().mockResolvedValue(undefined) };
   const emails = { enqueueMessage: jest.fn().mockResolvedValue(undefined) };
+  const texts = { enqueueRuleSms: jest.fn().mockResolvedValue(undefined) };
   const config = { webOrigin: 'http://localhost:5173' };
   // No project sends to Asana here, so every event is the rules'.
   const writeBack = { capture: jest.fn().mockResolvedValue(false) };
@@ -30,7 +31,7 @@ describe('AutomationProcessor', () => {
     const runner = {
       handle: jest
         .fn()
-        .mockResolvedValue({ executed: 1, skipped: 0, events, webhooks: [], emails: [] }),
+        .mockResolvedValue({ executed: 1, skipped: 0, events, webhooks: [], emails: [], sms: [] }),
     };
     const publisher = { publish: jest.fn().mockResolvedValue(undefined) };
     const processor = new AutomationProcessor(
@@ -40,6 +41,7 @@ describe('AutomationProcessor', () => {
       emails as never,
       config as never,
       writeBack as never,
+      texts as never,
     );
 
     return { runner, publisher, processor };
@@ -56,7 +58,14 @@ describe('AutomationProcessor', () => {
 
     expect(runner.handle).toHaveBeenCalledWith(event);
     expect(publisher.publish.mock.calls.map(([published]) => published)).toEqual(raised);
-    expect(result).toEqual({ executed: 1, skipped: 0, published: 2, webhooks: 0, emails: 0 });
+    expect(result).toEqual({
+      executed: 1,
+      skipped: 0,
+      published: 2,
+      webhooks: 0,
+      emails: 0,
+      sms: 0,
+    });
   });
 
   it('publishes nothing when the run raised nothing', async () => {
@@ -72,7 +81,7 @@ describe('AutomationProcessor', () => {
     const runner = {
       handle: jest.fn(async () => {
         order.push('run');
-        return { executed: 1, skipped: 0, events: [event], webhooks: [], emails: [] };
+        return { executed: 1, skipped: 0, events: [event], webhooks: [], emails: [], sms: [] };
       }),
     };
     const publisher = {
@@ -88,6 +97,7 @@ describe('AutomationProcessor', () => {
       emails as never,
       config as never,
       writeBack as never,
+      texts as never,
     ).process({
       data: event,
     } as never);
@@ -113,6 +123,7 @@ describe('AutomationProcessor', () => {
             ruleName: 'Nudge',
           },
         ],
+        sms: [],
       }),
     };
     const processor = new AutomationProcessor(
@@ -122,6 +133,7 @@ describe('AutomationProcessor', () => {
       emails as never,
       config as never,
       writeBack as never,
+      texts as never,
     );
 
     await processor.process({ data: event } as never);
@@ -132,7 +144,41 @@ describe('AutomationProcessor', () => {
         subject: 'Renew',
         text: expect.stringContaining('http://localhost:5173/my-tasks?task=t-1'),
       }),
+      undefined,
     );
+  });
+
+  it('queues what goes outside the workspace under a key, so a re-run sends it once', async () => {
+    emails.enqueueMessage.mockClear();
+    const text = { to: '+17132220143', body: 'Hi', taskId: 't-1', ruleId: 'r-1', key: 'k-2' };
+    const { runner, processor } = build([]);
+    runner.handle.mockResolvedValue({
+      executed: 1,
+      skipped: 0,
+      events: [],
+      webhooks: [],
+      emails: [
+        {
+          to: 'owner@mail.example.com',
+          subject: 'Check-in',
+          body: 'Hi Ada',
+          taskId: 't-1',
+          taskTitle: 'Internal title',
+          ruleName: 'Invite',
+          contact: { fromName: 'Acme', replyTo: 'mia@acme.example.com', key: 'k-1' },
+        },
+      ],
+      sms: [text],
+    });
+
+    const result = await processor.process({ data: event } as never);
+
+    expect(emails.enqueueMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ fromName: 'Acme', replyTo: 'mia@acme.example.com' }),
+      'k-1',
+    );
+    expect(texts.enqueueRuleSms).toHaveBeenCalledWith(text);
+    expect(result).toMatchObject({ emails: 1, sms: 1 });
   });
 
   it('leaves a project that sends to Asana to Asana’s rules', async () => {
@@ -145,6 +191,7 @@ describe('AutomationProcessor', () => {
       emails as never,
       config as never,
       sending as never,
+      texts as never,
     );
 
     await processor.process({ data: event } as never);

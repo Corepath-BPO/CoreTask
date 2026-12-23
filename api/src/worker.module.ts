@@ -6,10 +6,12 @@ import { AppConfigService } from './config/app-config.service';
 import { buildLoggerOptions } from './config/logger.config';
 import { PrismaModule } from './database/prisma.module';
 import { EmailModule } from './integrations/email/email.module';
+import { SmsModule } from './integrations/sms/sms.module';
 import { EmailProcessor } from './jobs/email/email.processor';
 import { AutomationProcessor } from './jobs/automation/automation.processor';
 import { MaintenanceProcessor } from './jobs/maintenance/maintenance.processor';
 import { JobsModule } from './jobs/jobs.module';
+import { SmsProcessor } from './jobs/sms/sms.processor';
 import { ImportProcessor } from './jobs/import/import.processor';
 import { AsanaWriteBackProcessor } from './jobs/asana-write-back/asana-write-back.processor';
 import { WebhookProcessor } from './jobs/webhook/webhook.processor';
@@ -40,6 +42,7 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     JobsModule,
     EmailModule,
+    SmsModule,
     AttachmentSweeperModule,
     AutomationRunnerModule,
     // The publisher as well as the runner: a rule's change is announced back
@@ -55,6 +58,7 @@ import { RedisModule } from './redis/redis.module';
   ],
   providers: [
     EmailProcessor,
+    SmsProcessor,
     MaintenanceProcessor,
     AutomationProcessor,
     WebhookProcessor,

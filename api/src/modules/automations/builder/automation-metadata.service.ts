@@ -207,7 +207,7 @@ export class AutomationMetadataService {
 
     return {
       triggers: triggerCatalogue(customFields),
-      actions: actionCatalogue(customFields, ai),
+      actions: actionCatalogue(customFields, ai, this.config.contactSmsProblem(workspaceId)),
       conditions: conditionCatalogue(customFields, ai),
       conditionFields: this.conditionFields(statuses, priorities, sections, members, customFields),
       sections,
@@ -224,7 +224,7 @@ export class AutomationMetadataService {
       assignees: members.map((row) => row.user).filter((user) => assignable?.has(user.id) ?? true),
       teams,
       customFields,
-      capabilities: capabilities(ai),
+      capabilities: capabilities(ai, this.config.contactEmailProblem(workspaceId) === null),
       permissions: permissionsFor(role, hasAtLeastRole(role, WorkspaceRole.MANAGER)),
     };
   }

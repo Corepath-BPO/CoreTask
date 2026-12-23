@@ -12,6 +12,7 @@ import {
   DELAY_SUBTYPE,
   AI_ACTION_SUBTYPE,
   AI_UNAVAILABLE_REASON,
+  SMS_UNAVAILABLE_REASON,
 } from '@coretask/contracts';
 import type { Task } from '@prisma/client';
 
@@ -94,6 +95,8 @@ describe('the automation catalogue', () => {
       const executable = new Set<string>([...AUTOMATION_ACTIONS, DELAY_SUBTYPE]);
       executable.delete(AI_ACTION_SUBTYPE);
       executable.delete(AutomationAction.AI_DRAFT_UPDATE);
+      // As is a text, in a workspace that may not send one — see below.
+      executable.delete(AutomationAction.SEND_SMS);
 
       for (const action of actions) {
         expect({ subtype: action.subtype, available: action.available }).toEqual({
@@ -128,6 +131,20 @@ describe('the automation catalogue', () => {
       expect(capabilities().ai).toBe(false);
     });
 
+    it('offers a text message only where one may be sent, and says why not', () => {
+      const sms = (problem?: string | null) =>
+        actionCatalogue(fields, false, problem).find(
+          (action) => action.subtype === AutomationAction.SEND_SMS,
+        );
+
+      expect(sms()).toMatchObject({ available: false, reason: SMS_UNAVAILABLE_REASON });
+      expect(sms('Not here.')).toMatchObject({ available: false, reason: 'Not here.' });
+      // A ticket has no field to hold a number.
+      expect(sms(null)).toMatchObject({ available: true, reason: null, subjects: ['TASK'] });
+      expect(capabilities().contactEmail).toBe(false);
+      expect(capabilities(false, true).contactEmail).toBe(true);
+    });
+
     /*
      * The regression this exists to catch. Rebuilding the catalogue against a
      * specified list of rows is exactly how a working action that the list did
@@ -137,13 +154,15 @@ describe('the automation catalogue', () => {
     it('offers every executable action somewhere', () => {
       const offered = new Set(actions.filter((action) => action.available).map((a) => a.subtype));
 
-      // The AI steps are offered whenever the server has a model — see the test above.
+      // The AI steps are offered whenever the server has a model, and a text
+      // wherever one may be sent — see the tests above.
       expect(
         [...AUTOMATION_ACTIONS].filter(
           (action) =>
             !offered.has(action) &&
             action !== AI_ACTION_SUBTYPE &&
-            action !== AutomationAction.AI_DRAFT_UPDATE,
+            action !== AutomationAction.AI_DRAFT_UPDATE &&
+            action !== AutomationAction.SEND_SMS,
         ),
       ).toEqual([]);
     });

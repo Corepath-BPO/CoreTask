@@ -261,6 +261,12 @@ is over. Recipients are people on the task (assignee, collaborators, creator)
 who are still workspace members, at most 20 per step. A typed address is not
 accepted, so a rule is not a way to mail arbitrary people.
 
+A workspace named in `CONTACT_MESSAGES_WORKSPACE_IDS` can also e-mail, or text
+("Send a text message"), the address or number in one of the task's fields. The
+e-mail is then a plain letter with nothing of CoreTask's in it. Texts have their
+own queue (`jobs/sms`) and go through `integrations/sms` to Twilio. See
+[the action catalogue](./automation-action-catalog.md#people-outside-the-workspace).
+
 ### Calendar links
 
 **Sync to calendar** (My Tasks, or a project's menu) gives a person a private

@@ -56,7 +56,9 @@ export class MicrosoftGraphTransport {
             // Without this Exchange stamps the mailbox's own directory display
             // name, which is the tenant's name rather than the product's — the
             // address is unchanged, so this needs no Send-As permission.
-            from: { emailAddress: { address: fromAddress as string, name: fromName } },
+            from: {
+              emailAddress: { address: fromAddress as string, name: message.fromName ?? fromName },
+            },
             body: message.html
               ? { contentType: 'HTML', content: message.html }
               : { contentType: 'Text', content: message.text },

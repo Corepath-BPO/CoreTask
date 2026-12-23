@@ -1,111 +1,26 @@
 import {
   AUTOMATION_EMAIL_RECIPIENT_LABEL,
-  AUTOMATION_TEXT_VARIABLES,
   AutomationEmailRecipient,
+  contactFieldOf,
   emailRecipientsOf,
-  variableToken,
 } from '@coretask/contracts';
 import type { AutomationMetadata } from '@coretask/types';
-import { Braces } from 'lucide-react';
-import { useRef } from 'react';
 
 import { Field } from '@/components/forms/field';
-import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
 import { assignablePeople } from '@/features/tasks/lib/assignable';
 
+import { EmailContactField } from './contact-message-fields';
 import { RadioItem } from './radio-item';
 import { MultiSelect } from './value-controls';
+import { VariableTextField } from './variable-text-field';
 
 type Configure = (configuration: Record<string, unknown>) => void;
 
 /** A Radix select cannot hold "" on an item, so "nothing chosen" gets a token. */
 const NONE = 'NONE';
-
-/**
- * Text a rule writes, with a menu that inserts variables at the cursor.
- *
- * The variables are written as `{{task.name}}` so the text stays readable in
- * the box; the menu is there so nobody has to remember the spelling.
- */
-export function VariableTextField({
-  id,
-  label,
-  value,
-  onChange,
-  multiline = false,
-  placeholder,
-  hint,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  multiline?: boolean;
-  placeholder?: string;
-  hint?: string;
-}) {
-  const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-
-  const insert = (token: string) => {
-    const element = input.current;
-    const start = element?.selectionStart ?? value.length;
-    const end = element?.selectionEnd ?? value.length;
-    onChange(value.slice(0, start) + token + value.slice(end));
-
-    // Back to the box, just after what was inserted, once React has written it.
-    requestAnimationFrame(() => {
-      element?.focus();
-      element?.setSelectionRange(start + token.length, start + token.length);
-    });
-  };
-
-  const shared = {
-    id,
-    ref: input,
-    value,
-    placeholder,
-    onChange: (event: React.ChangeEvent<HTMLInputElement & HTMLTextAreaElement>) =>
-      onChange(event.target.value),
-  };
-
-  return (
-    <Field label={label} htmlFor={id} {...(hint ? { hint } : {})}>
-      <div className="space-y-1.5">
-        {multiline ? <Textarea rows={4} {...shared} /> : <Input {...shared} />}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs">
-              <Braces className="mr-1 size-3.5" aria-hidden="true" />
-              Insert variable
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuLabel className="text-xs">Filled in when the rule runs</DropdownMenuLabel>
-            {AUTOMATION_TEXT_VARIABLES.map((variable) => (
-              <DropdownMenuItem
-                key={variable.key}
-                onSelect={() => insert(variableToken(variable.key))}
-              >
-                {variable.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </Field>
-  );
-}
 
 /** "Change completion status to…": complete or incomplete. */
 export function CompletionFields({
@@ -284,14 +199,20 @@ export function CollaboratorFields({
 }
 
 /**
- * "Send an email": who hears, and what it says. Only people on the task —
- * the assignee, its collaborators, whoever made it — never a typed address.
+ * "Send an email": who hears, and what it says. People on the task — the
+ * assignee, its collaborators, whoever made it — and somebody outside the
+ * workspace, at the address in one of its fields. Never a typed address.
  */
 export function SendEmailFields({
   configuration,
+  metadata,
+  subject = 'TASK',
   onChange,
 }: {
   configuration: Record<string, unknown>;
+  metadata: AutomationMetadata | undefined;
+  /** What the rule is about: a ticket has no fields to hold an address. */
+  subject?: 'TASK' | 'TICKET';
   onChange: Configure;
 }) {
   const recipients = emailRecipientsOf(configuration);
@@ -318,15 +239,16 @@ export function SendEmailFields({
             {AUTOMATION_EMAIL_RECIPIENT_LABEL[recipient]}
           </label>
         ))}
-        <p className="text-xs text-muted-foreground">
-          Only people in the workspace receive it, with a link to the task.
-        </p>
+        <p className="text-xs text-muted-foreground">They receive it with a link to the task.</p>
       </fieldset>
+      {subject === 'TASK' && (
+        <EmailContactField configuration={configuration} metadata={metadata} onChange={onChange} />
+      )}
       <VariableTextField
         id="step-email-subject"
         label="Subject"
         value={text('subject')}
-        onChange={(subject) => onChange({ ...configuration, subject })}
+        onChange={(next) => onChange({ ...configuration, subject: next })}
         placeholder="About {{task.name}}"
       />
       <VariableTextField
@@ -335,6 +257,11 @@ export function SendEmailFields({
         multiline
         value={text('body')}
         onChange={(body) => onChange({ ...configuration, body })}
+        {...(contactFieldOf(configuration)
+          ? {
+              hint: 'Write a link as [Book a time](https://…). On a line of its own it becomes a button.',
+            }
+          : {})}
       />
     </div>
   );

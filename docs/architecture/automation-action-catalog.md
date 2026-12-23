@@ -249,7 +249,7 @@ tick, with who ticked it and when.
 
 ## External actions
 
-`SEND_WEBHOOK` and `SEND_EMAIL` are the External tab.
+`SEND_WEBHOOK`, `SEND_EMAIL` and `SEND_SMS` are the External tab.
 
 A webhook step names a destination — `endpointId` (a webhook endpoint registered
 under Integrations, signed with its secret) or `url` (an ad-hoc address, sent
@@ -271,6 +271,40 @@ the creator (`AutomationEmailRecipient`), each a member of the workspace, at
 most `MAX_EMAIL_RECIPIENTS` — never a typed address, since a rule anyone can
 edit must not be a way to send mail to anyone at all. Variables fill in the
 words, and the mail links to the task. Like a webhook, it is sent after the run.
+
+### People outside the workspace
+
+`SEND_EMAIL` with a `fieldId`, and `SEND_SMS`, write to somebody who is not a
+member: a property owner, a customer. The rule names a **field** (an e-mail
+field, or a text field for a phone number) and the task's own value in it says
+who. It is never typed into the rule.
+
+**Off until a server allows it.** `CONTACT_MESSAGES_WORKSPACE_IDS` lists the
+workspaces that may. The mail leaves under the server's own mailbox and texts
+cost money, so a workspace somebody just signed up for must not be able to send
+either. Texts also need `TWILIO_*`. The catalogue greys the step out with the
+reason, publishing refuses it, and the runner asks again on every run.
+
+**What they get** is the rule's words alone: no task name, no link, no rule
+name, no CoreTask. The e-mail is sent in the workspace's name and replies go to
+the task's assignee. `[Book a time](https://…)` is a link, or a button on a line
+of its own; a phone number with no country code is read as a US or Canadian one.
+
+**Nothing is guessed.** The step fails, sending nothing and saying which field
+to look at, when the field is empty, when it does not hold exactly one address
+or number, or when any variable in the words is empty on that task ("Hi ,").
+A failed step does not stop the ones after it, so a rule that also records "date
+invited" should have conditions that those fields are not empty.
+
+**Once.** Each message carries a key made of the event, rule, step and task,
+which is its job id: a job run twice queues it once. A text that Twilio may have
+accepted (a timeout) is not retried, only one it certainly did not. The
+execution log says "Queued": whether it was delivered is in the worker's log
+and at the provider.
+
+US carriers require opt-out wording and a registered sender. CoreTask does not
+add "Reply STOP to opt out"; the builder reminds whoever writes the text.
+Twilio's own opt-out handling blocks later texts to anybody who replied STOP.
 
 ## AI entries
 

@@ -6,6 +6,7 @@ import { RedisService } from '../redis/redis.service';
 
 import { EmailQueue } from './email/email.queue';
 import { QueueName } from './queue-names';
+import { SmsQueue } from './sms/sms.queue';
 import { WebhookQueue } from './webhook/webhook.queue';
 
 /**
@@ -33,10 +34,11 @@ import { WebhookQueue } from './webhook/webhook.queue';
     BullModule.registerQueue({ name: QueueName.MAINTENANCE }),
     BullModule.registerQueue({ name: QueueName.AUTOMATION }),
     BullModule.registerQueue({ name: QueueName.WEBHOOK }),
+    BullModule.registerQueue({ name: QueueName.SMS }),
     BullModule.registerQueue({ name: QueueName.IMPORT }),
     BullModule.registerQueue({ name: QueueName.ASANA_WRITE_BACK }),
   ],
-  providers: [EmailQueue, WebhookQueue],
-  exports: [BullModule, EmailQueue, WebhookQueue],
+  providers: [EmailQueue, SmsQueue, WebhookQueue],
+  exports: [BullModule, EmailQueue, SmsQueue, WebhookQueue],
 })
 export class JobsModule {}

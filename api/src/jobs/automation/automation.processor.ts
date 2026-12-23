@@ -11,6 +11,7 @@ import { AutomationRunnerService } from '../../modules/automations/automation-ru
 import { AppConfigService } from '../../config/app-config.service';
 import { EmailQueue } from '../email/email.queue';
 import { QueueName } from '../queue-names';
+import { SmsQueue } from '../sms/sms.queue';
 import { WebhookQueue } from '../webhook/webhook.queue';
 
 import { composeRuleEmail } from './rule-email';
@@ -34,6 +35,7 @@ export class AutomationProcessor extends WorkerHost {
     private readonly emails: EmailQueue,
     private readonly config: AppConfigService,
     private readonly writeBack: AsanaWriteBackCapture,
+    private readonly texts: SmsQueue,
   ) {
     super();
   }
@@ -45,7 +47,15 @@ export class AutomationProcessor extends WorkerHost {
     // Asana's rules react to it instead of CoreTask's, so nothing is done
     // twice. What they do comes back by live sync.
     if (await this.writeBack.capture(event)) {
-      return { executed: 0, skipped: 0, published: 0, webhooks: 0, emails: 0, sentToAsana: true };
+      return {
+        executed: 0,
+        skipped: 0,
+        published: 0,
+        webhooks: 0,
+        emails: 0,
+        sms: 0,
+        sentToAsana: true,
+      };
     }
 
     const result = await this.runner.handle(event);
@@ -78,8 +88,10 @@ export class AutomationProcessor extends WorkerHost {
     // And for "Send an email": composed with the task's link, then queued.
     const webUrl = this.config.webOrigin;
     for (const request of result.emails) {
-      await this.emails.enqueueMessage(composeRuleEmail(request, webUrl));
+      await this.emails.enqueueMessage(composeRuleEmail(request, webUrl), request.contact?.key);
     }
+
+    for (const request of result.sms) await this.texts.enqueueRuleSms(request);
 
     if (result.executed > 0) {
       this.logger.log(
@@ -92,6 +104,7 @@ export class AutomationProcessor extends WorkerHost {
           published: result.events.length,
           webhooks: result.webhooks.length,
           emails: result.emails.length,
+          sms: result.sms.length,
         },
         'Automation rules executed',
       );
@@ -105,6 +118,7 @@ export class AutomationProcessor extends WorkerHost {
       published: result.events.length,
       webhooks: result.webhooks.length,
       emails: result.emails.length,
+      sms: result.sms.length,
     };
   }
 }

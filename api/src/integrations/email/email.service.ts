@@ -12,6 +12,8 @@ export interface EmailMessage {
   html?: string;
   /** Where a reply goes — a task's reply address, for update emails. */
   replyTo?: string;
+  /** The name beside the sending address; MAIL_FROM_NAME when absent. */
+  fromName?: string;
 }
 
 @Injectable()

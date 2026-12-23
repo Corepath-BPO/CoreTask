@@ -24,6 +24,11 @@ import {
   unknownVariables,
   TASK_KINDS,
   emailRecipientsOf,
+  AUTOMATION_SMS_MAX,
+  CONTACT_EMAIL_FIELD_TYPES,
+  CONTACT_PHONE_FIELD_TYPES,
+  contactFieldOf,
+  fieldIdsInText,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   actionFitsTrigger,
@@ -139,7 +144,7 @@ export class AutomationGraphValidatorService {
       ...validateGraphStructure(graph, name),
       ...this.checkSubtypes(graph),
       ...this.checkSubjects(graph),
-      ...this.checkSettings(graph),
+      ...this.checkSettings(graph, workspaceId),
       ...(await this.checkReferences(projectId, workspaceId, graph)),
       ...this.checkLoopRisk(graph),
     ];
@@ -343,7 +348,10 @@ export class AutomationGraphValidatorService {
    * Each is checkable before publishing and would otherwise publish cleanly
    * and then fail — or do nothing — on every run.
    */
-  private checkSettings(nodes: readonly StructuralNode[]): AutomationGraphIssue[] {
+  private checkSettings(
+    nodes: readonly StructuralNode[],
+    workspaceId: string,
+  ): AutomationGraphIssue[] {
     const issues: AutomationGraphIssue[] = [];
     const error = (nodeId: string, path: string | null, message: string) =>
       issues.push({ level: GraphIssueLevel.ERROR, nodeId, path, message });
@@ -453,10 +461,14 @@ export class AutomationGraphValidatorService {
       if (node.type !== AutomationNodeType.ACTION) continue;
 
       const text = (key: string) => (typeof config[key] === 'string' ? config[key] : '');
-      const flagUnknown = (key: string) => {
+      /**
+       * A warning inside the workspace, where a stray `{{…}}` is a blemish. An
+       * error in a message to somebody outside it, who would be sent the braces.
+       */
+      const flagUnknown = (key: string, outside = false) => {
         const unknown = unknownVariables(text(key));
         if (unknown.length) {
-          warn(
+          (outside ? error : warn)(
             node.id,
             key,
             `${unknown.map((name) => `{{${name}}}`).join(', ')} is not a variable this rule knows, so it is written as is.`,
@@ -500,14 +512,33 @@ export class AutomationGraphValidatorService {
         case AutomationAction.ADD_COMMENT:
           flagUnknown('body');
           break;
-        case AutomationAction.SEND_EMAIL:
+        case AutomationAction.SEND_EMAIL: {
+          const outside = contactFieldOf(config) !== null;
           if (text('subject').trim() === '') error(node.id, 'subject', 'Give the email a subject.');
-          if (emailRecipientsOf(config).length === 0) {
+          if (emailRecipientsOf(config).length === 0 && !outside) {
             error(node.id, 'recipients', 'Choose who the email goes to.');
           }
-          flagUnknown('subject');
-          flagUnknown('body');
+          if (outside) {
+            const problem = isTicketTrigger(trigger?.subtype)
+              ? 'A ticket has no fields to hold an address, so its rule can only email people on it.'
+              : this.config.contactEmailProblem(workspaceId);
+            if (problem) error(node.id, 'fieldId', problem);
+            if (text('body').trim() === '') error(node.id, 'body', 'Write the message.');
+          }
+          flagUnknown('subject', outside);
+          flagUnknown('body', outside);
           break;
+        }
+        case AutomationAction.SEND_SMS: {
+          const problem = this.config.contactSmsProblem(workspaceId);
+          if (problem) error(node.id, 'subtype', problem);
+          if (text('body').trim() === '') error(node.id, 'body', 'Write the message.');
+          if (text('body').length > AUTOMATION_SMS_MAX) {
+            error(node.id, 'body', `Keep the text to ${AUTOMATION_SMS_MAX} characters.`);
+          }
+          flagUnknown('body', true);
+          break;
+        }
         case AutomationAction.ADD_REMOVE_COLLABORATORS:
           if (peopleIn(config['add']).length === 0 && peopleIn(config['remove']).length === 0) {
             error(node.id, 'add', 'Choose somebody to add or remove.');
@@ -639,6 +670,9 @@ export class AutomationGraphValidatorService {
 
       const fieldId = read(config['fieldId'] ?? config['customFieldId']);
       if (fieldId) fieldIds.add(fieldId);
+
+      // And any field its words name.
+      for (const id of textFieldIds(node)) fieldIds.add(id);
 
       // A condition about a custom field carries the id inside its field key
       // rather than under `fieldId`; its type decides which comparisons fit.
@@ -888,6 +922,37 @@ export class AutomationGraphValidatorService {
           path: 'fieldId',
           message: 'Only a date field can approach or pass.',
         });
+      } else if (
+        fieldId &&
+        node.subtype === AutomationAction.SEND_EMAIL &&
+        !CONTACT_EMAIL_FIELD_TYPES.includes(fieldType.get(fieldId) ?? '')
+      ) {
+        issues.push({
+          level: GraphIssueLevel.ERROR,
+          nodeId: node.id,
+          path: 'fieldId',
+          message: 'Choose an email field to send to.',
+        });
+      } else if (
+        fieldId &&
+        node.subtype === AutomationAction.SEND_SMS &&
+        !CONTACT_PHONE_FIELD_TYPES.includes(fieldType.get(fieldId) ?? '')
+      ) {
+        issues.push({
+          level: GraphIssueLevel.ERROR,
+          nodeId: node.id,
+          path: 'fieldId',
+          message: 'Choose a text field that holds the phone number.',
+        });
+      }
+
+      if (textFieldIds(node).some((id) => !liveFields.has(id))) {
+        issues.push({
+          level: GraphIssueLevel.ERROR,
+          nodeId: node.id,
+          path: 'configuration',
+          message: 'A field this step writes into its text no longer exists.',
+        });
       }
 
       /*
@@ -1070,6 +1135,13 @@ export class AutomationGraphValidatorService {
         message: 'This action can set off the same trigger again.',
       }));
   }
+}
+
+/** The custom fields an action's words name, wherever in its settings they are. */
+function textFieldIds(node: StructuralNode): string[] {
+  return node.type === AutomationNodeType.ACTION
+    ? fieldIdsInText(JSON.stringify(node.configuration))
+    : [];
 }
 
 /** A stored node in the shape every check above reads. */

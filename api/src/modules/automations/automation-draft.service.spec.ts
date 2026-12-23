@@ -67,7 +67,12 @@ const prisma = {
   team: table([] as Record<string, unknown>[]),
 };
 
-const config = { ai: { enabled: true }, webhooks: { allowPrivateUrls: false } };
+const config = {
+  ai: { enabled: true },
+  webhooks: { allowPrivateUrls: false },
+  contactEmailProblem: () => null,
+  contactSmsProblem: () => null,
+};
 
 describe('AutomationDraftService', () => {
   let answer: AiToolCall[];

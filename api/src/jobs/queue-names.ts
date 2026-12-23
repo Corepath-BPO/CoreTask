@@ -9,6 +9,7 @@ export const QueueName = {
   MAINTENANCE: 'coretask.maintenance',
   AUTOMATION: 'coretask.automation',
   WEBHOOK: 'coretask.webhook',
+  SMS: 'coretask.sms',
   IMPORT: 'coretask.import',
   ASANA_WRITE_BACK: 'coretask.asana-write-back',
 } as const;
@@ -48,6 +49,27 @@ export interface RuleWebhookRequest {
   correlationId: string;
   actorId: string | null;
   extra: Record<string, string>;
+}
+
+export const SmsJob = {
+  /** A "Send a text message" automation action asking for a text. */
+  RULE_SEND: 'rule-send',
+} as const;
+export type SmsJob = (typeof SmsJob)[keyof typeof SmsJob];
+
+/**
+ * What a "Send a text message" action asks for, queued by the automation
+ * processor once the run is over, as webhooks are.
+ */
+export interface RuleSmsRequest {
+  /** The number as carriers take it: "+17135550100". */
+  to: string;
+  /** The rule's words, variables filled in. */
+  body: string;
+  taskId: string;
+  ruleId: string;
+  /** The event, rule and step it came from: the same request twice is one text. */
+  key: string;
 }
 
 export const AutomationJob = {
@@ -162,6 +184,18 @@ export interface RuleEmailRequest {
   /** Where the link goes, when it is not the task — a ticket's page. */
   path?: string;
   ruleName: string;
+  /**
+   * Set when it goes to somebody outside the workspace, who gets the rule's
+   * words and nothing else: no task, no link into CoreTask, no rule's name.
+   */
+  contact?: {
+    /** The name it is sent under: the workspace's. */
+    fromName: string;
+    /** Whoever is assigned the task, so a reply reaches a person. */
+    replyTo: string | null;
+    /** The event, rule and step it came from: the same request twice is one email. */
+    key: string;
+  };
 }
 
 export interface MessageEmailJobData {
@@ -170,6 +204,8 @@ export interface MessageEmailJobData {
   text: string;
   html?: string;
   replyTo?: string;
+  /** The name beside the sending address, when it is not the server's own. */
+  fromName?: string;
 }
 
 /**

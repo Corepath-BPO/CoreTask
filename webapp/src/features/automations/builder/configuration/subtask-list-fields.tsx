@@ -1,10 +1,8 @@
 import {
-  AUTOMATION_TEXT_VARIABLES,
   MAX_SUBTASKS_PER_ACTION,
   isCalendarDate,
   isWeekday,
   subtaskEntry,
-  variableToken,
   WEEKDAY_LABEL,
   type SubtaskEntry,
 } from '@coretask/contracts';
@@ -51,12 +49,14 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn, formatDate, fromYmd, initials } from '@/lib/utils';
+
+import { useVariableText } from './variable-fields';
+import { VariableMenuItems } from './variable-text-field';
 
 type Member = AutomationMetadata['members'][number];
 
@@ -323,6 +323,10 @@ function SubtaskRow({
     isDragging,
   } = useSortable({ id });
 
+  // A field named in the title reads as its name, and is stored by its id.
+  const text = useVariableText();
+  const title = text.shown(row.title);
+
   const nth = `Subtask ${index + 1}`;
   const noun = nth.toLowerCase();
   const assignee = members.find((member) => member.id === row.assigneeId);
@@ -359,8 +363,8 @@ function SubtaskRow({
       <div className="min-w-0 flex-1 pt-px">
         {editing ? (
           <input
-            value={row.title}
-            onChange={(event) => onChange({ title: event.target.value })}
+            value={title}
+            onChange={(event) => onChange({ title: text.stored(event.target.value) })}
             onBlur={onDoneEditing}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === 'Escape') {
@@ -379,7 +383,7 @@ function SubtaskRow({
             onClick={onEdit}
             className="w-full cursor-text text-left text-sm text-foreground focus-visible:underline focus-visible:outline-none"
           >
-            {row.title}
+            {title}
           </button>
         )}
       </div>
@@ -389,8 +393,9 @@ function SubtaskRow({
           noun={noun}
           onInsert={(token) =>
             onChange({
-              title:
-                row.title && !row.title.endsWith(' ') ? `${row.title} ${token}` : row.title + token,
+              title: text.stored(
+                title && !title.endsWith(' ') ? `${title} ${token}` : title + token,
+              ),
             })
           }
         />
@@ -451,14 +456,7 @@ function VariableMenu({ noun, onInsert }: { noun: string; onInsert: (token: stri
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuLabel className="text-muted-foreground">Add variable</DropdownMenuLabel>
-        {AUTOMATION_TEXT_VARIABLES.map((variable) => (
-          <DropdownMenuItem
-            key={variable.key}
-            onSelect={() => onInsert(variableToken(variable.key))}
-          >
-            {variable.label}
-          </DropdownMenuItem>
-        ))}
+        <VariableMenuItems onInsert={onInsert} />
         <p className="px-2 py-1.5 text-xs text-muted-foreground">Filled in when the rule runs.</p>
       </DropdownMenuContent>
     </DropdownMenu>
