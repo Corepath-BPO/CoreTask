@@ -32,8 +32,10 @@ Rules that shape the code:
 
 Projects, sections, tasks and tickets all mount under
 `workspaces/:workspaceId/...` behind `WorkspaceMemberGuard`. Reads are open to
-any member; `MEMBER` creates and edits; `MANAGER` archives, because archiving
-hides work from everyone.
+any member; `MEMBER` creates and edits, and deletes and restores tasks — a
+task's delete is a reversible archive, and whoever may edit a task may delete
+it, as in Asana. Archiving a project still needs `MANAGER`, because it hides
+everybody's work at once.
 
 Tasks and tickets are scoped to the workspace rather than nested under a project
 because both can exist without one, and both are read across projects — "my

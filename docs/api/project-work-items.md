@@ -181,8 +181,8 @@ this project (404 and nothing written otherwise), a task status or priority
 on a selection that holds a ticket is refused with 400 before any write, and
 so is archiving a ticket. Every field named must be on this project (404) and
 every value must fit its field (400; 422 for a formula, which nobody sets)
-before the first row is written. Archiving needs MANAGER (403 otherwise), as
-the task route requires.
+before the first row is written. Archiving needs no more than editing does: a
+project EDITOR may archive, as on the task route.
 
 ## Query settings
 

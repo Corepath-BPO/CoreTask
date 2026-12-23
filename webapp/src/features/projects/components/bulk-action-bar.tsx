@@ -400,8 +400,8 @@ export function BulkActionBar({
               Delete {count} {noun}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              They leave every list and board, subtasks included. A manager can restore them from
-              the task later.
+              They leave every list and board, subtasks included. Anyone who can edit this project
+              can restore them from the task later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

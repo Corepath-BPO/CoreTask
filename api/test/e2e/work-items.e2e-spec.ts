@@ -123,9 +123,9 @@ describe('Project work items (e2e)', () => {
       .send(body);
 
   /** Makes someone a member of the scope's project, who may then be given its work. */
-  const joinProject = (scope: Scope, userId: string) =>
+  const joinProject = (scope: Scope, userId: string, role: 'EDITOR' | 'VIEWER' = 'EDITOR') =>
     context.prisma.projectMember.create({
-      data: { projectId: scope.projectId, userId, workspaceId: scope.workspaceId, role: 'EDITOR' },
+      data: { projectId: scope.projectId, userId, workspaceId: scope.workspaceId, role },
     });
 
   // -------------------------------------------------------------------------
@@ -916,21 +916,27 @@ describe('Project work items (e2e)', () => {
       expect(statuses).not.toContain('BACKLOG');
     });
 
-    it('archives for a manager, and the rows leave the list', async () => {
+    it('archives for an editor of the project, and the rows leave the list', async () => {
       const scope = await setupScope();
+      await joinProject(scope, scope.member.userId);
+      // Made by the owner: an editor may delete work that is not their own.
       const ids = await createMany(scope, ['Old', 'Older']);
 
-      await bulk(scope, { workItemIds: ids, archived: true }).expect(201);
+      await bulk(scope, { workItemIds: ids, archived: true }, scope.member).expect(201);
 
       const remaining = await list(scope);
       expect(remaining.body.data.items).toHaveLength(0);
     });
 
-    it('refuses archiving from an ordinary member', async () => {
+    it('refuses archiving from a viewer of the project', async () => {
       const scope = await setupScope();
+      await joinProject(scope, scope.member.userId, 'VIEWER');
       const ids = await createMany(scope, ['Keep']);
 
       await bulk(scope, { workItemIds: ids, archived: true }, scope.member).expect(403);
+
+      const remaining = await list(scope);
+      expect(remaining.body.data.items).toHaveLength(1);
     });
 
     it('refuses to archive a ticket from here', async () => {

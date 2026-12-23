@@ -249,7 +249,7 @@ export function ProjectBoardPage({ projectId }: { projectId: string }) {
         role={role}
         // An archived project's board is read-only; its menu offers no edits.
         canEdit={canEdit && !archived}
-        canArchive={canManage && !archived}
+        canArchive={canEdit && !archived}
         onOpenTask={openTask}
       >
         {groupedByValue ? (

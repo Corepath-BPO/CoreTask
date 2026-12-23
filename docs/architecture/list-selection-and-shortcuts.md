@@ -48,7 +48,7 @@ when the selection holds only tickets, since tickets carry no field values.
 A ticket in the selection greys out Status and Priority (tickets speak a
 different vocabulary) and Archive (tickets do not archive from here); the
 control stays, with the reason on hover, rather than vanishing. Archive is
-offered only to managers, as the task route requires, and always confirms.
+offered to anyone who may edit, as on the task route, and always confirms.
 
 ## One bulk request
 

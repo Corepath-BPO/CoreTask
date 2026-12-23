@@ -231,14 +231,15 @@ describe('TaskRowMenuProvider', () => {
     expect(runRule).toHaveBeenCalledWith({ rule: rules[0], taskIds: ['t-1'] });
   });
 
-  it('keeps Delete for managers, as the task route does', async () => {
+  it('offers Delete to anyone who may edit, as the task route does', async () => {
     const user = setupUser();
     renderRow({ role: WorkspaceRole.MEMBER });
 
     await rightClick(user, screen.getByTestId('row'));
 
-    expect(screen.getByRole('menuitem', { name: 'Duplicate task' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Delete task' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Delete task' }));
+
+    expect(deleteTask).toHaveBeenCalledWith('t-1');
   });
 
   it('offers a reader only the ways to open it', async () => {

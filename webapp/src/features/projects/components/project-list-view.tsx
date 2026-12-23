@@ -165,7 +165,7 @@ interface ProjectListViewProps {
   workspaceId: string | undefined;
   projectId: string;
   canEdit: boolean;
-  /** Whether the bulk bar offers Archive — the task route's MANAGER rule. */
+  /** Whether the bulk bar offers Archive — the task route's rule, anyone who may edit. */
   canArchive?: boolean;
   columns: ViewColumn[];
   onColumnsChange: (columns: ViewColumn[]) => void;

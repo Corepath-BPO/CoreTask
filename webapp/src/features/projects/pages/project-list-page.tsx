@@ -132,16 +132,16 @@ export function ProjectListPage({ projectId }: { projectId: string }) {
       workspaceId={workspaceId}
       role={role}
       canEdit={access.canEdit}
-      canArchive={access.canManage}
+      canArchive={access.canEdit}
       onOpenTask={openTask}
     >
       <ProjectListView
         workspaceId={workspaceId}
         projectId={projectId}
         canEdit={access.canEdit}
-        // Archiving hides work from everyone, so the bulk bar offers it to
-        // the same people the task route does.
-        canArchive={access.canManage}
+        // The bulk bar offers Delete to the same people the task route does:
+        // anyone who may edit.
+        canArchive={access.canEdit}
         columns={editor.settings.columns}
         onColumnsChange={onColumnsChange}
         onOpenTask={openTask}

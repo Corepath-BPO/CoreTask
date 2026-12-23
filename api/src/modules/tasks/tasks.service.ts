@@ -1173,7 +1173,7 @@ export class TasksService {
    */
   async archive(workspaceId: string, actor: ActorContext, taskId: string): Promise<Task> {
     const { userId } = actor;
-    const existing = await this.requireTask(workspaceId, taskId, actor, WorkspaceRole.MANAGER);
+    const existing = await this.requireTask(workspaceId, taskId, actor, WorkspaceRole.MEMBER);
 
     if (existing.archivedAt !== null) {
       throw AppException.conflict('RESOURCE_CONFLICT', 'This task is already archived.');
@@ -1221,7 +1221,7 @@ export class TasksService {
 
   async restore(workspaceId: string, actor: ActorContext, taskId: string): Promise<Task> {
     const { userId } = actor;
-    const existing = await this.requireTask(workspaceId, taskId, actor, WorkspaceRole.MANAGER);
+    const existing = await this.requireTask(workspaceId, taskId, actor, WorkspaceRole.MEMBER);
 
     if (existing.archivedAt === null) {
       throw AppException.conflict('RESOURCE_CONFLICT', 'This task is not archived.');
