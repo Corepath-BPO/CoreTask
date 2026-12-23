@@ -150,6 +150,45 @@ describe('what a node says', () => {
     expect(email({ subject: 'Hi' })).toBe('Email — choose who');
   });
 
+  it('reads a message to somebody outside as the field that holds them', () => {
+    const fields = [
+      { id: 'f-email', name: 'Owner Email', type: 'EMAIL' },
+      { id: 'f-phone', name: 'Owner Phone', type: 'TEXT' },
+    ];
+    const withFields = { ...metadata, customFields: fields } as unknown as AutomationMetadata;
+    const step = (subtype: string, configuration: Record<string, unknown>) =>
+      node({ subtype, configuration });
+
+    expect(
+      summarise(
+        step('SEND_EMAIL', { recipients: ['ASSIGNEE'], fieldId: 'f-email', subject: 'Hi' }),
+        withFields,
+      ),
+    ).toBe('Email the assignee, Owner Email');
+    expect(summarise(step('SEND_SMS', { fieldId: 'f-phone' }), withFields)).toBe(
+      'Text Owner Phone',
+    );
+    expect(summarise(step('SEND_SMS', { fieldId: 'f-gone' }), withFields)).toBe(
+      'Text a field that was removed',
+    );
+    // A field written into a step's words reads as its name, not its id.
+    const id = '019fc8d5-0000-7000-8000-0000000000aa';
+    expect(
+      summarise(step('CREATE_TASK', { title: `Call {{field:${id}}}` }), {
+        ...metadata,
+        customFields: [{ id, name: 'Owner', type: 'TEXT' }],
+      } as unknown as AutomationMetadata),
+    ).toBe('Create task “Call {{Owner}}”');
+
+    // It gets the message and nothing else, so the message is not optional.
+    expect(isNodeIncomplete(step('SEND_EMAIL', { fieldId: 'f-email', subject: 'Hi' }))).toBe(true);
+    expect(
+      isNodeIncomplete(step('SEND_EMAIL', { fieldId: 'f-email', subject: 'Hi', body: 'Hi' })),
+    ).toBe(false);
+    expect(isNodeIncomplete(step('SEND_SMS', { body: 'Hi' }))).toBe(true);
+    expect(isNodeIncomplete(step('SEND_SMS', { fieldId: 'f-phone', body: 'Hi' }))).toBe(false);
+  });
+
   it('reads a move to another project as the project, then its section', () => {
     const move = (configuration: Record<string, unknown>) =>
       summarise(node({ subtype: 'MOVE_TO_PROJECT', configuration }), metadata);

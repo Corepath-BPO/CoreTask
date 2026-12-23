@@ -5,12 +5,16 @@ import {
   dateTriggerIsDue,
   dateTriggerWindow,
   describeSchedule,
+  fieldIdsInText,
+  fieldNamesToVariables,
+  fieldVariablesToNames,
   latestOccurrence,
   nextOccurrence,
   readSchedule,
   renderAutomationText,
   scheduleProblems,
   unknownVariables,
+  variablesIn,
   zonedTimeToUtc,
   type ScheduleConfig,
 } from './automation-clock';
@@ -193,6 +197,46 @@ describe('text variables', () => {
   });
 
   it('lists the variables it does not know', () => {
-    expect(unknownVariables('{{task.name}} {{weather}} {{weather}} {{TASK}}')).toEqual(['weather']);
+    // Names with capitals and spaces too: that is how a field is written, so a
+    // misspelt one has to be caught before it goes out in a message.
+    expect(
+      unknownVariables('{{task.name}} {{weather}} {{weather}} {{Owner Frist Name}} {{}}'),
+    ).toEqual(['weather', 'Owner Frist Name']);
+  });
+
+  describe('that are custom fields', () => {
+    const first = '11111111-1111-4111-8111-111111111111';
+    const twin = '22222222-2222-4222-8222-222222222222';
+    const other = '33333333-3333-4333-8333-333333333333';
+    const fields = [
+      { id: first, name: 'Owner First Name' },
+      { id: twin, name: 'Rating' },
+      { id: other, name: 'rating' },
+    ];
+
+    it('fills a field by its id, and blanks one the task has no value for', () => {
+      const text = `Hi {{field:${first}}}, {{ field:${first.toUpperCase()} }}{{field:${twin}}}.`;
+
+      expect(renderAutomationText(text, { [`field:${first}`]: 'Ada' })).toBe('Hi Ada, Ada.');
+      expect(unknownVariables(text)).toEqual([]);
+      expect(fieldIdsInText(`${text} {{task.name}}`)).toEqual([first, twin]);
+      expect(variablesIn('{{today}} {{today}} {{nope}}')).toEqual(['today']);
+    });
+
+    it('shows a field by name and stores it by id', () => {
+      const stored = `Hi {{field:${first}}}, about {{task.name}}`;
+      const shown = 'Hi {{Owner First Name}}, about {{task.name}}';
+
+      expect(fieldVariablesToNames(stored, fields)).toBe(shown);
+      expect(fieldNamesToVariables(shown, fields)).toBe(stored);
+      expect(fieldNamesToVariables('{{ owner first name }}', fields)).toBe(`{{field:${first}}}`);
+    });
+
+    it('never guesses between two fields of one name', () => {
+      const stored = `{{field:${twin}}}`;
+
+      expect(fieldVariablesToNames(stored, fields)).toBe(stored);
+      expect(fieldNamesToVariables('{{Rating}} {{gone}}', fields)).toBe('{{Rating}} {{gone}}');
+    });
   });
 });

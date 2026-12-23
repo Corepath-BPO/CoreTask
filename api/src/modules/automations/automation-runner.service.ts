@@ -33,7 +33,7 @@ import {
   renderAutomationText,
   TASK_TITLE_MAX_LENGTH,
   TRIGGER_CONFIG_FORM,
-  type AutomationTextVariable,
+  type AutomationTextValues,
   type CustomFieldStoryMetadata,
   type CustomFieldType,
   type SubtaskEntry,
@@ -43,6 +43,18 @@ import {
   AutomationEmailRecipient,
   MAX_EMAIL_RECIPIENTS,
   emailRecipientsOf,
+  AUTOMATION_SMS_MAX,
+  AUTOMATION_TEXT_VARIABLES,
+  CONTACT_EMAIL_FIELD_TYPES,
+  CONTACT_MESSAGES_UNAVAILABLE_REASON,
+  CONTACT_PHONE_FIELD_TYPES,
+  contactEmailAddress,
+  contactFieldOf,
+  contactPhoneNumber,
+  fieldIdsInText,
+  fieldVariable,
+  unknownVariables,
+  variablesIn,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   isTicketTrigger,
@@ -71,6 +83,7 @@ import {
 import { appendPosition } from '../../common/utils/position.util';
 import { plainTextToHtml } from '../../common/utils/rich-text.util';
 import { toCalendarDate } from '../../common/utils/schedule.util';
+import { AppConfigService } from '../../config/app-config.service';
 import { PrismaService } from '../../database/prisma.service';
 import { AiUnavailableError } from '../../integrations/ai/ai-client';
 import { RealtimeRelayPublisher } from '../../websocket/realtime-relay.publisher';
@@ -81,7 +94,7 @@ import { labelValue } from '../custom-fields/lib/value-labels';
 import { assignableIds, isAssignable } from '../project-access/assignable';
 
 import { completionData, priorityData, readActionId, statusData } from './action-config';
-import type { RuleEmailRequest, RuleWebhookRequest } from '../../jobs/queue-names';
+import type { RuleEmailRequest, RuleSmsRequest, RuleWebhookRequest } from '../../jobs/queue-names';
 
 import { AutomationAiService } from './automation-ai.service';
 import {
@@ -124,6 +137,8 @@ interface ActionOutcome {
   webhooks?: RuleWebhookRequest[];
   /** What a "Send an email" action wants sent; queued by the caller like `webhooks`. */
   emails?: RuleEmailRequest[];
+  /** What a "Send a text message" action wants sent, likewise. */
+  sms?: RuleSmsRequest[];
 }
 
 /** What one rule's run hands back for the processor to send once it is over. */
@@ -132,6 +147,7 @@ interface RuleRun {
   events: AutomationEvent[];
   webhooks: RuleWebhookRequest[];
   emails: RuleEmailRequest[];
+  sms: RuleSmsRequest[];
 }
 
 /** A run's action steps, performed: what happened, and what is to be sent. */
@@ -146,6 +162,7 @@ interface StepsResult {
   events: AutomationEvent[];
   webhooks: RuleWebhookRequest[];
   emails: RuleEmailRequest[];
+  sms: RuleSmsRequest[];
 }
 
 /**
@@ -156,6 +173,7 @@ interface FollowUps {
   events?: AutomationEvent[];
   webhooks?: RuleWebhookRequest[];
   emails?: RuleEmailRequest[];
+  sms?: RuleSmsRequest[];
 }
 
 /** What `handle` reports back: counts for the log, events for the queue. */
@@ -166,6 +184,8 @@ export interface AutomationRunResult {
   webhooks: RuleWebhookRequest[];
   /** Messages from "Send an email" actions, handed back for the same reason. */
   emails: RuleEmailRequest[];
+  /** And from "Send a text message" actions. */
+  sms: RuleSmsRequest[];
   /**
    * Every event the rules' actions raised, in the order the actions ran.
    *
@@ -203,6 +223,9 @@ interface TextSource {
   dueDate: Date | null;
   startDate?: Date | null;
   createdById?: string | null;
+  /** A task's custom fields, which its text may name; a ticket has none. */
+  customFieldValues?: TaskCustomFieldValue[];
+  formulaValues?: ReadonlyMap<string, number | null>;
 }
 
 type TicketRow = Prisma.TicketGetPayload<object>;
@@ -294,6 +317,8 @@ export class AutomationRunnerService {
     private readonly ai?: AutomationAiService,
     /** Formula fields for conditions. Built on Prisma when a test builds the runner by hand. */
     formulaValues?: FormulaValuesService,
+    /** Which workspaces may write to people outside them. Absent, as in a test, none may. */
+    private readonly config?: AppConfigService,
   ) {
     this.formulaValues = formulaValues ?? new FormulaValuesService(prisma);
   }
@@ -315,7 +340,7 @@ export class AutomationRunnerService {
      * a task's.
      */
     if ((event.entityType === 'TICKET') !== isTicketTrigger(event.trigger)) {
-      return { executed: 0, skipped: 0, events: [], webhooks: [], emails: [] };
+      return { executed: 0, skipped: 0, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     /*
@@ -331,7 +356,7 @@ export class AutomationRunnerService {
         'Automation chain stopped at the depth limit',
       );
       await this.recordSkipped(event, 'Depth limit reached — this looks like a loop.');
-      return { executed: 0, skipped: 1, events: [], webhooks: [], emails: [] };
+      return { executed: 0, skipped: 1, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     const rules = await this.runnableRules(event);
@@ -343,6 +368,7 @@ export class AutomationRunnerService {
     const events: AutomationEvent[] = [];
     const webhooks: RuleWebhookRequest[] = [];
     const emails: RuleEmailRequest[] = [];
+    const sms: RuleSmsRequest[] = [];
 
     for (const rule of rules) {
       // A rule reacting to its own write is the commonest loop there is: one
@@ -377,6 +403,7 @@ export class AutomationRunnerService {
       events.push(...run.events);
       webhooks.push(...run.webhooks);
       emails.push(...run.emails);
+      sms.push(...run.sms);
     }
 
     /*
@@ -392,7 +419,7 @@ export class AutomationRunnerService {
       events.push(...(await this.unblockedDependents(event)));
     }
 
-    return { executed, skipped, events, webhooks, emails };
+    return { executed, skipped, events, webhooks, emails, sms };
   }
 
   // -------------------------------------------------------------------------
@@ -818,7 +845,7 @@ export class AutomationRunnerService {
       await this.finish(execution.id, AutomationExecutionStatus.SKIPPED, started, {
         skippedReason: 'The task no longer exists.',
       });
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     // Judged on the task as the event found it, run against the live row:
@@ -846,7 +873,7 @@ export class AutomationRunnerService {
           error: `The AI check could not run: ${stopping.error}`,
         });
         await this.bumpRule(rule.id, AutomationExecutionStatus.FAILED, true);
-        return { ran: false, events: [], webhooks: [], emails: [] };
+        return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
       }
 
       await this.finish(execution.id, AutomationExecutionStatus.SKIPPED, started, {
@@ -858,7 +885,7 @@ export class AutomationRunnerService {
               : `Condition not met: ${plan.skippedBy}.`,
       });
       await this.bumpRule(rule.id, AutomationExecutionStatus.SKIPPED);
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     // One failing action does not abandon the rest: a rule that assigns
@@ -867,10 +894,10 @@ export class AutomationRunnerService {
     const steps = await this.perform(execution.id, event, plan.actions, (node) =>
       this.runAction(node, task, rule, event, new Date(started)),
     );
-    const { failures, events, webhooks, emails } = steps;
+    const { failures, events, webhooks, emails, sms } = steps;
 
     if (await this.stoppedByChain(rule, execution.id, steps, started)) {
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     const status = runStatus(steps);
@@ -949,7 +976,7 @@ export class AutomationRunnerService {
       }
     }
 
-    return { ran: true, events, webhooks, emails };
+    return { ran: true, events, webhooks, emails, sms };
   }
 
   /**
@@ -983,7 +1010,7 @@ export class AutomationRunnerService {
     const { failures, events } = steps;
 
     if (await this.stoppedByChain(rule, executionId, steps, started)) {
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     const status = runStatus(steps);
@@ -1007,7 +1034,7 @@ export class AutomationRunnerService {
       );
     }
 
-    return { ran: true, events, webhooks: [], emails: [] };
+    return { ran: true, events, webhooks: [], emails: [], sms: [] };
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1093,12 +1120,13 @@ export class AutomationRunnerService {
       select: { followUps: true },
     });
 
-    const replayed: RuleRun = { ran: false, events: [], webhooks: [], emails: [] };
+    const replayed: RuleRun = { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     for (const log of logs) {
       const sent = (log.followUps ?? {}) as FollowUps;
       replayed.events.push(...(sent.events ?? []));
       replayed.webhooks.push(...(sent.webhooks ?? []));
       replayed.emails.push(...(sent.emails ?? []));
+      replayed.sms.push(...(sent.sms ?? []));
     }
 
     return replayed;
@@ -1131,6 +1159,7 @@ export class AutomationRunnerService {
       events: [],
       webhooks: [],
       emails: [],
+      sms: [],
     };
     if (steps.length === 0) return result;
 
@@ -1147,11 +1176,13 @@ export class AutomationRunnerService {
       result.events.push(...(outcome.events ?? []));
       result.webhooks.push(...(outcome.webhooks ?? []));
       result.emails.push(...(outcome.emails ?? []));
+      result.sms.push(...(outcome.sms ?? []));
 
       const followUps: FollowUps = {
         ...(outcome.events?.length ? { events: outcome.events } : {}),
         ...(outcome.webhooks?.length ? { webhooks: outcome.webhooks } : {}),
         ...(outcome.emails?.length ? { emails: outcome.emails } : {}),
+        ...(outcome.sms?.length ? { sms: outcome.sms } : {}),
       };
 
       await this.prisma.automationExecutionLog.create({
@@ -1975,7 +2006,10 @@ export class AutomationRunnerService {
        */
       case AutomationAction.CREATE_CHECKLIST: {
         const { name: template, items } = checklistOf(config);
-        const name = renderAutomationText(template, await this.textValues(task, rule, event, at))
+        const name = renderAutomationText(
+          template,
+          await this.textValues(task, rule, event, at, config),
+        )
           .trim()
           .slice(0, CHECKLIST_NAME_MAX);
 
@@ -2274,7 +2308,7 @@ export class AutomationRunnerService {
       }
 
       case AutomationAction.SEND_EMAIL: {
-        const values = await this.textValues(task, rule, event, at);
+        const values = await this.textValues(task, rule, event, at, config);
         const subject = renderAutomationText(String(config['subject'] ?? ''), values)
           .trim()
           .slice(0, AUTOMATION_EMAIL_SUBJECT_MAX);
@@ -2282,7 +2316,48 @@ export class AutomationRunnerService {
         const body = renderAutomationText(String(config['body'] ?? ''), values).trim();
 
         const who = emailRecipientsOf(config);
-        if (who.length === 0) return { succeeded: false, message: 'Nobody is chosen to email.' };
+        const contactField = contactFieldOf(config);
+        if (who.length === 0 && !contactField) {
+          return { succeeded: false, message: 'Nobody is chosen to email.' };
+        }
+
+        let contactEmail: RuleEmailRequest | null = null;
+        if (contactField) {
+          if (!body) return { succeeded: false, message: 'The email has no message.' };
+          const words = `${String(config['subject'] ?? '')}\n${String(config['body'] ?? '')}`;
+          const contact = await this.contactFor('EMAIL', contactField, words, values, task, rule);
+          if ('problem' in contact) return { succeeded: false, message: contact.problem };
+
+          const [workspace, assignee] = await Promise.all([
+            this.prisma.workspace.findUniqueOrThrow({
+              where: { id: rule.workspaceId },
+              select: { name: true },
+            }),
+            task.assigneeId
+              ? this.prisma.workspaceMember.findFirst({
+                  where: {
+                    workspaceId: rule.workspaceId,
+                    deactivatedAt: null,
+                    userId: task.assigneeId,
+                  },
+                  select: { user: { select: { email: true } } },
+                })
+              : null,
+          ]);
+          contactEmail = {
+            to: contact.to,
+            subject,
+            body,
+            taskId: task.id,
+            taskTitle: task.title,
+            ruleName: rule.name,
+            contact: {
+              fromName: workspace.name,
+              replyTo: assignee?.user.email ?? null,
+              key: messageKey(event, rule, node, task),
+            },
+          };
+        }
 
         const ids = new Set<string>();
         if (who.includes(AutomationEmailRecipient.ASSIGNEE) && task.assigneeId) {
@@ -2303,32 +2378,76 @@ export class AutomationRunnerService {
           select: { user: { select: { email: true } } },
           take: MAX_EMAIL_RECIPIENTS,
         });
-        if (members.length === 0) {
+        if (members.length === 0 && !contactEmail) {
           return {
             succeeded: true,
             message: 'Nobody to email: the task has none of those people.',
           };
         }
 
+        const people = `${members.length} ${members.length === 1 ? 'person' : 'people'}`;
+        const recipients = [
+          ...(members.length > 0 ? [people] : []),
+          ...(contactEmail ? [contactEmail.to] : []),
+        ];
         return {
           succeeded: true,
-          message: `Queued an email to ${members.length} ${members.length === 1 ? 'person' : 'people'}`,
-          after: { recipients: members.length },
-          emails: members.map((member) => ({
-            to: member.user.email,
-            subject,
-            body,
-            taskId: task.id,
-            taskTitle: task.title,
-            ruleName: rule.name,
-          })),
+          message: `Queued an email to ${recipients.join(' and ')}`,
+          after: { recipients: members.length + (contactEmail ? 1 : 0) },
+          emails: [
+            ...members.map((member) => ({
+              to: member.user.email,
+              subject,
+              body,
+              taskId: task.id,
+              taskTitle: task.title,
+              ruleName: rule.name,
+            })),
+            ...(contactEmail ? [contactEmail] : []),
+          ],
+        };
+      }
+
+      case AutomationAction.SEND_SMS: {
+        const fieldId = contactFieldOf(config);
+        if (!fieldId) {
+          return { succeeded: false, message: 'Choose the field that holds the phone number.' };
+        }
+
+        const words = String(config['body'] ?? '');
+        const values = await this.textValues(task, rule, event, at, config);
+        const body = renderAutomationText(words, values).trim();
+        if (!body) return { succeeded: false, message: 'The text message is empty.' };
+        if (body.length > AUTOMATION_SMS_MAX) {
+          return {
+            succeeded: false,
+            message: `Not sent: it came out at ${body.length} characters, and a text holds ${AUTOMATION_SMS_MAX}.`,
+          };
+        }
+
+        const contact = await this.contactFor('SMS', fieldId, words, values, task, rule);
+        if ('problem' in contact) return { succeeded: false, message: contact.problem };
+
+        return {
+          succeeded: true,
+          message: `Queued a text message to ${contact.to}`,
+          after: { to: contact.to },
+          sms: [
+            {
+              to: contact.to,
+              body,
+              taskId: task.id,
+              ruleId: rule.id,
+              key: messageKey(event, rule, node, task),
+            },
+          ],
         };
       }
 
       case AutomationAction.ADD_COMMENT: {
         const body = renderAutomationText(
           String(config['body'] ?? ''),
-          await this.textValues(task, rule, event, at),
+          await this.textValues(task, rule, event, at, config),
         ).trim();
         if (!body) return { succeeded: false, message: 'The comment is empty.' };
 
@@ -2372,7 +2491,7 @@ export class AutomationRunnerService {
           return { succeeded: false, message: 'The subtasks have no titles.' };
         }
         // Titles may name the task the rule acted on — "Inspect {{task.name}}".
-        const values = await this.textValues(task, rule, event, at);
+        const values = await this.textValues(task, rule, event, at, config);
 
         /*
          * "Let AI decide the number of subtasks to create": the model keeps
@@ -2699,7 +2818,7 @@ export class AutomationRunnerService {
       case AutomationAction.SET_TASK_NAME: {
         const title = renderAutomationText(
           String(config['text'] ?? ''),
-          await this.textValues(task, rule, event, at),
+          await this.textValues(task, rule, event, at, config),
         )
           .trim()
           .slice(0, TASK_TITLE_MAX_LENGTH);
@@ -2715,7 +2834,7 @@ export class AutomationRunnerService {
       case AutomationAction.SET_TASK_DESCRIPTION: {
         const text = renderAutomationText(
           String(config['text'] ?? ''),
-          await this.textValues(task, rule, event, at),
+          await this.textValues(task, rule, event, at, config),
         ).trim();
 
         // Stored as the editor stores it — escaped, one paragraph per line —
@@ -3145,7 +3264,7 @@ export class AutomationRunnerService {
     event: AutomationEvent,
     at: Date,
   ): Promise<ActionOutcome> {
-    const values = await this.textValues(source, rule, event, at);
+    const values = await this.textValues(source, rule, event, at, config);
     const title = renderAutomationText(String(config['title'] ?? ''), values)
       .trim()
       .slice(0, TASK_TITLE_MAX_LENGTH);
@@ -3323,7 +3442,9 @@ export class AutomationRunnerService {
     rule: RunnableRule,
     event: AutomationEvent,
     at: Date,
-  ): Promise<Partial<Record<AutomationTextVariable, string>>> {
+    /** The step's settings, whose words say which custom fields to look up. */
+    config: Record<string, unknown>,
+  ): Promise<AutomationTextValues> {
     const names = await this.peopleNames(
       [task?.assigneeId, event.actorId].filter((id): id is string => Boolean(id)),
     );
@@ -3364,6 +3485,110 @@ export class AutomationRunnerService {
       'project.name': project?.name ?? '',
       triggered_by: event.actorId ? (names.get(event.actorId) ?? '') : '',
       today,
+      ...(await this.fieldTexts(fieldIdsInText(JSON.stringify(config)), task, rule)),
+    };
+  }
+
+  /**
+   * The custom fields some text names, as people read them: an option's label,
+   * a person's name, a date in words. Only fields the rule's project uses.
+   */
+  private async fieldTexts(
+    fieldIds: readonly string[],
+    task: TextSource | null,
+    rule: RunnableRule,
+  ): Promise<AutomationTextValues> {
+    if (fieldIds.length === 0 || !task) return {};
+
+    const fields = await this.prisma.customField.findMany({
+      where: { id: { in: [...fieldIds] }, projects: { some: { projectId: rule.projectId } } },
+      select: {
+        id: true,
+        type: true,
+        settings: true,
+        options: { select: { id: true, label: true } },
+      },
+    });
+    const rows = new Map((task.customFieldValues ?? []).map((row) => [row.customFieldId, row]));
+    const names = await this.peopleNames(
+      fields.flatMap((field) => rows.get(field.id)?.userIds ?? []),
+    );
+
+    const texts: AutomationTextValues = {};
+    for (const field of fields) {
+      const row = rows.get(field.id);
+      const formula = task.formulaValues?.get(field.id);
+      const written = row
+        ? labelValue({ ...field, type: field.type as CustomFieldType }, toValueDto(row), names)
+        : null;
+      texts[fieldVariable(field.id)] = row?.dateValue
+        ? DAY_FORMAT.format(row.dateValue)
+        : (written?.label ?? (typeof formula === 'number' ? String(formula) : ''));
+    }
+    return texts;
+  }
+
+  /**
+   * Who a message to somebody outside the workspace goes to, or why it does
+   * not go.
+   *
+   * Everything that could make it wrong is asked before it is sent, because it
+   * cannot be taken back: that this workspace may write to people outside it,
+   * that the field holds one address or number, and that nothing its words
+   * name is blank — "Hi ," to a customer is worse than a step that failed and
+   * says which field to fill in.
+   */
+  private async contactFor(
+    channel: 'EMAIL' | 'SMS',
+    fieldId: string,
+    text: string,
+    values: AutomationTextValues,
+    task: EvaluableTask,
+    rule: RunnableRule,
+  ): Promise<{ to: string } | { problem: string }> {
+    const email = channel === 'EMAIL';
+    const unavailable = !this.config
+      ? CONTACT_MESSAGES_UNAVAILABLE_REASON
+      : email
+        ? this.config.contactEmailProblem(rule.workspaceId)
+        : this.config.contactSmsProblem(rule.workspaceId);
+    if (unavailable) return { problem: unavailable };
+
+    const field = await this.prisma.customField.findFirst({
+      where: { id: fieldId, projects: { some: { projectId: rule.projectId } } },
+      select: { name: true, type: true },
+    });
+    if (!field) return { problem: 'That field is not in this project.' };
+
+    const allowed = email ? CONTACT_EMAIL_FIELD_TYPES : CONTACT_PHONE_FIELD_TYPES;
+    const held = task.customFieldValues?.find((row) => row.customFieldId === fieldId)?.textValue;
+    const to = email ? contactEmailAddress(held) : contactPhoneNumber(held);
+    if (!allowed.includes(field.type) || (held?.trim() && !to)) {
+      return {
+        problem: `Not sent: “${field.name}” does not hold one ${email ? 'email address' : 'phone number'}.`,
+      };
+    }
+    if (!to) return { problem: `Not sent: “${field.name}” is empty on this task.` };
+
+    const unknown = unknownVariables(text);
+    if (unknown.length > 0) {
+      return { problem: `Not sent: {{${unknown[0]}}} is not a variable this rule knows.` };
+    }
+
+    const blank = variablesIn(text).filter((key) => !values[key]?.trim());
+    if (blank.length === 0) return { to };
+
+    const fields = await this.prisma.customField.findMany({
+      where: { id: { in: fieldIdsInText(text) }, workspaceId: rule.workspaceId },
+      select: { id: true, name: true },
+    });
+    const labels = new Map<string, string>([
+      ...AUTOMATION_TEXT_VARIABLES.map((entry) => [entry.key, entry.label] as const),
+      ...fields.map((entry) => [fieldVariable(entry.id), entry.name] as const),
+    ]);
+    const named = blank.map((key) => `“${labels.get(key) ?? 'a field that was removed'}”`);
+    return {
+      problem: `Not sent: ${named.join(', ')} ${named.length === 1 ? 'is' : 'are'} empty on this task.`,
     };
   }
 
@@ -3746,7 +3971,7 @@ export class AutomationRunnerService {
       await this.finish(executionId, AutomationExecutionStatus.SKIPPED, started, {
         skippedReason: 'The ticket no longer exists.',
       });
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     // Judged on the ticket as the event found it.
@@ -3777,7 +4002,7 @@ export class AutomationRunnerService {
             : `Condition not met: ${plan.skippedBy}.`,
       });
       await this.bumpRule(rule.id, AutomationExecutionStatus.SKIPPED);
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     const live: TicketRow = { ...ticket };
@@ -3787,7 +4012,7 @@ export class AutomationRunnerService {
     const { failures, events, emails } = steps;
 
     if (await this.stoppedByChain(rule, executionId, steps, started)) {
-      return { ran: false, events: [], webhooks: [], emails: [] };
+      return { ran: false, events: [], webhooks: [], emails: [], sms: [] };
     }
 
     const status = runStatus(steps);
@@ -3825,7 +4050,7 @@ export class AutomationRunnerService {
       });
     }
 
-    return { ran: true, events, webhooks: [], emails };
+    return { ran: true, events, webhooks: [], emails, sms: [] };
   }
 
   /** One action on a ticket. `ticket` is the live row, kept current across actions. */
@@ -3962,7 +4187,7 @@ export class AutomationRunnerService {
       case AutomationAction.ADD_COMMENT: {
         const body = renderAutomationText(
           String(config['body'] ?? ''),
-          await this.textValues(source, rule, event, at),
+          await this.textValues(source, rule, event, at, config),
         ).trim();
         if (!body) return { succeeded: false, message: 'The comment is empty.' };
         const authorId =
@@ -3993,7 +4218,7 @@ export class AutomationRunnerService {
       }
 
       case AutomationAction.SEND_EMAIL: {
-        const values = await this.textValues(source, rule, event, at);
+        const values = await this.textValues(source, rule, event, at, config);
         const subject = renderAutomationText(String(config['subject'] ?? ''), values)
           .trim()
           .slice(0, AUTOMATION_EMAIL_SUBJECT_MAX);
@@ -4247,6 +4472,16 @@ function dueDateFor(config: Record<string, unknown>, from: Date): Date {
   const due = new Date(from);
   due.setUTCDate(due.getUTCDate() + Number(config['daysFromNow'] ?? 0));
   return toCalendarDate(due);
+}
+
+/** Names one message a rule sends outside, so a job run twice sends it once. */
+function messageKey(
+  event: AutomationEvent,
+  rule: RunnableRule,
+  node: AutomationNode,
+  task: Task,
+): string {
+  return [event.eventId, rule.id, node.id, task.id].join('-');
 }
 
 function resolveValue(value: unknown, at: Date): unknown {

@@ -199,6 +199,42 @@ export const envSchema = z
     MAIL_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(15_000),
 
     /*
+     * The workspaces whose rules may write to people outside them, at the
+     * address or phone number in a field on the task. Workspace ids, comma
+     * separated; empty means none. Named one by one because that mail leaves
+     * under this server's own mailbox, and every text is paid for.
+     */
+    CONTACT_MESSAGES_WORKSPACE_IDS: z
+      .string()
+      .default('')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((id) => id.trim().toLowerCase())
+          .filter((id) => id !== ''),
+      )
+      .pipe(z.array(z.string().uuid('Must be workspace ids, separated by commas.'))),
+
+    /*
+     * Twilio, which carries the texts a rule sends. Without it the step is
+     * greyed out with a reason. The sender is a number of the account's
+     * (+17135550100) or a messaging service, one or the other. The token is a
+     * secret: .env only, never a compose file or an image.
+     */
+    TWILIO_ACCOUNT_SID: optionalString,
+    TWILIO_AUTH_TOKEN: optionalString,
+    TWILIO_FROM_NUMBER: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z
+        .string()
+        .regex(/^\+[1-9]\d{7,14}$/, 'Must be written like +17135550100.')
+        .optional(),
+    ),
+    TWILIO_MESSAGING_SERVICE_SID: optionalString,
+    TWILIO_BASE_URL: z.string().url().default('https://api.twilio.com'),
+    TWILIO_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
+
+    /*
      * Email to a project. Mail for `<token>@INBOUND_EMAIL_DOMAIN` is accepted by
      * a mail provider (Postmark, SendGrid, Mailgun…) and posted to
      * `/api/v1/inbound/email` with INBOUND_EMAIL_SECRET as the password of HTTP
@@ -352,6 +388,26 @@ export const envSchema = z
           code: 'custom',
           path: [key],
           message: 'Required when any other Slack app setting is present.',
+        });
+      }
+    }
+
+    // Half a Twilio account offers the step and then fails every text.
+    const twilio = {
+      TWILIO_ACCOUNT_SID: Boolean(env.TWILIO_ACCOUNT_SID),
+      TWILIO_AUTH_TOKEN: Boolean(env.TWILIO_AUTH_TOKEN),
+      TWILIO_FROM_NUMBER: Boolean(env.TWILIO_FROM_NUMBER || env.TWILIO_MESSAGING_SERVICE_SID),
+    };
+    if (Object.values(twilio).some(Boolean)) {
+      for (const [key, present] of Object.entries(twilio)) {
+        if (present) continue;
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message:
+            key === 'TWILIO_FROM_NUMBER'
+              ? 'Set this or TWILIO_MESSAGING_SERVICE_SID when any other Twilio setting is present.'
+              : 'Required when any other Twilio setting is present.',
         });
       }
     }

@@ -532,6 +532,99 @@ describe('sending an email', () => {
   });
 });
 
+describe('writing to somebody outside the workspace', () => {
+  const FIRST = '019fc8d5-0000-7000-8000-0000000000a1';
+  const EMAIL = '019fc8d5-0000-7000-8000-0000000000a2';
+  const PHONE = '019fc8d5-0000-7000-8000-0000000000a3';
+
+  function renderStep(
+    subtype: string,
+    configuration: Record<string, unknown>,
+    { contactEmail = true, subject = 'TASK' as 'TASK' | 'TICKET' } = {},
+  ) {
+    const onChange = vi.fn();
+    const node = {
+      id: 'n-1',
+      type: 'ACTION',
+      subtype,
+      configuration,
+      position: { x: 0, y: 0 },
+      parentId: null,
+      branchKey: null,
+      order: 0,
+    } as CanvasNode;
+    const withFields = {
+      ...metadata,
+      customFields: [
+        { id: FIRST, name: 'Owner First Name', type: 'TEXT' },
+        { id: EMAIL, name: 'Owner Email', type: 'EMAIL' },
+        { id: PHONE, name: 'Owner Phone', type: 'TEXT' },
+      ],
+      capabilities: { contactEmail },
+    } as unknown as AutomationMetadata;
+    render(
+      <NodeConfigFields node={node} metadata={withFields} subject={subject} onChange={onChange} />,
+    );
+    return onChange;
+  }
+
+  it('emails the address in one of the task’s email fields', async () => {
+    const user = setupUser();
+    const onChange = renderStep('SEND_EMAIL', { subject: 'Hi' });
+
+    await user.click(screen.getByLabelText('Someone outside the workspace'));
+    // Only a field that holds an address: a text field is not offered.
+    expect(await screen.findByRole('option', { name: 'Owner Email' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Owner Phone' })).toBeNull();
+
+    await user.click(screen.getByRole('option', { name: 'Owner Email' }));
+    expect(onChange).toHaveBeenLastCalledWith({ subject: 'Hi', fieldId: EMAIL });
+  });
+
+  it('can be taken off again, leaving no trace of it', async () => {
+    const user = setupUser();
+    const onChange = renderStep('SEND_EMAIL', { subject: 'Hi', fieldId: EMAIL });
+
+    await user.click(screen.getByLabelText('Someone outside the workspace'));
+    await user.click(await screen.findByRole('option', { name: 'Nobody outside the workspace' }));
+    expect(onChange).toHaveBeenLastCalledWith({ subject: 'Hi' });
+  });
+
+  it('is greyed with the reason where the workspace may not', () => {
+    renderStep('SEND_EMAIL', { subject: 'Hi' }, { contactEmail: false });
+
+    expect(screen.getByLabelText('Someone outside the workspace')).toBeDisabled();
+    expect(screen.getByText(/aren’t turned on for this workspace/)).toBeInTheDocument();
+  });
+
+  it('is not offered on a ticket, which has no fields', () => {
+    renderStep('SEND_EMAIL', { subject: 'Hi' }, { subject: 'TICKET' });
+    expect(screen.queryByLabelText('Someone outside the workspace')).toBeNull();
+  });
+
+  it('shows a field in the message by its name, and stores it by its id', async () => {
+    const user = setupUser();
+    const body = `Hi {{field:${FIRST}}},`;
+    const onChange = renderStep('SEND_SMS', { fieldId: PHONE, body });
+
+    const box = screen.getByLabelText('Message');
+    expect(box).toHaveValue('Hi {{Owner First Name}},');
+
+    // Typed around, the field stays the field.
+    fireEvent.change(box, { target: { value: 'Hello {{Owner First Name}},' } });
+    expect(onChange).toHaveBeenLastCalledWith({
+      fieldId: PHONE,
+      body: `Hello {{field:${FIRST}}},`,
+    });
+
+    await user.click(screen.getByRole('button', { name: /variable/i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Owner Email' }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toMatchObject({
+      body: expect.stringContaining(`{{field:${EMAIL}}}`),
+    });
+  });
+});
+
 describe('ticket rules', () => {
   function renderNode(type: string, subtype: string, configuration: Record<string, unknown>) {
     const onChange = vi.fn();

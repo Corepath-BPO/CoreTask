@@ -5,6 +5,7 @@ export * from './api-routes.js';
 export * from './imports.js';
 export * from './automation.js';
 export * from './automation-clock.js';
+export * from './automation-contacts.js';
 export * from './automation-graph.js';
 export * from './automation-rule.js';
 export * from './automation-section-scope.js';

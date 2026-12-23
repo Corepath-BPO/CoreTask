@@ -36,6 +36,7 @@ import type { CanvasNode } from '../lib/graph-edits';
 import { AiActionFields, AiDraftUpdateFields, AiCheckFields } from './ai-step-fields';
 import { ComparisonFields } from './comparison-fields';
 import { ConditionStepFields } from './condition-group-fields';
+import { SendSmsFields } from './contact-message-fields';
 import {
   applyTriggerForm,
   applyTriggerSections,
@@ -48,7 +49,6 @@ import {
   CompletionFields,
   CreateTaskFields,
   SendEmailFields,
-  VariableTextField,
 } from './extra-action-fields';
 import { RadioItem } from './radio-item';
 import { SendWebhookFields } from './send-webhook-fields';
@@ -60,6 +60,8 @@ import {
 import { ChecklistFields, TeamFields } from './team-and-checklist-fields';
 import { SubtaskListFields } from './subtask-list-fields';
 import { MultiSelect, OptionFace, type ChoiceOption } from './value-controls';
+import { VariableFieldsContext } from './variable-fields';
+import { VariableTextField } from './variable-text-field';
 
 /*
  * Nothing chosen is an empty string, not a token.
@@ -151,12 +153,15 @@ export function NodeConfigFields({
   }
 
   return (
-    <ActionFields
-      subtype={node.subtype}
-      configuration={node.configuration}
-      metadata={metadata}
-      onChange={onChange}
-    />
+    <VariableFieldsContext value={subject === 'TASK' ? (metadata?.customFields ?? []) : []}>
+      <ActionFields
+        subtype={node.subtype}
+        configuration={node.configuration}
+        metadata={metadata}
+        subject={subject}
+        onChange={onChange}
+      />
+    </VariableFieldsContext>
   );
 }
 
@@ -379,11 +384,13 @@ function ActionFields({
   subtype,
   configuration,
   metadata,
+  subject,
   onChange,
 }: {
   subtype: string;
   configuration: Record<string, unknown>;
   metadata: AutomationMetadata | undefined;
+  subject: 'TASK' | 'TICKET';
   onChange: (configuration: Record<string, unknown>) => void;
 }) {
   const read = (key: string): string => {
@@ -682,7 +689,19 @@ function ActionFields({
       );
 
     case 'SEND_EMAIL':
-      return <SendEmailFields configuration={configuration} onChange={onChange} />;
+      return (
+        <SendEmailFields
+          configuration={configuration}
+          metadata={metadata}
+          subject={subject}
+          onChange={onChange}
+        />
+      );
+
+    case 'SEND_SMS':
+      return (
+        <SendSmsFields configuration={configuration} metadata={metadata} onChange={onChange} />
+      );
 
     case 'AI_ACTION':
       return (

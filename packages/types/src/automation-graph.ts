@@ -182,6 +182,12 @@ export interface AutomationCapabilities {
   /** A Wait step pauses a run until the clock resumes it. */
   delays: boolean;
   externalActions: boolean;
+  /**
+   * This workspace's rules may email somebody outside it, at the address in a
+   * field. Whether they may text one is the "Send a text message" entry's own
+   * `available`.
+   */
+  contactEmail: boolean;
   /** A model is set up: the AI steps run, and a rule can be drafted from a sentence. */
   ai: boolean;
   conditionsOnCustomFields: boolean;

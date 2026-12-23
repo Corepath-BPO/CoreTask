@@ -7,18 +7,23 @@ moved to %section%" is one sentence with two holes in it.
 This document describes how those holes are represented, and why they hold
 references rather than text.
 
-## Status: none of this is built
+## Status: variables are built, segments are not
 
-There is no variable support in CoreTask. Searching `api/src`, `webapp/src` and
-`packages` for a template, segment or variable representation in the automation
-modules returns nothing. `ADD_COMMENT` takes a literal `body` string and posts
-it verbatim; `SEND_IN_APP_NOTIFICATION` takes a literal `title` and `body`.
+Rule text takes variables, as markers in a plain string
+(`packages/contracts/src/automation-clock.ts`):
 
-This is a design document for something not yet implemented. Nothing below
-describes observable behaviour. It exists because the representation is the part
-that is expensive to change afterwards, and because an action that can only
-write constants is the reason several catalogue entries are absent — see
-[the action catalogue](./automation-action-catalog.md).
+- `{{task.name}}`, `{{task.assignee}}`, `{{task.due_date}}`,
+  `{{task.start_date}}`, `{{project.name}}`, `{{triggered_by}}`, `{{today}}`.
+- `{{field:<id>}}`, a custom field's value on the task. It is stored by id and
+  shown in the builder by name, so renaming the field changes nothing. The
+  validator finds the ids in the text and refuses a field that is gone, and a
+  template carries them to the other project's fields of the same names.
+
+A marker nobody knows is left as written and flagged when publishing: a warning,
+or an error in a message to somebody outside the workspace.
+
+The rest of this document is the original design, for the ordered list of
+segments below. It is not implemented.
 
 ## The representation: an ordered list of segments
 

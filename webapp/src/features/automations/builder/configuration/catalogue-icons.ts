@@ -22,6 +22,7 @@ import {
   Mail,
   MessageSquare,
   MessageSquarePlus,
+  MessageSquareText,
   MoveRight,
   Paperclip,
   PencilLine,
@@ -170,6 +171,7 @@ const BY_SUBTYPE: Record<string, ReactNode> = {
    * missing its icon reads as a rendering fault rather than as a decision.
    */
   SEND_EMAIL: glyph(Mail),
+  SEND_SMS: glyph(MessageSquareText),
   DELAY: glyph(Timer),
   CREATE_CHECKLIST: glyph(ListChecks),
   ASSIGN_TEAM: glyph(Users),

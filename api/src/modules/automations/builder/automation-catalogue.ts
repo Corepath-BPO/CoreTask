@@ -31,6 +31,7 @@ import {
   DELAY_SUBTYPE,
   AI_CHECK_FIELD,
   AI_UNAVAILABLE_REASON,
+  SMS_UNAVAILABLE_REASON,
 } from '@coretask/contracts';
 import type { AutomationCapabilities, AutomationCatalogEntry } from '@coretask/types';
 
@@ -1314,7 +1315,13 @@ const ACTION_SPECS: readonly ActionSpec[] = [
     label: 'Send an email…',
     category: ACTION_CATEGORY.EXTERNAL,
     description:
-      'Emails the assignee, collaborators or creator, with a link to the task. Variables fill in the words.',
+      'Emails the people on the task with a link to it, or an address held in one of its fields. Variables fill in the words.',
+  },
+  {
+    subtype: AutomationAction.SEND_SMS,
+    label: 'Send a text message…',
+    category: ACTION_CATEGORY.EXTERNAL,
+    description: 'Texts the phone number held in one of the task’s fields.',
   },
   {
     subtype: AutomationAction.SEND_WEBHOOK,
@@ -1351,6 +1358,8 @@ export function actionCatalogue(
   fields: readonly CatalogueCustomField[],
   /** Whether a model is configured, which "Use AI…" needs. */
   ai = false,
+  /** Why this workspace cannot text anybody, or null when it can. */
+  smsProblem: string | null = SMS_UNAVAILABLE_REASON,
 ): AutomationCatalogEntry[] {
   const generated: AutomationCatalogEntry[] = settable(fields).map((field) => ({
     ...toActionEntry({
@@ -1372,7 +1381,7 @@ export function actionCatalogue(
 
     entries.push(
       ...ACTION_SPECS.filter((spec) => spec.category === category).map((spec) =>
-        toActionEntry(spec, ai),
+        toActionEntry(spec, ai, smsProblem),
       ),
     );
   }
@@ -1380,7 +1389,11 @@ export function actionCatalogue(
   return entries;
 }
 
-function toActionEntry(spec: ActionSpec, ai = false): AutomationCatalogEntry {
+function toActionEntry(
+  spec: ActionSpec,
+  ai = false,
+  smsProblem: string | null = null,
+): AutomationCatalogEntry {
   // The executable list is the whole answer. A row cannot claim to work by
   // being written optimistically, and publishing validates against the same
   // list, so nothing can be offered here and refused there.
@@ -1389,7 +1402,11 @@ function toActionEntry(spec: ActionSpec, ai = false): AutomationCatalogEntry {
   const aiStep =
     spec.subtype === AutomationAction.AI_ACTION ||
     spec.subtype === AutomationAction.AI_DRAFT_UPDATE;
-  const available = aiStep ? ai : runnerCanPerform(spec.subtype) || spec.subtype === DELAY_SUBTYPE;
+  // And a text needs somebody to carry it, and a workspace allowed to send one.
+  const withheld = spec.subtype === AutomationAction.SEND_SMS ? smsProblem : null;
+  const available = aiStep
+    ? ai
+    : !withheld && (runnerCanPerform(spec.subtype) || spec.subtype === DELAY_SUBTYPE);
 
   return {
     subtype: spec.subtype,
@@ -1401,7 +1418,7 @@ function toActionEntry(spec: ActionSpec, ai = false): AutomationCatalogEntry {
       ? null
       : aiStep
         ? AI_UNAVAILABLE_REASON
-        : (spec.reason ?? NOT_IMPLEMENTED_REASON),
+        : (withheld ?? spec.reason ?? NOT_IMPLEMENTED_REASON),
     subjects: TICKET_ONLY_ACTIONS.includes(spec.subtype)
       ? ['TICKET']
       : TICKET_RULE_ACTIONS.includes(spec.subtype) || spec.subtype === DELAY_SUBTYPE
@@ -1426,11 +1443,14 @@ function toActionEntry(spec: ActionSpec, ai = false): AutomationCatalogEntry {
 export function capabilities(
   /** Whether a model is configured; the AI steps run only with one. */
   ai = false,
+  /** Whether this workspace's rules may email people outside it. */
+  contactEmail = false,
 ): AutomationCapabilities {
   return {
     branching: true,
     delays: true,
     externalActions: runnerCanPerform('SEND_EMAIL') || runnerCanPerform('SEND_WEBHOOK'),
+    contactEmail: contactEmail && runnerCanPerform(AutomationAction.SEND_EMAIL),
     ai: ai && runnerCanPerform(AutomationAction.AI_ACTION),
     conditionsOnCustomFields: runnerCanReadField(customFieldKey('any')),
     actionsOnCustomFields: runnerCanPerform(AutomationAction.SET_CUSTOM_FIELD),

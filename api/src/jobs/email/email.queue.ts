@@ -68,10 +68,12 @@ export class EmailQueue {
   /**
    * Enqueues a message the API has already written. Never rejects: these are
    * updates to an email thread, and the comment behind one is already saved.
+   * With a `key`, asking for the same message again does not send it twice.
    */
-  async enqueueMessage(data: MessageEmailJobData): Promise<void> {
+  async enqueueMessage(data: MessageEmailJobData, key?: string): Promise<void> {
     try {
       await this.queue.add(EmailJob.MESSAGE, data, {
+        ...(key ? { jobId: `message-${key}` } : {}),
         attempts: 5,
         backoff: { type: 'exponential', delay: 5_000 },
         removeOnComplete: { age: 3_600, count: 1_000 },

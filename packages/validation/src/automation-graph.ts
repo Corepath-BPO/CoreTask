@@ -440,6 +440,11 @@ const ACTION_REQUIREMENTS: Readonly<
   },
   ADD_COMMENT: { keys: ['body'], path: 'body', message: 'Write the comment.' },
   SET_ESTIMATE: { keys: ['minutes'], path: 'minutes', message: 'Enter the estimate in minutes.' },
+  SEND_SMS: {
+    keys: ['fieldId'],
+    path: 'fieldId',
+    message: 'Choose the field that holds the phone number.',
+  },
   // Either a registered endpoint or an ad-hoc URL; the server checks the rest.
   SEND_WEBHOOK: {
     keys: ['endpointId', 'url'],

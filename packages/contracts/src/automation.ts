@@ -146,8 +146,13 @@ export const AutomationAction = {
   SET_TASK_DESCRIPTION: 'SET_TASK_DESCRIPTION',
   /** Convert to a task, a milestone or an approval. */
   SET_TASK_TYPE: 'SET_TASK_TYPE',
-  /** E-mails people on the task — never an address typed into the rule. */
+  /**
+   * E-mails people on the task, or the address in one of its fields — never
+   * an address typed into the rule.
+   */
   SEND_EMAIL: 'SEND_EMAIL',
+  /** Texts the phone number in one of the task's fields — see automation-contacts.ts. */
+  SEND_SMS: 'SEND_SMS',
   /** A ticket rule's own: its status and priority are a ticket's, not a project's. */
   SET_TICKET_STATUS: 'SET_TICKET_STATUS',
   SET_TICKET_PRIORITY: 'SET_TICKET_PRIORITY',
@@ -192,6 +197,7 @@ export const ACTION_LABEL: Record<AutomationAction, string> = {
   SET_TASK_DESCRIPTION: 'Set the task description',
   SET_TASK_TYPE: 'Set the task type',
   SEND_EMAIL: 'Send an email',
+  SEND_SMS: 'Send a text message',
   SET_TICKET_STATUS: 'Set the ticket status',
   SET_TICKET_PRIORITY: 'Set the ticket priority',
   AI_ACTION: 'Use AI',
@@ -210,7 +216,8 @@ export const EXTERNAL_ACTION_CATEGORY = 'Send to another tool';
 /**
  * Who a "Send an email" action writes to: people on the task, each a member
  * of the workspace. Not a typed address — a rule anyone can edit must not be
- * a way to send mail to anyone at all.
+ * a way to send mail to anyone at all. Somebody outside the workspace is
+ * reached through a field on the task instead: see automation-contacts.ts.
  */
 export const AutomationEmailRecipient = {
   ASSIGNEE: 'ASSIGNEE',

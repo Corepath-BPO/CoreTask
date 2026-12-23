@@ -1,7 +1,9 @@
 import {
   ACTION_LABEL,
   AUTOMATION_EMAIL_RECIPIENT_LABEL,
+  contactFieldOf,
   emailRecipientsOf,
+  fieldVariablesToNames,
   EXECUTION_SCOPE_LABEL,
   NODE_CATEGORY_LABEL,
   TRIGGER_LABEL,
@@ -747,10 +749,7 @@ function actionSummary(
     case 'ADD_COMMENT': {
       const body = config['body'];
       return typeof body === 'string' && body.trim() !== ''
-        ? [
-            { text: 'Comment:' },
-            { text: `“${body.slice(0, 40)}${body.length > 40 ? '…' : ''}”`, chip: true },
-          ]
+        ? [{ text: 'Comment:' }, { text: quoted(body, metadata), chip: true }]
         : [{ text: 'Comment — write what it says' }];
     }
 
@@ -772,10 +771,22 @@ function actionSummary(
     }
 
     case 'SEND_EMAIL': {
-      const recipients = emailRecipientsOf(config);
-      if (recipients.length === 0) return [{ text: 'Email — choose who' }];
-      const who = recipients.map((entry) => AUTOMATION_EMAIL_RECIPIENT_LABEL[entry].toLowerCase());
+      const contact = contactFieldOf(config);
+      const who = [
+        ...emailRecipientsOf(config).map((entry) =>
+          AUTOMATION_EMAIL_RECIPIENT_LABEL[entry].toLowerCase(),
+        ),
+        ...(contact ? [contactFieldName(contact, metadata)] : []),
+      ];
+      if (who.length === 0) return [{ text: 'Email — choose who' }];
       return [{ text: 'Email' }, { text: who.join(', '), chip: true }];
+    }
+
+    case 'SEND_SMS': {
+      const contact = contactFieldOf(config);
+      return contact
+        ? [{ text: 'Text' }, { text: contactFieldName(contact, metadata), chip: true }]
+        : [{ text: 'Text message — choose the phone number' }];
     }
 
     case 'SEND_WEBHOOK': {
@@ -804,21 +815,21 @@ function actionSummary(
     case 'CREATE_TASK': {
       const title = config['title'];
       return typeof title === 'string' && title.trim() !== ''
-        ? [{ text: 'Create task' }, { text: quoted(title), chip: true }]
+        ? [{ text: 'Create task' }, { text: quoted(title, metadata), chip: true }]
         : [{ text: 'Create a task — name it' }];
     }
 
     case 'SET_TASK_NAME': {
       const text = config['text'];
       return typeof text === 'string' && text.trim() !== ''
-        ? [{ text: 'Rename to' }, { text: quoted(text), chip: true }]
+        ? [{ text: 'Rename to' }, { text: quoted(text, metadata), chip: true }]
         : [{ text: 'Rename — write the new name' }];
     }
 
     case 'SET_TASK_DESCRIPTION': {
       const text = config['text'];
       return typeof text === 'string' && text.trim() !== ''
-        ? [{ text: 'Set description to' }, { text: quoted(text), chip: true }]
+        ? [{ text: 'Set description to' }, { text: quoted(text, metadata), chip: true }]
         : [{ text: 'Clear the description' }];
     }
 
@@ -958,7 +969,13 @@ export function isNodeIncomplete(node: CanvasNode): boolean {
       // Either destination will do; a step naming neither has nowhere to send.
       return !has('endpointId') && !has('url');
     case 'SEND_EMAIL':
-      return emailRecipientsOf(config).length === 0 || !has('subject');
+      // Somebody outside the workspace gets the message and nothing else, so
+      // to them it has to say something.
+      return contactFieldOf(config)
+        ? !has('subject') || !has('body')
+        : emailRecipientsOf(config).length === 0 || !has('subject');
+    case 'SEND_SMS':
+      return !contactFieldOf(config) || !has('body');
     case 'AI_ACTION':
       return aiActionProblem(config) !== null;
     case 'AI_DRAFT_UPDATE':
@@ -985,8 +1002,16 @@ export function isNodeIncomplete(node: CanvasNode): boolean {
 }
 
 /** Text on a card: quoted, and short enough to stay one line. */
-function quoted(text: string): string {
+function quoted(stored: string, metadata: AutomationMetadata | undefined): string {
+  const text = fieldVariablesToNames(stored, metadata?.customFields ?? []);
   return `“${text.slice(0, 40)}${text.length > 40 ? '…' : ''}”`;
+}
+
+/** The field a message is sent to, by name. */
+function contactFieldName(fieldId: string, metadata: AutomationMetadata | undefined): string {
+  return (
+    metadata?.customFields.find((field) => field.id === fieldId)?.name ?? 'a field that was removed'
+  );
 }
 
 /** The host of a URL, or the text itself while somebody is still typing it. */

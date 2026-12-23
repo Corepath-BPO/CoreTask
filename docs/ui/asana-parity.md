@@ -57,7 +57,11 @@ every row the engine can run is enabled.
   (multi-homing), in the section chosen. Running it again changes nothing.
 - **Send an email** e-mails the assignee, the collaborators or whoever created
   the task (members only, never a typed address) with a subject and message
-  that take variables, plus a link to the task and the rule's name.
+  that take variables, plus a link to the task and the rule's name. Where the
+  server allows it, it also writes to **someone outside the workspace**, at the
+  address in an e-mail field on the task, and **Send a text message** texts the
+  number in a text field.
+- **Insert variable** lists the project's custom fields too.
 - **Conditions added:** task has an attachment, task has a comment, task is no
   longer blocked.
 - The clock runs on the worker once a minute. A schedule is claimed with a

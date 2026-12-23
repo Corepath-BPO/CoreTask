@@ -5,9 +5,13 @@ import {
   WorkspaceRole,
   hasAtLeastRole,
   conditionLeaves,
+  fieldIdsInText,
+  fieldVariable,
   isConditionGroup,
   isFallbackBranch,
   mapConditionLeaves,
+  mapFieldVariables,
+  variableToken,
 } from '@coretask/contracts';
 import type { AppliedAutomationTemplate, AutomationTemplateUnresolved } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
@@ -541,6 +545,7 @@ export class AutomationTemplatesService {
 
       const fieldId = readId(config['fieldId'] ?? config['customFieldId']);
       if (fieldId) fieldIds.add(fieldId);
+      for (const id of fieldIdsInText(JSON.stringify(config))) fieldIds.add(id);
 
       // Every comparison a condition makes, grouped or not.
       for (const leaf of nodeType === AutomationNodeType.CONDITION ? conditionLeaves(config) : []) {
@@ -820,6 +825,32 @@ function translateConfiguration(
       if (value === undefined) delete config['value'];
       else config['value'] = value;
     }
+  }
+
+  /*
+   * Fields written into the step's words. One the project does not have is
+   * left as its name — `{{Owner Email}}` — which reads as what is missing and
+   * which publishing points at, where a bare id would say nothing.
+   */
+  const reworded = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      return mapFieldVariables(value, (id) => {
+        const resolved = field(id);
+        return resolved
+          ? variableToken(fieldVariable(resolved.id))
+          : `{{${references.customFields[id]?.name ?? 'a missing field'}}}`;
+      });
+    }
+    if (Array.isArray(value)) return value.map(reworded);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [key, reworded(entry)]),
+      );
+    }
+    return value;
+  };
+  if (fieldIdsInText(JSON.stringify(config)).length > 0) {
+    Object.assign(config, reworded(config));
   }
 
   // A condition: what it compares decides what its value is.

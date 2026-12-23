@@ -5,7 +5,7 @@ import { Field } from '@/components/forms/field';
 import { Select, SelectContent, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
-import { VariableTextField } from './extra-action-fields';
+import { VariableTextField } from './variable-text-field';
 import { RadioItem } from './radio-item';
 
 type Configuration = Record<string, unknown>;
