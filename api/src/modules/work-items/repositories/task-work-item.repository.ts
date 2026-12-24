@@ -6,12 +6,13 @@ import type {
   UpdateWorkItemPayload,
 } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
-import { Prisma, StatusCategory, TaskPriority, TaskStatus } from '@prisma/client';
+import { Prisma, TaskPriority } from '@prisma/client';
 
 import { AppException } from '../../../common/exceptions/app.exception';
 import { normalizeRichText } from '../../../common/utils/rich-text.util';
 import { initialSchedule, resolveSchedule } from '../../../common/utils/schedule.util';
 import { PrismaService } from '../../../database/prisma.service';
+import { statusColumns } from '../../tasks/task-status';
 import { descendantIds } from '../../tasks/task-tree';
 import { taskToWorkItem, workItemTaskInclude } from '../lib/work-item.mapper';
 
@@ -137,10 +138,19 @@ export class TaskWorkItemRepository {
     const start = initialSchedule({ date: payload.startDate, at: payload.startAt }, 'start');
     const due = initialSchedule({ date: payload.dueDate, at: payload.dueAt }, 'due');
 
+    const homeProjectId = linkedParent ? parent.projectId : projectId;
+    const status = payload.statusId
+      ? await statusColumns(
+          this.prisma,
+          { workspaceId, projectId: homeProjectId, statusDefinitionId: null, completedAt: null },
+          payload.statusId,
+        )
+      : {};
+
     const created = await this.prisma.task.create({
       data: {
         workspaceId,
-        projectId: linkedParent ? parent.projectId : projectId,
+        projectId: homeProjectId,
         sectionId: linkedParent ? parent.sectionId : sectionId,
         parentTaskId: payload.parentId ?? null,
         title: payload.title,
@@ -154,7 +164,7 @@ export class TaskWorkItemRepository {
         // kinds may. The first is taken rather than silently dropping the rest.
         assigneeId: payload.assigneeIds?.[0] ?? null,
         createdById: userId,
-        ...(payload.statusId ? this.statusData(payload.statusId) : {}),
+        ...status,
         // The schema accepts a priority at create — dropping it here meant a
         // task created with one arrived without it, while update honoured it.
         ...(payload.priorityId ? this.priorityData(payload.priorityId) : {}),
@@ -187,7 +197,7 @@ export class TaskWorkItemRepository {
       payload.dueDate !== undefined ||
       payload.dueAt !== undefined;
     // The status too: whether the task is done follows from it, and that
-    // needs the completion time it has now.
+    // needs the status and completion time it has now.
     const touchesStatus = Boolean(payload.statusId);
     const existing =
       touchesDates || touchesStatus
@@ -198,6 +208,9 @@ export class TaskWorkItemRepository {
               startAt: true,
               dueDate: true,
               dueAt: true,
+              workspaceId: true,
+              projectId: true,
+              statusDefinitionId: true,
               completedAt: true,
             },
           })
@@ -218,9 +231,9 @@ export class TaskWorkItemRepository {
             'due',
           )
         : {};
-    const completion =
+    const status =
       existing && payload.statusId
-        ? await this.completionData(payload.statusId, existing.completedAt)
+        ? await statusColumns(this.prisma, existing, payload.statusId)
         : {};
 
     const updated = await this.prisma.task.update({
@@ -230,8 +243,7 @@ export class TaskWorkItemRepository {
         ...(payload.description === undefined
           ? {}
           : { description: normalizeRichText(payload.description) }),
-        ...(payload.statusId ? this.statusData(payload.statusId) : {}),
-        ...completion,
+        ...status,
         ...(payload.priorityId ? this.priorityData(payload.priorityId) : {}),
         ...(payload.assigneeIds === undefined
           ? {}
@@ -353,24 +365,6 @@ export class TaskWorkItemRepository {
     return taskToWorkItem(archived);
   }
 
-  /**
-   * Accepts a definition id or the legacy enum value.
-   *
-   * `Task.status` is still authoritative while the backfill is verified, so the
-   * mapper hands out an enum name as the id when a task has no definition —
-   * and whatever it hands out has to be accepted back, or a status set from the
-   * List would fail on exactly the rows that need it most.
-   */
-  private statusData(statusId: string): { status?: TaskStatus; statusDefinitionId?: string } {
-    if (statusId in TaskStatus) {
-      return { status: statusId as TaskStatus };
-    }
-
-    // The scalar rather than a `connect`: this object is spread into both a
-    // create and an update, and the relation form is only valid in one of them.
-    return { statusDefinitionId: statusId };
-  }
-
   private priorityData(priorityId: string): {
     priority?: TaskPriority;
     priorityDefinitionId?: string;
@@ -380,40 +374,6 @@ export class TaskWorkItemRepository {
     }
 
     return { priorityDefinitionId: priorityId };
-  }
-
-  /**
-   * `completedAt`, kept in step with the status.
-   *
-   * The task module derives it from the status on every edit; this path did
-   * not, so a task ticked off in the List carried `DONE` with no completion
-   * time. Nothing looked wrong on screen — the strike-through reads the
-   * status — but "task completed" is raised off this column, so no rule ever
-   * heard about it, while the same tick on a subtask, which takes the other
-   * path, fired every time.
-   *
-   * A legacy `DONE`, or a definition in the COMPLETED category, is done.
-   * Stamped once on the way in and cleared on the way out, as the task module
-   * does it, so the time survives a re-save of the same status.
-   */
-  private async completionData(
-    statusId: string,
-    completedAt: Date | null,
-  ): Promise<{ completedAt?: Date | null }> {
-    const done =
-      statusId in TaskStatus
-        ? statusId === TaskStatus.DONE
-        : (
-            await this.prisma.statusDefinition.findFirst({
-              where: { id: statusId },
-              select: { category: true },
-            })
-          )?.category === StatusCategory.COMPLETED;
-
-    if (done && completedAt === null) return { completedAt: new Date() };
-    if (!done && completedAt !== null) return { completedAt: null };
-
-    return {};
   }
 
   /**

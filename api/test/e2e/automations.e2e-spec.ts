@@ -799,6 +799,8 @@ describe('Automations (e2e)', () => {
 
       const task = await context.prisma.task.findUnique({ where: { id: scope.taskId } });
       expect(task?.statusDefinitionId).toBe(definition.id);
+      // The List reads this column, so it has to say the same thing.
+      expect(task?.status).toBe('IN_REVIEW');
     });
 
     it('sets a status the builder chose, as a legacy enum', async () => {
@@ -851,6 +853,80 @@ describe('Automations (e2e)', () => {
       // Reading only the enum left this null, so the board said Shipped while
       // the completion count, the filters and TASK_COMPLETED all disagreed.
       expect(task?.completedAt).not.toBeNull();
+      // And leaving the older column at To do kept the task open in the List
+      // and out of the project's own count.
+      expect(task?.status).toBe('DONE');
+
+      const project = await request(server())
+        .get(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}`))
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      expect(project.body.data.completedTaskCount).toBe(1);
+    });
+
+    it('completes and reopens a task in both columns when the project has statuses', async () => {
+      const scope = await setupScope();
+
+      const [open, done] = await Promise.all([
+        context.prisma.statusDefinition.create({
+          data: {
+            workspaceId: scope.workspaceId,
+            projectId: scope.projectId,
+            name: 'Triage',
+            slug: 'triage',
+            category: 'NOT_STARTED',
+            position: 0,
+          },
+        }),
+        context.prisma.statusDefinition.create({
+          data: {
+            workspaceId: scope.workspaceId,
+            projectId: scope.projectId,
+            name: 'Shipped',
+            slug: 'shipped',
+            category: 'COMPLETED',
+            position: 1,
+          },
+        }),
+      ]);
+
+      await publishGraph(scope, [
+        { nodeType: 'TRIGGER', subtype: 'TASK_MOVED_TO_SECTION' },
+        { nodeType: 'ACTION', subtype: 'SET_COMPLETION', configuration: { completed: true } },
+      ]);
+      await runner.handle(moveEvent(scope));
+
+      const closed = await context.prisma.task.findUnique({ where: { id: scope.taskId } });
+      expect(closed).toMatchObject({ status: 'DONE', statusDefinitionId: done.id });
+      expect(closed?.completedAt).not.toBeNull();
+
+      // Its own scope's rule would run again on the same event, so the reopening
+      // one waits on the other column.
+      const reopen = await request(server())
+        .post(rulesUrl(scope))
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .send({
+          name: 'Reopen',
+          triggerType: 'TASK_MOVED_TO_SECTION',
+          triggerConfig: { sectionId: scope.otherSectionId },
+          nodes: [
+            { nodeType: 'TRIGGER', subtype: 'TASK_MOVED_TO_SECTION' },
+            { nodeType: 'ACTION', subtype: 'SET_COMPLETION', configuration: { completed: false } },
+          ],
+        })
+        .expect(201);
+      await request(server())
+        .post(`${rulesUrl(scope)}/${reopen.body.data.id}/publish`)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      await runner.handle(moveEvent(scope, { after: { sectionId: scope.otherSectionId } }));
+
+      const reopened = await context.prisma.task.findUnique({ where: { id: scope.taskId } });
+      expect(reopened).toMatchObject({
+        status: 'TODO',
+        statusDefinitionId: open.id,
+        completedAt: null,
+      });
     });
 
     it('clears completion when a rule moves the task back out of a completing status', async () => {
@@ -881,7 +957,7 @@ describe('Automations (e2e)', () => {
 
       await context.prisma.task.update({
         where: { id: scope.taskId },
-        data: { statusDefinitionId: done.id, completedAt: new Date() },
+        data: { status: 'DONE', statusDefinitionId: done.id, completedAt: new Date() },
       });
 
       await publishGraph(scope, [
@@ -894,6 +970,7 @@ describe('Automations (e2e)', () => {
       const task = await context.prisma.task.findUnique({ where: { id: scope.taskId } });
       expect(task?.statusDefinitionId).toBe(active.id);
       expect(task?.completedAt).toBeNull();
+      expect(task?.status).toBe('IN_PROGRESS');
     });
 
     it('sets a priority the builder chose', async () => {
