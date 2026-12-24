@@ -4,6 +4,7 @@ import type { Job } from 'bullmq';
 
 import { AppConfigService } from '../../config/app-config.service';
 import { EmailService } from '../../integrations/email/email.service';
+import { EmailRefusedError } from '../../integrations/email/microsoft-graph.transport';
 import {
   accountSetupEmail,
   emailChangeEmail,
@@ -11,6 +12,8 @@ import {
   invitationEmail,
   passwordResetEmail,
 } from '../../integrations/email/email.templates';
+import { AutomationSendFailures } from '../../modules/automations/automation-send-failures.service';
+import { isLastAttempt } from '../last-attempt';
 import {
   EmailJob,
   QueueName,
@@ -34,6 +37,7 @@ export class EmailProcessor extends WorkerHost {
   constructor(
     private readonly email: EmailService,
     private readonly config: AppConfigService,
+    private readonly failures: AutomationSendFailures,
   ) {
     super();
   }
@@ -75,7 +79,21 @@ export class EmailProcessor extends WorkerHost {
       }
 
       case EmailJob.MESSAGE: {
-        await this.email.send(job.data as MessageEmailJobData);
+        const { runLogId, ...message } = job.data as MessageEmailJobData;
+        try {
+          await this.email.send(message);
+        } catch (error) {
+          if (runLogId && isLastAttempt(job)) {
+            this.logger.error({ err: error, runLogId }, 'A rule’s email was not sent');
+            // What went wrong signing in to the mail account is the server's business.
+            const reason =
+              error instanceof EmailRefusedError
+                ? error.message
+                : 'The mail server could not be reached';
+            await this.failures.record(runLogId, message.to, reason);
+          }
+          throw error;
+        }
         return;
       }
 

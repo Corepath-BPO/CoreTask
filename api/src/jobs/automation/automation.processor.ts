@@ -88,7 +88,11 @@ export class AutomationProcessor extends WorkerHost {
     // And for "Send an email": composed with the task's link, then queued.
     const webUrl = this.config.webOrigin;
     for (const request of result.emails) {
-      await this.emails.enqueueMessage(composeRuleEmail(request, webUrl), request.contact?.key);
+      const { runLogId, contact } = request;
+      await this.emails.enqueueMessage(
+        { ...composeRuleEmail(request, webUrl), ...(runLogId ? { runLogId } : {}) },
+        contact?.key,
+      );
     }
 
     for (const request of result.sms) await this.texts.enqueueRuleSms(request);

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-import { fetchWithTimeout, safeBody } from '../../common/utils/http.util';
+import { apiErrorText, fetchWithTimeout, safeBody } from '../../common/utils/http.util';
 import { AppConfigService } from '../../config/app-config.service';
 
 export interface SmsMessage {
@@ -69,7 +69,9 @@ export class TwilioClient {
       );
     } catch (error) {
       const cause = error instanceof Error ? (error.cause as { code?: string } | undefined) : null;
-      if (cause?.code && NEVER_CONNECTED.has(cause.code)) throw error;
+      if (cause?.code && NEVER_CONNECTED.has(cause.code)) {
+        throw new Error('Twilio could not be reached', { cause: error });
+      }
       throw new SmsNotSentError(
         `Twilio may not have taken the text, and it was not tried again: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -80,7 +82,7 @@ export class TwilioClient {
       return;
     }
 
-    const refusal = `Twilio refused the text (${response.status}): ${await safeBody(response, 300)}`;
+    const refusal = `Twilio refused the text (${response.status}): ${apiErrorText(await safeBody(response))}`;
     if (response.status === 429 || response.status === 503) throw new Error(refusal);
     throw new SmsNotSentError(refusal);
   }

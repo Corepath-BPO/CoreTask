@@ -1,12 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-import { fetchWithTimeout, safeBody } from '../../common/utils/http.util';
+import { apiErrorText, fetchWithTimeout, safeBody } from '../../common/utils/http.util';
 import { AppConfigService } from '../../config/app-config.service';
 
 import type { EmailMessage } from './email.service';
 
 /** Refresh a little before the token actually expires, to survive clock skew. */
 const EXPIRY_SKEW_SECONDS = 60;
+
+/** The message itself was refused, for a reason fit to show whoever wrote it. */
+export class EmailRefusedError extends Error {}
 
 interface TokenResponse {
   access_token: string;
@@ -80,8 +83,8 @@ export class MicrosoftGraphTransport {
       // one Graph has already refused.
       if (response.status === 401) this.token = null;
 
-      throw new Error(
-        `Microsoft Graph refused the message (${response.status}): ${await safeBody(response)}`,
+      throw new EmailRefusedError(
+        `Microsoft Graph refused the message (${response.status}): ${apiErrorText(await safeBody(response))}`,
       );
     }
 

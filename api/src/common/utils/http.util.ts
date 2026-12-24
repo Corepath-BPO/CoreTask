@@ -27,6 +27,30 @@ export async function fetchWithTimeout(
 }
 
 /**
+ * What an API said was wrong, from its error body: "No such number (21211)".
+ *
+ * Reads `{ message, code }`, on its own (Twilio) or under `error` (Microsoft
+ * Graph). Anything else is given back as it came.
+ */
+export function apiErrorText(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as ApiErrorBody & { error?: ApiErrorBody };
+    const { message, code } = parsed.error ?? parsed;
+    if (typeof message === 'string' && message.trim() !== '') {
+      return `${message.trim().replace(/\.$/, '')}${code ? ` (${code})` : ''}`;
+    }
+  } catch {
+    // Not JSON, or cut short.
+  }
+  return body;
+}
+
+interface ApiErrorBody {
+  message?: unknown;
+  code?: string | number;
+}
+
+/**
  * Error bodies are the only useful diagnostic when a call fails, but they must
  * never take the process down with a parse error on top of the original
  * failure. Truncated because they can be long and end up in logs.

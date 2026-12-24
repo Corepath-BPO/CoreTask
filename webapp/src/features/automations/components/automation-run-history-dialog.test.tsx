@@ -60,4 +60,30 @@ describe('AutomationRunHistoryDialog', () => {
     expect(executions).toHaveBeenLastCalledWith('ws-1', 'p-1', 'rule-1', 2);
     expect(screen.queryByRole('button', { name: 'Show older runs' })).not.toBeInTheDocument();
   });
+
+  it('says a message was not sent, and why', async () => {
+    const reason = 'Sending to +17132220143 failed: Twilio refused the text.';
+    executions.mockResolvedValue({
+      items: [
+        {
+          ...run('a', 1),
+          status: 'PARTIALLY_FAILED',
+          logs: [{ id: 'log-1', subtype: 'SEND_SMS', succeeded: false, message: reason }],
+        },
+      ],
+      meta: { page: 1, limit: 2, total: 1, totalPages: 1 },
+    });
+
+    renderWithProviders(
+      <AutomationRunHistoryDialog
+        workspaceId="ws-1"
+        projectId="p-1"
+        rule={rule}
+        onOpenChange={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText('partially failed')).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(reason.replace('+', '\\+')))).toBeInTheDocument();
+  });
 });

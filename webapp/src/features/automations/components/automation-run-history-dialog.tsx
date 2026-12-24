@@ -124,7 +124,7 @@ export function RuleRunHistory({
                     </span>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold capitalize">
-                        {execution.status.toLowerCase()}
+                        {execution.status.toLowerCase().replaceAll('_', ' ')}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {formatRelativeTime(execution.startedAt)}
