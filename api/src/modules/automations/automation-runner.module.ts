@@ -6,6 +6,7 @@ import { FormulaValuesService } from '../custom-fields/formula-values.service';
 
 import { AutomationAiService } from './automation-ai.service';
 import { AutomationRunnerService } from './automation-runner.service';
+import { AutomationSendFailures } from './automation-send-failures.service';
 
 /**
  * The engine, with almost nothing attached.
@@ -21,9 +22,10 @@ import { AutomationRunnerService } from './automation-runner.service';
   providers: [
     AutomationRunnerService,
     AutomationAiService,
+    AutomationSendFailures,
     RealtimeRelayPublisher,
     FormulaValuesService,
   ],
-  exports: [AutomationRunnerService],
+  exports: [AutomationRunnerService, AutomationSendFailures],
 })
 export class AutomationRunnerModule {}

@@ -64,6 +64,17 @@ describe('TwilioClient', () => {
     await expect(client().send(text)).rejects.toThrow(SmsNotSentError);
   });
 
+  it('gives Twilio’s reason in words', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response('{"code":21408,"message":"Not enabled for the region.","status":400}', {
+        status: 400,
+      }),
+    );
+    await expect(client().send(text)).rejects.toThrow(
+      'Twilio refused the text (400): Not enabled for the region (21408)',
+    );
+  });
+
   it('never repeats a text that may have gone already', async () => {
     fetchMock.mockRejectedValueOnce(new Error('socket hang up'));
     await expect(client().send(text)).rejects.toThrow(SmsNotSentError);

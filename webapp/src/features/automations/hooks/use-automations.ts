@@ -99,6 +99,8 @@ export function useRuleExecutions(
     getNextPageParam: (last) =>
       last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
     enabled: Boolean(workspaceId) && Boolean(ruleId),
+    // A message can fail after its run is over, so opening the history asks again.
+    staleTime: 0,
   });
 }
 

@@ -1117,7 +1117,7 @@ export class AutomationRunnerService {
     const logs = await this.prisma.automationExecutionLog.findMany({
       where: { executionId: prior.id, followUps: { not: Prisma.DbNull } },
       orderBy: { createdAt: 'asc' },
-      select: { followUps: true },
+      select: { id: true, followUps: true },
     });
 
     const replayed: RuleRun = { ran: false, events: [], webhooks: [], emails: [], sms: [] };
@@ -1125,8 +1125,8 @@ export class AutomationRunnerService {
       const sent = (log.followUps ?? {}) as FollowUps;
       replayed.events.push(...(sent.events ?? []));
       replayed.webhooks.push(...(sent.webhooks ?? []));
-      replayed.emails.push(...(sent.emails ?? []));
-      replayed.sms.push(...(sent.sms ?? []));
+      replayed.emails.push(...fromLine(log.id, sent.emails));
+      replayed.sms.push(...fromLine(log.id, sent.sms));
     }
 
     return replayed;
@@ -1175,8 +1175,6 @@ export class AutomationRunnerService {
       if (!outcome.succeeded) result.failures += 1;
       result.events.push(...(outcome.events ?? []));
       result.webhooks.push(...(outcome.webhooks ?? []));
-      result.emails.push(...(outcome.emails ?? []));
-      result.sms.push(...(outcome.sms ?? []));
 
       const followUps: FollowUps = {
         ...(outcome.events?.length ? { events: outcome.events } : {}),
@@ -1185,7 +1183,7 @@ export class AutomationRunnerService {
         ...(outcome.sms?.length ? { sms: outcome.sms } : {}),
       };
 
-      await this.prisma.automationExecutionLog.create({
+      const line = await this.prisma.automationExecutionLog.create({
         data: {
           executionId,
           nodeId: node.id,
@@ -1199,7 +1197,10 @@ export class AutomationRunnerService {
             ? { followUps: followUps as unknown as Prisma.InputJsonValue }
             : {}),
         },
+        select: { id: true },
       });
+      result.emails.push(...fromLine(line.id, outcome.emails));
+      result.sms.push(...fromLine(line.id, outcome.sms));
     }
 
     const cut = steps.slice(limit);
@@ -4482,6 +4483,11 @@ function messageKey(
   task: Task,
 ): string {
   return [event.eventId, rule.id, node.id, task.id].join('-');
+}
+
+/** A step's messages, naming the log line to tell if one of them is not sent. */
+function fromLine<T extends object>(runLogId: string, messages: T[] = []): T[] {
+  return messages.map((message) => ({ ...message, runLogId }));
 }
 
 function resolveValue(value: unknown, at: Date): unknown {

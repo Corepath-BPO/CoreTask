@@ -11,6 +11,7 @@ import request from 'supertest';
 
 import { AppConfigService } from '../../src/config/app-config.service';
 import { AutomationRunnerService } from '../../src/modules/automations/automation-runner.service';
+import { AutomationSendFailures } from '../../src/modules/automations/automation-send-failures.service';
 
 import {
   closeTestContext,
@@ -253,6 +254,7 @@ describe('Rules that write to people outside the workspace (e2e)', () => {
         taskId: scope.taskId,
         ruleId,
         key: expect.any(String),
+        runLogId: expect.any(String),
       },
     ]);
     const invited = await context.prisma.taskCustomFieldValue.findFirst({
@@ -277,6 +279,63 @@ describe('Rules that write to people outside the workspace (e2e)', () => {
       first.emails.map((email) => email.contact?.key),
     );
     expect(later.sms[0]?.key).not.toBe(first.sms[0]?.key);
+  });
+
+  it('shows on the run that a message was refused after it was queued', async () => {
+    const scope = await setupScope();
+    await fill(scope, owner);
+    const ruleId = await publishRule(scope, [inviteEmail(scope), inviteText(scope)]);
+    const event = moved(scope);
+    const { emails, sms } = await runner.handle(event);
+    const failures = new AutomationSendFailures(context.prisma);
+
+    const history = async () => {
+      const response = await request(server())
+        .get(
+          url(
+            `/workspaces/${scope.workspaceId}/projects/${scope.projectId}/automations/${ruleId}/executions`,
+          ),
+        )
+        .set('Authorization', `Bearer ${scope.token}`)
+        .expect(200);
+      const [run] = response.body.data;
+      const rule = await context.prisma.automationRule.findUniqueOrThrow({
+        where: { id: ruleId },
+        select: { lastRunStatus: true, failureCount: true, runCount: true },
+      });
+      return {
+        status: run.status,
+        lines: run.logs.map((log: { succeeded: boolean; message: string }) => [
+          log.succeeded,
+          log.message,
+        ]),
+        rule,
+      };
+    };
+
+    await failures.record(sms[0]?.runLogId, '+17132220143', 'Twilio refused the text.');
+    expect(await history()).toEqual({
+      status: 'PARTIALLY_FAILED',
+      lines: [
+        [true, 'Queued an email to ada@mail.example.com'],
+        [false, 'Sending to +17132220143 failed: Twilio refused the text.'],
+      ],
+      rule: { lastRunStatus: 'PARTIALLY_FAILED', failureCount: 1, runCount: 1 },
+    });
+
+    // The other message fails too: nothing got out, and it is still one failed run.
+    await failures.record(emails[0]?.runLogId, 'ada@mail.example.com', 'No such mailbox');
+    expect(await history()).toMatchObject({
+      status: 'FAILED',
+      rule: { lastRunStatus: 'FAILED', failureCount: 1, runCount: 1 },
+    });
+
+    // A repeat of the job names the same line, so a late failure still lands on it.
+    const again = await runner.handle(event);
+    expect(again.sms[0]?.runLogId).toBe(sms[0]?.runLogId);
+
+    // A run whose history is gone is nobody's to tell.
+    await expect(failures.record(randomUUID(), 'x', 'y')).resolves.toBeUndefined();
   });
 
   it('sends nothing it cannot be sure of, and says which field to fill in', async () => {

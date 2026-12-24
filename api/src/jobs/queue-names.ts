@@ -70,6 +70,8 @@ export interface RuleSmsRequest {
   ruleId: string;
   /** The event, rule and step it came from: the same request twice is one text. */
   key: string;
+  /** The line of the rule's run it came from, which is told if it is not sent. */
+  runLogId?: string;
 }
 
 export const AutomationJob = {
@@ -196,6 +198,8 @@ export interface RuleEmailRequest {
     /** The event, rule and step it came from: the same request twice is one email. */
     key: string;
   };
+  /** The line of the rule's run it came from, which is told if it is not sent. */
+  runLogId?: string;
 }
 
 export interface MessageEmailJobData {
@@ -206,6 +210,8 @@ export interface MessageEmailJobData {
   replyTo?: string;
   /** The name beside the sending address, when it is not the server's own. */
   fromName?: string;
+  /** Set on a rule's email: the line of its run that is told if it is not sent. */
+  runLogId?: string;
 }
 
 /**

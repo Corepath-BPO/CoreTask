@@ -298,9 +298,14 @@ invited" should have conditions that those fields are not empty.
 
 **Once.** Each message carries a key made of the event, rule, step and task,
 which is its job id: a job run twice queues it once. A text that Twilio may have
-accepted (a timeout) is not retried, only one it certainly did not. The
-execution log says "Queued": whether it was delivered is in the worker's log
-and at the provider.
+accepted (a timeout) is not retried, only one it certainly did not.
+
+**A message that is refused shows on the run.** The execution log says "Queued"
+as the run ends. If Twilio or the mail server then refuses the message, or it
+runs out of retries, `AutomationSendFailures` marks that line failed with the
+reason, and the run and the rule's failure count with it. The steps after it have
+already run. "Queued" with no failure means it was accepted, not that it
+arrived: a carrier's or mailbox's later refusal is only at the provider.
 
 US carriers require opt-out wording and a registered sender. CoreTask does not
 add "Reply STOP to opt out"; the builder reminds whoever writes the text.

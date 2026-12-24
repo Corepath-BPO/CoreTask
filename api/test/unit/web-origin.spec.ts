@@ -48,7 +48,7 @@ describe('links when WEB_URL lists several origins', () => {
 
   describe('e-mails from the queue', () => {
     const send = jest.fn().mockResolvedValue(undefined);
-    const processor = () => new EmailProcessor({ send } as never, config);
+    const processor = () => new EmailProcessor({ send } as never, config, {} as never);
     const expiresAt = '2026-11-07T12:00:00.000Z';
 
     it.each([
