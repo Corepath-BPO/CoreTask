@@ -627,6 +627,62 @@ describe('Project work items (e2e)', () => {
       expect(reopened.body.data.completedAt).toBeNull();
     });
 
+    it('moves both statuses together when a task has one of the project’s own', async () => {
+      const scope = await setupScope();
+      const [open, done] = await Promise.all(
+        (
+          [
+            ['Triage', 'NOT_STARTED'],
+            ['Shipped', 'COMPLETED'],
+          ] as const
+        ).map(([name, category], position) =>
+          context.prisma.statusDefinition.create({
+            data: {
+              workspaceId: scope.workspaceId,
+              projectId: scope.projectId,
+              name,
+              slug: name.toLowerCase(),
+              category,
+              position,
+            },
+          }),
+        ),
+      );
+      const task = await create(scope, { type: 'TASK', title: 'A task' }).expect(201);
+      const setStatus = (statusId: string) =>
+        request(server())
+          .patch(`${itemsUrl(scope)}/${task.body.data.id}`)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ statusId })
+          .expect(200);
+
+      const closed = await setStatus(done!.id);
+      expect(closed.body.data).toMatchObject({
+        status: { name: 'Shipped' },
+        details: { rawStatus: 'DONE' },
+        completedAt: expect.any(String),
+      });
+
+      // The List's own tick sends the enum, whatever the task holds.
+      const reopened = await setStatus('TODO');
+      expect(reopened.body.data).toMatchObject({
+        status: { id: open!.id, name: 'Triage' },
+        details: { rawStatus: 'TODO' },
+        completedAt: null,
+      });
+    });
+
+    it('stamps the completion time on a task created already done', async () => {
+      const scope = await setupScope();
+      const task = await create(scope, {
+        type: 'TASK',
+        title: 'Imported',
+        statusId: 'DONE',
+      }).expect(201);
+
+      expect(task.body.data.completedAt).toEqual(expect.any(String));
+    });
+
     it('refuses an assignee who is not a member of the workspace', async () => {
       const scope = await setupScope();
       const task = await create(scope, { type: 'TASK', title: 'A task' }).expect(201);

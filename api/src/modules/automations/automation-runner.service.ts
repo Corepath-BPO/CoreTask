@@ -93,7 +93,7 @@ import { FormulaValuesService } from '../custom-fields/formula-values.service';
 import { labelValue } from '../custom-fields/lib/value-labels';
 import { assignableIds, isAssignable } from '../project-access/assignable';
 
-import { completionData, priorityData, readActionId, statusData } from './action-config';
+import { priorityData, readActionId } from './action-config';
 import type { RuleEmailRequest, RuleSmsRequest, RuleWebhookRequest } from '../../jobs/queue-names';
 
 import { AutomationAiService } from './automation-ai.service';
@@ -107,6 +107,7 @@ import { directComparison, numberComparison } from './condition-comparison';
 import { dropLinkToHome, endOfSection, leaveHome } from '../tasks/task-projects';
 import { descendantIds } from '../tasks/task-tree';
 import { spawnNextOccurrence } from '../tasks/task-recurrence';
+import { statusColumns } from '../tasks/task-status';
 import { ticketLifecycle } from '../tickets/ticket-lifecycle';
 
 import { fieldChangeTriggers } from './task-field-triggers';
@@ -2232,16 +2233,18 @@ export class AutomationRunnerService {
         const status = readActionId(config, 'status');
         if (!status) return { succeeded: false, message: 'No status was chosen.' };
 
-        const data = statusData(status);
         const before = task.status;
 
         // Completion is a fact about the task, not a separate action somebody
         // has to remember to add to the rule. Kept in step the way a person's
         // edit keeps it, so TASK_COMPLETED means it — including when the
         // status is one the workspace defined rather than a legacy enum.
-        const completion = await completionData(this.prisma, status, task.completedAt);
-
-        const events = await this.updateTask(task, { ...data, ...completion }, rule, event);
+        const events = await this.updateTask(
+          task,
+          await statusColumns(this.prisma, task, status),
+          rule,
+          event,
+        );
 
         return { succeeded: true, before, after: status, events };
       }
@@ -2655,10 +2658,9 @@ export class AutomationRunnerService {
 
         const statusId = await this.completionStatus(rule.workspaceId, task.projectId, complete);
         const before = task.completedAt !== null;
-        const completion = await completionData(this.prisma, statusId, task.completedAt);
         const events = await this.updateTask(
           task,
-          { ...statusData(statusId), ...completion },
+          await statusColumns(this.prisma, task, statusId),
           rule,
           event,
         );

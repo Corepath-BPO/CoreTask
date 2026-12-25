@@ -118,7 +118,8 @@ first open one.
 
 `UPDATE_STATUS` accepts either `statusDefinitionId` or the legacy `status`
 enum, because the status-definition migration is deliberately incomplete — see
-[the project view migration](../database/project-view-migration.md).
+[the project view migration](../database/project-view-migration.md). Either way
+the enum is written, since the List and a project’s progress read it.
 
 The two ticket rows are offered to ticket rules only. "Draft an update with
 AI…" is described under [AI entries](#ai-entries).

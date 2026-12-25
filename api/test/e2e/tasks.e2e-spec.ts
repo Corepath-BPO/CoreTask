@@ -531,6 +531,81 @@ describe('Tasks (e2e)', () => {
       expect(reopened.body.data.completedAt).toBeNull();
     });
 
+    /**
+     * A task can hold one of the project's own statuses beside the enum the
+     * List writes — a rule gives it one. Changing only the enum left the other
+     * behind, so a task somebody reopened still exported and reported as done.
+     */
+    describe('on a task holding one of the project’s own statuses', () => {
+      const define = (
+        scope: Scope,
+        name: string,
+        category: 'NOT_STARTED' | 'COMPLETED',
+        position: number,
+      ) =>
+        context.prisma.statusDefinition.create({
+          data: {
+            workspaceId: scope.workspaceId,
+            projectId: scope.projectId,
+            name,
+            slug: name.toLowerCase(),
+            category,
+            position,
+          },
+        });
+
+      const closedAs = async (scope: Scope, statusDefinitionId: string) => {
+        const task = await createTask(scope);
+        await context.prisma.task.update({
+          where: { id: task.id },
+          data: { status: TaskStatus.DONE, statusDefinitionId, completedAt: new Date() },
+        });
+        return task.id;
+      };
+
+      const setStatus = async (scope: Scope, taskId: string, status: TaskStatus) => {
+        await request(server())
+          .patch(`${tasksUrl(scope)}/${taskId}`)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ status })
+          .expect(200);
+        return context.prisma.task.findUniqueOrThrow({ where: { id: taskId } });
+      };
+
+      it('takes the matching one when the task is reopened', async () => {
+        const scope = await setupScope();
+        const triage = await define(scope, 'Triage', 'NOT_STARTED', 0);
+        const shipped = await define(scope, 'Shipped', 'COMPLETED', 1);
+
+        const task = await setStatus(scope, await closedAs(scope, shipped.id), TaskStatus.TODO);
+
+        expect(task).toMatchObject({
+          status: TaskStatus.TODO,
+          statusDefinitionId: triage.id,
+          completedAt: null,
+        });
+      });
+
+      it('holds none when the project has nothing that means the same', async () => {
+        const scope = await setupScope();
+        const shipped = await define(scope, 'Shipped', 'COMPLETED', 0);
+
+        const task = await setStatus(scope, await closedAs(scope, shipped.id), TaskStatus.BLOCKED);
+
+        expect(task).toMatchObject({ status: TaskStatus.BLOCKED, statusDefinitionId: null });
+      });
+
+      it('keeps the one it has when that already means the same', async () => {
+        const scope = await setupScope();
+        await define(scope, 'Shipped', 'COMPLETED', 0);
+        const dropped = await define(scope, 'Delivered', 'COMPLETED', 1);
+
+        const task = await setStatus(scope, await closedAs(scope, dropped.id), TaskStatus.DONE);
+
+        expect(task.statusDefinitionId).toBe(dropped.id);
+      });
+    });
+
     it('refuses to reposition through the update endpoint', async () => {
       const scope = await setupScope();
       const task = await createTask(scope);

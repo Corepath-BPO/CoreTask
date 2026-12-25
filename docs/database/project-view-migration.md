@@ -84,8 +84,11 @@ Not yet done. In order:
 
 1. Confirm `SELECT count(*) FROM tasks WHERE "statusDefinitionId" IS NULL` is 0
    in production, not only in development.
-2. Make writes set both the enum and the FK — they already do for the FK via the
-   backfill, but `TasksService` still writes only the enum.
+2. Make writes set both the enum and the FK. Choosing a status does, through
+   `statusColumns` in `tasks/task-status.ts`: a definition always sets its enum
+   value too, and an enum value moves the FK along with it on a task that has
+   one. A task without an FK still gets only the enum, and a section’s default
+   status still sets only the FK.
 3. Switch reads to the definitions: badges, filters, grouping, and crucially the
    rollups, which must move from `CLOSED_TASK_STATUSES` to
    `CLOSED_STATUS_CATEGORIES`.

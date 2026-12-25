@@ -69,6 +69,7 @@ import type { CreateTaskDto, MoveTaskDto, TaskListQueryDto, UpdateTaskDto } from
 import { linkedProjectIds, taskSiblingsIn } from './task-projects';
 import { ancestorsOf, descendantIds } from './task-tree';
 import { spawnNextOccurrence } from './task-recurrence';
+import { statusColumns } from './task-status';
 import {
   taskDetailInclude,
   taskInclude,
@@ -635,17 +636,6 @@ export class TasksService {
       data.team = dto.teamId ? { connect: { id: dto.teamId } } : { disconnect: true };
     }
 
-    if (dto.status !== undefined) {
-      data.status = dto.status;
-      // `completedAt` is derived from status rather than settable, so the two
-      // can never disagree about whether the task is done.
-      if (dto.status === TaskStatus.DONE && existing.completedAt === null) {
-        data.completedAt = new Date();
-      } else if (dto.status !== TaskStatus.DONE && existing.completedAt !== null) {
-        data.completedAt = null;
-      }
-    }
-
     // Converting: an approval starts out waiting for an answer, and anything
     // that stops being an approval stops having one.
     const kind = dto.kind ?? existing.kind;
@@ -659,17 +649,24 @@ export class TasksService {
      * rejecting closes it, requesting changes reopens it — and it wins over
      * a status sent alongside, because the decision is what somebody chose.
      */
+    let status = dto.status;
     if (dto.approvalStatus !== undefined) {
       if (kind !== TaskKind.APPROVAL) {
         throw AppException.badRequest('BAD_REQUEST', 'Only an approval takes a decision.');
       }
       data.approvalStatus = dto.approvalStatus;
-      if (approvalCompletes(dto.approvalStatus)) {
-        data.status = TaskStatus.DONE;
-        if (existing.completedAt === null) data.completedAt = new Date();
-      } else {
-        data.status = TaskStatus.TODO;
-        data.completedAt = null;
+      status = approvalCompletes(dto.approvalStatus) ? TaskStatus.DONE : TaskStatus.TODO;
+    }
+
+    // `completedAt` is derived from status rather than settable, so the two
+    // can never disagree about whether the task is done.
+    if (status !== undefined) {
+      const { statusDefinitionId, ...columns } = await statusColumns(this.prisma, existing, status);
+      Object.assign(data, columns);
+      if (statusDefinitionId !== undefined) {
+        data.statusDefinition = statusDefinitionId
+          ? { connect: { id: statusDefinitionId } }
+          : { disconnect: true };
       }
     }
 
