@@ -93,6 +93,12 @@ nothing else. It is null by default: a section is a workflow column and a status
 is task state, and coupling them silently is how "drag a card" becomes an
 unexplained status change.
 
+It is a status change like any other: a default that is done finishes the task,
+an open one reopens it, and rules, followers, repeating tasks and Asana
+write-back hear of it as they do of an edit. It applies on the way in only. A
+card put in another place in its own column keeps the status it has been given
+there since.
+
 It is deliberately **not** applied to a ticket. It points at a
 `StatusDefinition`, which is a task status; a ticket's "resolved" carries a
 resolution somebody is accountable for. Mapping one onto the other by position

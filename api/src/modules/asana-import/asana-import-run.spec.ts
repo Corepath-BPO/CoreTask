@@ -2516,6 +2516,156 @@ describe('AsanaImportRun live sync', () => {
     expect(task['assigneeId']).toBe(ada['id']);
   });
 
+  describe('a task’s status', () => {
+    /** A workspace with statuses of its own, and Fix the boiler in one of them. */
+    async function holding(status: string, slug: string | null, completedAt: Date | null = null) {
+      const context = await setUp();
+      await runImport(context);
+      for (const [name, category] of [
+        ['Triage', 'NOT_STARTED'],
+        ['Doing', 'ACTIVE'],
+        ['Shipped', 'COMPLETED'],
+      ] as const) {
+        await context.db.table('statusDefinition').create({
+          data: {
+            workspaceId: context.workspaceId,
+            projectId: null,
+            slug: name.toLowerCase(),
+            category,
+            isArchived: false,
+          },
+        });
+      }
+      const task = titled(context, 'Fix the boiler');
+      const definition = rows(context, 'statusDefinition').find((row) => row['slug'] === slug);
+      Object.assign(task, { status, statusDefinitionId: definition?.['id'] ?? null, completedAt });
+      return { context, task };
+    }
+
+    /** What the task holds: its enum, its definition by slug, and when it was finished. */
+    const held = (context: Awaited<ReturnType<typeof setUp>>, task: Row) => ({
+      status: task['status'],
+      definition:
+        rows(context, 'statusDefinition').find((row) => row['id'] === task['statusDefinitionId'])?.[
+          'slug'
+        ] ?? null,
+      completedAt: task['completedAt'],
+    });
+
+    async function syncAs(
+      context: Awaited<ReturnType<typeof setUp>>,
+      changes: Row,
+      writeBack?: AsanaImportDeps['writeBack'],
+    ) {
+      const changed = { ...organisation().tasks['T1'], ...changes };
+      const { run } = await liveRun(context, liveOrg({ T1: () => changed }), writeBack);
+      await run.syncTasks(['T1'], new Set());
+    }
+
+    it('moves to one that means done when Asana completes it', async () => {
+      const { context, task } = await holding('IN_PROGRESS', 'doing');
+
+      await syncAs(context, { completed: true, completed_at: '2026-10-05T09:00:00.000Z' });
+
+      expect(held(context, task)).toEqual({
+        status: 'DONE',
+        definition: 'shipped',
+        completedAt: new Date('2026-10-05T09:00:00.000Z'),
+      });
+    });
+
+    it('moves to an open one when Asana reopens it', async () => {
+      const { context, task } = await holding('DONE', 'shipped', new Date('2026-10-05'));
+
+      await syncAs(context, { completed: false });
+
+      expect(held(context, task)).toEqual({
+        status: 'TODO',
+        definition: 'triage',
+        completedAt: null,
+      });
+    });
+
+    it('is reopened by its definition too, where only that says done', async () => {
+      const { context, task } = await holding('TODO', 'shipped', new Date('2026-10-05'));
+
+      await syncAs(context, { completed: false });
+
+      expect(held(context, task)).toEqual({
+        status: 'TODO',
+        definition: 'triage',
+        completedAt: null,
+      });
+    });
+
+    it.each([
+      ['IN_PROGRESS', null],
+      ['IN_PROGRESS', 'doing'],
+      ['CANCELLED', null],
+    ])('stays %s (%s) while Asana only changes something else', async (status, slug) => {
+      const { context, task } = await holding(status, slug);
+      const lists = jest.spyOn(context.db.table('statusDefinition'), 'findMany');
+
+      await syncAs(context, { name: 'Fix the boiler today' });
+
+      expect(task['title']).toBe('Fix the boiler today');
+      expect(held(context, task)).toEqual({ status, definition: slug, completedAt: null });
+      // A sync saves many tasks: the statuses are only listed for one that changes.
+      expect(lists).not.toHaveBeenCalled();
+    });
+
+    it('keeps when Asana says it was finished, on a task already done here', async () => {
+      const { context, task } = await holding('DONE', 'shipped', new Date('2026-10-04'));
+
+      await syncAs(context, { completed: true, completed_at: '2026-10-05T09:00:00.000Z' });
+
+      expect(held(context, task)).toEqual({
+        status: 'DONE',
+        definition: 'shipped',
+        completedAt: new Date('2026-10-05T09:00:00.000Z'),
+      });
+    });
+
+    it('is left whole while closing it here is on its way to Asana', async () => {
+      const finished = new Date('2026-10-05');
+      const { context, task } = await holding('DONE', 'shipped', finished);
+      const ledger = new AsanaWriteBackLedger({
+        asanaWriteBack: {
+          findUnique: async () => ({
+            enabled: true,
+            allProjects: true,
+            projectIds: [],
+            actorGid: null,
+          }),
+        },
+        asanaWriteBackChange: {
+          findMany: async () => [
+            {
+              taskId: task['id'],
+              projectId: task['projectId'],
+              kind: 'UPDATE_TASK',
+              fields: ['completed'],
+              status: 'PENDING',
+              asanaGid: 'T1',
+              sendStartedAt: null,
+              sentAt: null,
+              task: { title: 'Fix the boiler' },
+            },
+          ],
+        },
+      } as unknown as PrismaService);
+
+      await syncAs(context, { completed: false, name: 'Fix the boiler today' }, ledger);
+
+      expect(task['title']).toBe('Fix the boiler today');
+      expect(held(context, task)).toEqual({
+        status: 'DONE',
+        definition: 'shipped',
+        completedAt: finished,
+      });
+    });
+  });
+
   it('archives a task Asana deleted', async () => {
     const context = await setUp();
     await runImport(context);
