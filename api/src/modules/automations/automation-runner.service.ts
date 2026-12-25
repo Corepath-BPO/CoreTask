@@ -104,6 +104,7 @@ import {
   type AutomationEvent,
 } from './automation-event.publisher';
 import { directComparison, numberComparison } from './condition-comparison';
+import { conditionNames, type ConditionNames } from './condition-names';
 import { dropLinkToHome, endOfSection, leaveHome } from '../tasks/task-projects';
 import { descendantIds } from '../tasks/task-tree';
 import { spawnNextOccurrence } from '../tasks/task-recurrence';
@@ -212,6 +213,8 @@ type EvaluableTask = Task & {
    * task was loaded. A formula is never stored, so there is no row to read.
    */
   formulaValues?: ReadonlyMap<string, number | null>;
+  /** What a condition may call its status and priority: enum names and ids. */
+  names?: ConditionNames;
 };
 
 /**
@@ -362,7 +365,7 @@ export class AutomationRunnerService {
 
     const rules = await this.runnableRules(event);
 
-    const context = rules.length > 0 ? await this.loadTask(event) : null;
+    const context = rules.length > 0 ? await this.loadTask(event, rules) : null;
 
     let executed = 0;
     let skipped = 0;
@@ -744,7 +747,10 @@ export class AutomationRunnerService {
    * copy the conditions read. Not `structuredClone`, which would strip the
    * prototype off the Decimals a number field's value carries.
    */
-  private async loadTask(event: AutomationEvent): Promise<TaskContext | null> {
+  private async loadTask(
+    event: AutomationEvent,
+    rules: readonly RunnableRule[],
+  ): Promise<TaskContext | null> {
     // A comment event names the comment; the task it was left on rides in
     // `after`. Comments on tickets carry no task, so their rules are skipped.
     const taskId =
@@ -765,12 +771,17 @@ export class AutomationRunnerService {
 
     // Counted the way the task row counts them: live comments, finished
     // uploads, and blockers that are neither done nor archived.
-    const [attachments, comments, openBlockers] = await Promise.all([
+    const [attachments, comments, openBlockers, names] = await Promise.all([
       this.prisma.attachment.count({ where: { taskId, status: 'READY' } }),
       this.prisma.comment.count({ where: { taskId, deletedAt: null } }),
       this.prisma.taskDependency.count({
         where: { blockedTaskId: taskId, blockingTask: { completedAt: null, archivedAt: null } },
       }),
+      conditionNames(
+        this.prisma,
+        row,
+        rules.map((rule) => rule.projectId),
+      ),
     ]);
     const facts: TaskFacts = { attachments, comments, openBlockers };
     const formulaValues = await this.formulasFor(event.projectId, row.id, row.customFieldValues);
@@ -783,6 +794,9 @@ export class AutomationRunnerService {
         customFieldValues: row.customFieldValues.map((value) => ({ ...value })),
         facts: { ...facts },
         formulaValues,
+        // Only here: conditions read this copy, and a rule that changed the
+        // live row's status would leave these behind.
+        names,
       },
     };
   }
@@ -1698,10 +1712,11 @@ export class AutomationRunnerService {
     }
 
     switch (field) {
+      // Every name for them, compared by membership — see `ConditionNames`.
       case 'status':
-        return task.status;
+        return task.names?.status ?? task.status;
       case 'priority':
-        return task.priority;
+        return task.names?.priority ?? task.priority;
       case 'sectionId':
         return task.sectionId;
       case 'assigneeId':

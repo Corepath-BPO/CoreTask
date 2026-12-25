@@ -7,6 +7,7 @@ import {
   MAX_AUTOMATION_DEPTH,
   WorkspaceRole,
 } from '@coretask/contracts';
+import type { Prisma } from '@prisma/client';
 import request from 'supertest';
 
 import type { AutomationEvent } from '../../src/modules/automations/automation-event.publisher';
@@ -1388,6 +1389,242 @@ describe('Automations (e2e)', () => {
 
       expect(task?.assigneeId).toBe(scope.owner.userId);
       expect(task?.priority).toBe('HIGH');
+    });
+
+    /* ------------------------------------------------------------------ */
+    /* A status or a priority                                              */
+    /* ------------------------------------------------------------------ */
+
+    /*
+     * One status, written two ways on each side.
+     *
+     * The builder offers the workspace's definitions, so a condition holds a
+     * definition's id, while a rule from before definitions holds the enum's
+     * name. A task may have a definition or, as nearly all do, only the enum.
+     * Compared as text those never met: "Status is Done" was false on every
+     * task that was done, and "is not" was true on all of them.
+     */
+    describe('a status or a priority', () => {
+      /** The builder's own choices for a field: the value behind each label. */
+      const offered = async (scope: Scope, field: string) => {
+        const read = (path: string) =>
+          request(server())
+            .get(path)
+            .set('Authorization', `Bearer ${scope.owner.token}`)
+            .expect(200);
+
+        // Opening the project is what gives a workspace its definitions.
+        await read(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/statuses`));
+        await read(url(`/workspaces/${scope.workspaceId}/priorities`));
+
+        const metadata = await read(`${rulesUrl(scope)}/metadata`);
+        const fields = metadata.body.data.conditionFields as {
+          field: string;
+          options?: { value: string; label: string }[];
+        }[];
+        const options = fields.find((row) => row.field === field)?.options ?? [];
+
+        return (label: string): string => {
+          const option = options.find((row) => row.label === label);
+          if (!option) throw new Error(`The builder does not offer "${label}".`);
+          return option.value;
+        };
+      };
+
+      /** Which of these tasks a rule with this one condition runs on. */
+      const heldFor = async (
+        scope: Scope,
+        condition: Record<string, unknown>,
+        tasks: Record<string, Prisma.TaskUncheckedUpdateInput>,
+      ) => {
+        const ruleId = await publishGraph(scope, [
+          { id: 't', nodeType: 'TRIGGER', subtype: 'TASK_MOVED_TO_SECTION', parentId: null },
+          {
+            id: 'c',
+            nodeType: 'CONDITION',
+            subtype: 'FIELD_COMPARISON',
+            parentId: 't',
+            configuration: condition,
+          },
+          {
+            id: 'a',
+            nodeType: 'ACTION',
+            subtype: 'ADD_COMMENT',
+            parentId: 'c',
+            configuration: { body: 'It held' },
+          },
+        ]);
+
+        const held: string[] = [];
+        for (const [name, data] of Object.entries(tasks)) {
+          await context.prisma.task.update({ where: { id: scope.taskId }, data });
+          const run = await runner.handle(moveEvent(scope, { ruleId }));
+          if (run.executed === 1) held.push(name);
+        }
+        return held;
+      };
+
+      const FIELDS = [
+        {
+          field: 'status',
+          column: 'statusDefinitionId',
+          chosen: { label: 'Done', name: 'DONE' },
+          other: { label: 'To Do', name: 'TODO' },
+          third: { label: 'In Review', name: 'IN_REVIEW' },
+        },
+        {
+          field: 'priority',
+          column: 'priorityDefinitionId',
+          chosen: { label: 'High', name: 'HIGH' },
+          other: { label: 'Low', name: 'LOW' },
+          third: { label: 'Critical', name: 'CRITICAL' },
+        },
+      ] as const;
+
+      const CASES = FIELDS.flatMap((row) =>
+        (['a definition id', 'an enum name'] as const).map((written) => ({ ...row, written })),
+      );
+
+      it.each(CASES)(
+        'compares a $field written as $written',
+        async ({ field, column, chosen, other, third, written }) => {
+          const scope = await setupScope();
+          const id = await offered(scope, field);
+          const value = (choice: { label: string; name: string }) =>
+            written === 'an enum name' ? choice.name : id(choice.label);
+
+          const same = {
+            'has the definition': { [column]: id(chosen.label), [field]: chosen.name },
+            'has only the enum': { [column]: null, [field]: chosen.name },
+            // Where the two disagree, the enum is the one the List shows.
+            'shows it, over another definition': {
+              [column]: id(other.label),
+              [field]: chosen.name,
+            },
+          };
+          const different = {
+            'has another definition': { [column]: id(other.label), [field]: other.name },
+            'has only another enum': { [column]: null, [field]: other.name },
+            'shows another, over the definition': {
+              [column]: id(chosen.label),
+              [field]: other.name,
+            },
+          };
+          const tasks = { ...same, ...different };
+          const ask = (operator: string, asked: unknown) =>
+            heldFor(scope, { field, operator, value: asked }, tasks);
+
+          const either = [value(third), value(chosen)];
+          expect({
+            is: await ask('IS', value(chosen)),
+            isNot: await ask('IS_NOT', value(chosen)),
+            isOneOf: await ask('IS_ONE_OF', either),
+            isNotOneOf: await ask('IS_NOT_ONE_OF', either),
+          }).toEqual({
+            is: Object.keys(same),
+            isNot: Object.keys(different),
+            isOneOf: Object.keys(same),
+            isNotOneOf: Object.keys(different),
+          });
+        },
+      );
+
+      it('tells apart two statuses that mean the same to the enum', async () => {
+        // Waiting and Blocked are one category, and only Blocked is an enum
+        // value: a task that shows Blocked is not Waiting.
+        const scope = await setupScope();
+        const id = await offered(scope, 'status');
+        const tasks = {
+          blocked: { statusDefinitionId: null, status: 'BLOCKED' },
+          waiting: { statusDefinitionId: id('Waiting'), status: 'BLOCKED' },
+        } as const;
+        const is = (value: string) =>
+          heldFor(scope, { field: 'status', operator: 'IS', value }, tasks);
+
+        expect(await is(id('Blocked'))).toEqual(['blocked']);
+        expect(await is(id('Waiting'))).toEqual(['waiting']);
+      });
+
+      it('still knows a status and a priority the workspace renamed', async () => {
+        const scope = await setupScope();
+        const status = (await offered(scope, 'status'))('Done');
+        const priority = (await offered(scope, 'priority'))('High');
+        const rename = (path: string, name: string) =>
+          request(server())
+            .patch(url(`/workspaces/${scope.workspaceId}${path}`))
+            .set('Authorization', `Bearer ${scope.owner.token}`)
+            .send({ name })
+            .expect(200);
+        await rename(`/projects/${scope.projectId}/statuses/${status}`, 'Finished');
+        await rename(`/priorities/${priority}`, 'Urgent');
+
+        const tasks = {
+          same: { status: 'DONE', priority: 'HIGH' },
+          different: { status: 'TODO', priority: 'LOW' },
+        } as const;
+
+        expect(
+          await heldFor(scope, { field: 'status', operator: 'IS', value: status }, tasks),
+        ).toEqual(['same']);
+        expect(
+          await heldFor(scope, { field: 'priority', operator: 'IS', value: priority }, tasks),
+        ).toEqual(['same']);
+      });
+
+      it('goes on matching once the project has statuses of its own', async () => {
+        // The first status a project adds copies the workspace's set, so the
+        // rule's Done and the task's Done become two rows.
+        const scope = await setupScope();
+        const before = (await offered(scope, 'status'))('Done');
+        await request(server())
+          .post(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/statuses`))
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ name: 'Signed off', category: 'COMPLETED' })
+          .expect(201);
+        const id = await offered(scope, 'status');
+        expect(id('Done')).not.toBe(before);
+
+        const tasks = {
+          'has the new definition': { statusDefinitionId: id('Done'), status: 'DONE' },
+          'has only the enum': { statusDefinitionId: null, status: 'DONE' },
+          'has another definition': { statusDefinitionId: id('To Do'), status: 'TODO' },
+        } as const;
+
+        expect(
+          await heldFor(scope, { field: 'status', operator: 'IS', value: before }, tasks),
+        ).toEqual(['has the new definition', 'has only the enum']);
+      });
+
+      it('compares them inside a group too', async () => {
+        const scope = await setupScope();
+        const status = (await offered(scope, 'status'))('Done');
+        const priority = (await offered(scope, 'priority'))('High');
+
+        const held = await heldFor(
+          scope,
+          {
+            match: 'ALL',
+            conditions: [
+              { field: 'status', operator: 'IS_NOT', value: status },
+              {
+                match: 'ANY',
+                conditions: [
+                  { field: 'priority', operator: 'IS', value: priority },
+                  { field: 'priority', operator: 'IS', value: 'CRITICAL' },
+                ],
+              },
+            ],
+          },
+          {
+            'open and high': { status: 'TODO', priority: 'HIGH' },
+            'open and critical': { status: 'TODO', priority: 'CRITICAL' },
+            'open and low': { status: 'TODO', priority: 'LOW' },
+            'done and high': { status: 'DONE', priority: 'HIGH' },
+          },
+        );
+
+        expect(held).toEqual(['open and high', 'open and critical']);
+      });
     });
 
     /* ------------------------------------------------------------------ */

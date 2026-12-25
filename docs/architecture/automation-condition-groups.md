@@ -137,6 +137,14 @@ prefixed form for anything indirected — `customField:<id>`. The prefix is what
 stops a custom field named "status" from colliding with the task's own status
 column.
 
+A status or a priority is compared under every name it has. The builder stores a
+definition’s id and older rules store the enum’s name (`HIGH`), while most tasks
+hold only the enum, so the runner reads the task as a set — its enum name, and
+the definition that means the same in the workspace’s list and in the project’s
+own — and asks whether the condition’s value is in it (`conditionNames`). Where a
+task’s definition and its enum disagree, the enum decides, because it is what the
+List shows.
+
 An empty field never matches a number comparison (greater than, less than, the
 inclusive bounds, between), just as it never matches a view filter. Nothing is
 not zero. Asking about an empty field is what "is empty" is for.
