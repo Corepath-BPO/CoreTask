@@ -209,6 +209,44 @@ describe('Multi-homing (e2e)', () => {
     ).toBe(scope.other.sections[1]);
   });
 
+  it('takes the default status of a section it is moved to on another board', async () => {
+    const scope = await setup();
+    await request(server())
+      .post(scope.projectsUrl)
+      .set(scope.owner.auth)
+      .send({ projectId: scope.other.id, sectionId: scope.other.sections[0] })
+      .expect(201);
+    const shipped = await context.prisma.statusDefinition.create({
+      data: {
+        workspaceId: scope.workspaceId,
+        projectId: scope.other.id,
+        name: 'Shipped',
+        slug: 'shipped',
+        category: 'COMPLETED',
+        position: 0,
+      },
+    });
+    await context.prisma.section.update({
+      where: { id: scope.other.sections[2]! },
+      data: { defaultStatusId: shipped.id },
+    });
+
+    await request(server())
+      .patch(`${scope.items(scope.other.id)}/${scope.taskId}/move`)
+      .set(scope.owner.auth)
+      .send({ targetSectionId: scope.other.sections[2] })
+      .expect(200);
+
+    expect(
+      await context.prisma.task.findUniqueOrThrow({ where: { id: scope.taskId } }),
+    ).toMatchObject({
+      sectionId: scope.home.sections[0],
+      status: 'DONE',
+      statusDefinitionId: shipped.id,
+      completedAt: expect.any(Date),
+    });
+  });
+
   it('is visible, and editable, through any project the reader can open', async () => {
     const scope = await setup();
     const detail = url(`/workspaces/${scope.workspaceId}/tasks/${scope.taskId}`);

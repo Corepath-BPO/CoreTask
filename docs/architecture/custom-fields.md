@@ -139,4 +139,3 @@ choice.
   have kept separate fields that share a name; the picker surfaces the existing
   one rather than a constraint refusing the second. See
   [the migration note](../database/custom-field-migration.md).
-- **`Section.defaultStatusId` is stored but not applied.** Nothing reads it yet.

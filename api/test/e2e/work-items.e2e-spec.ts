@@ -1,4 +1,5 @@
 import { API_PREFIX, WorkspaceRole } from '@coretask/contracts';
+import { StatusCategory } from '@prisma/client';
 import request from 'supertest';
 
 import { EmailQueue } from '../../src/jobs/email/email.queue';
@@ -753,6 +754,105 @@ describe('Project work items (e2e)', () => {
         'Mover',
         'Behind the anchor',
       ]);
+    });
+
+    describe('into a section with a default status', () => {
+      /** Two sections with a default, one done and one open, and a task in neither. */
+      const setupDefaults = async () => {
+        const scope = await setupScope();
+        const sectionFor = async (name: string, category: StatusCategory, position: number) => {
+          const status = await context.prisma.statusDefinition.create({
+            data: {
+              workspaceId: scope.workspaceId,
+              projectId: scope.projectId,
+              name,
+              slug: name.toLowerCase(),
+              category,
+              position,
+            },
+          });
+          const section = await request(server())
+            .post(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/sections`))
+            .set('Authorization', `Bearer ${scope.owner.token}`)
+            .send({ name, defaultStatusId: status.id })
+            .expect(201);
+          return { statusId: status.id, sectionId: section.body.data.id as string };
+        };
+        const open = await sectionFor('Triage', StatusCategory.NOT_STARTED, 0);
+        const done = await sectionFor('Shipped', StatusCategory.COMPLETED, 1);
+        const task = await create(scope, {
+          type: 'TASK',
+          title: 'A task',
+          sectionId: scope.sectionId,
+        }).expect(201);
+        const itemUrl = `${itemsUrl(scope)}/${task.body.data.id}`;
+        const move = (body: Record<string, unknown>) =>
+          request(server())
+            .patch(`${itemUrl}/move`)
+            .set('Authorization', `Bearer ${scope.owner.token}`)
+            .send(body)
+            .expect(200);
+
+        return { scope, open, done, itemUrl, move };
+      };
+
+      const completedIn = async (scope: Scope) => {
+        const project = await request(server())
+          .get(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}`))
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .expect(200);
+        return project.body.data.completedTaskCount as number;
+      };
+
+      it('finishes the task in one that is done, and reopens it in one that is open', async () => {
+        const { scope, open, done, move } = await setupDefaults();
+
+        const finished = await move({ targetSectionId: done.sectionId });
+        expect(finished.body.data).toMatchObject({
+          status: { id: done.statusId },
+          details: { rawStatus: 'DONE' },
+          completedAt: expect.any(String),
+        });
+        expect(await completedIn(scope)).toBe(1);
+
+        // A section with no default says nothing about the task's status.
+        const elsewhere = await move({ targetSectionId: scope.secondSectionId });
+        expect(elsewhere.body.data.completedAt).toBe(finished.body.data.completedAt);
+
+        const reopened = await move({ targetSectionId: open.sectionId });
+        expect(reopened.body.data).toMatchObject({
+          status: { id: open.statusId },
+          details: { rawStatus: 'TODO' },
+          completedAt: null,
+        });
+        expect(await completedIn(scope)).toBe(0);
+      });
+
+      it('leaves a task finished there alone when it is only put in another place', async () => {
+        const { scope, open, itemUrl, move } = await setupDefaults();
+        const neighbour = await create(scope, {
+          type: 'TASK',
+          title: 'Its neighbour',
+          sectionId: open.sectionId,
+        }).expect(201);
+        await move({ targetSectionId: open.sectionId });
+        const finished = await request(server())
+          .patch(itemUrl)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ statusId: 'DONE' })
+          .expect(200);
+
+        const reordered = await move({
+          targetSectionId: open.sectionId,
+          beforeId: neighbour.body.data.id,
+        });
+
+        expect(reordered.body.data).toMatchObject({
+          status: { id: finished.body.data.status.id },
+          details: { rawStatus: 'DONE' },
+          completedAt: finished.body.data.completedAt,
+        });
+      });
     });
 
     it('refuses a move into another project’s section', async () => {
