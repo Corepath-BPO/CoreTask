@@ -1,4 +1,5 @@
 import type { WorkspaceRole } from '@coretask/contracts';
+import type { RemoveDefinitionResult } from '@coretask/types';
 import {
   Body,
   Controller,
@@ -24,7 +25,11 @@ import { ProjectAccessGuard } from '../project-access/project-access.guard';
 import { WorkspaceMemberGuard } from '../workspace-members/workspace-member.guard';
 
 import { DefinitionsService } from './definitions.service';
-import { PriorityDefinitionDto, StatusDefinitionDto } from './dto/definition-response.dto';
+import {
+  PriorityDefinitionDto,
+  RemoveDefinitionResultDto,
+  StatusDefinitionDto,
+} from './dto/definition-response.dto';
 import {
   CreatePriorityDto,
   CreateStatusDto,
@@ -95,16 +100,19 @@ export class ProjectStatusesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Delete a status',
-    description: 'Refused while any task holds it, so nothing is left pointing at nothing.',
+    description:
+      'Refused while a task holds it, deleted tasks aside. When only deleted tasks do, it is ' +
+      'archived instead, so that a restored one still has it.',
   })
   @ApiParam({ name: 'statusId', format: 'uuid' })
+  @ApiEnvelopeResponse(RemoveDefinitionResultDto)
   @ApiErrorResponseDoc(400, 'Tasks still use this status, or it is the default')
   remove(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('statusId', ParseUUIDPipe) statusId: string,
     @CurrentWorkspace('role') role: WorkspaceRole,
-  ): Promise<{ deleted: true }> {
+  ): Promise<RemoveDefinitionResult> {
     return this.definitions.removeStatus(workspaceId, projectId, role, statusId);
   }
 
@@ -171,14 +179,18 @@ export class PrioritiesController {
 
   @Delete(':priorityId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Delete a priority' })
+  @ApiOperation({
+    summary: 'Delete a priority',
+    description: 'Refused, or archived instead, by the same rule as a status.',
+  })
   @ApiParam({ name: 'priorityId', format: 'uuid' })
+  @ApiEnvelopeResponse(RemoveDefinitionResultDto)
   @ApiErrorResponseDoc(400, 'Tasks still use this priority')
   remove(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('priorityId', ParseUUIDPipe) priorityId: string,
     @CurrentWorkspace('role') role: WorkspaceRole,
-  ): Promise<{ deleted: true }> {
+  ): Promise<RemoveDefinitionResult> {
     return this.definitions.removePriority(workspaceId, role, priorityId);
   }
 

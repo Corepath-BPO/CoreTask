@@ -113,9 +113,20 @@ reordering never changes what "higher priority" means.
 
 ## Deletion guards
 
-Deleting or archiving a status any task still holds is refused, **with the
+Deleting or archiving a status a task still holds is refused, **with the
 count**. Otherwise those tasks point at something no picker will offer, with no
-way to change them back. Same for priorities.
+way to change them back. Deleting a priority is refused the same way.
+
+Deleted tasks do not count. A deleted task keeps its row (`archivedAt`) but is on
+no list, so nobody could move it first. It can be restored, though, and
+`onDelete: SetNull` would bring it back without the status or priority it had. So
+when only deleted tasks hold a definition, **deleting it archives it**: it is
+offered nowhere, and a restored task is still grouped under its name. The
+response says which happened, `{ deleted, archived }`.
+
+An archived definition keeps its slug, so its name cannot be used again in the
+same list. A create or a rename that tries is refused with a 409, and since
+nothing on the screen shows the archived one, the message names it and says why.
 
 ## Sections are not statuses
 

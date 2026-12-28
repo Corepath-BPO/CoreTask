@@ -23,3 +23,12 @@ export interface PriorityDefinition {
   isDefault: boolean;
   isArchived: boolean;
 }
+
+/**
+ * What became of a status or a priority somebody deleted. Archived instead when
+ * a deleted task still holds it, so that restoring the task finds it again.
+ */
+export interface RemoveDefinitionResult {
+  deleted: boolean;
+  archived: boolean;
+}
