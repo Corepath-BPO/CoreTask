@@ -40,6 +40,17 @@ export class StatusDefinitionDto {
   isArchived!: boolean;
 }
 
+export class RemoveDefinitionResultDto {
+  @ApiProperty({ example: true, description: 'True when it was removed outright.' })
+  deleted!: boolean;
+
+  @ApiProperty({
+    example: false,
+    description: 'True when a deleted task still holds it, so it was archived.',
+  })
+  archived!: boolean;
+}
+
 export class PriorityDefinitionDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;

@@ -1,5 +1,5 @@
 import { ApiRoutes, type StatusCategory } from '@coretask/contracts';
-import type { PriorityDefinition, StatusDefinition } from '@coretask/types';
+import type { PriorityDefinition, RemoveDefinitionResult, StatusDefinition } from '@coretask/types';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -67,7 +67,7 @@ export function useSaveStatus(workspaceId: string | undefined, projectId: string
 export function useDeleteStatus(workspaceId: string | undefined, projectId: string) {
   return useMutation({
     mutationFn: (statusId: string) =>
-      apiClient.delete<{ deleted: true }>(
+      apiClient.delete<RemoveDefinitionResult>(
         routes.status(workspaceId as string, projectId, statusId),
       ),
     onSuccess: () => refresh(workspaceId as string),
@@ -110,7 +110,7 @@ export function useSavePriority(workspaceId: string | undefined) {
 export function useDeletePriority(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: (priorityId: string) =>
-      apiClient.delete<{ deleted: true }>(routes.priority(workspaceId as string, priorityId)),
+      apiClient.delete<RemoveDefinitionResult>(routes.priority(workspaceId as string, priorityId)),
     onSuccess: () => refresh(workspaceId as string),
     onError: (error) => report(error, 'Could not delete the priority.'),
   });

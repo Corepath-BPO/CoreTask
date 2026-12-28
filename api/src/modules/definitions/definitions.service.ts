@@ -5,6 +5,7 @@ import {
   WorkspaceRole,
   hasAtLeastRole,
 } from '@coretask/contracts';
+import type { RemoveDefinitionResult } from '@coretask/types';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, PriorityDefinition, StatusDefinition } from '@prisma/client';
 
@@ -90,6 +91,7 @@ export class DefinitionsService {
     }
 
     const position = last ? last.position + 1 : DEFAULT_STATUS_DEFINITIONS.length;
+    const slug = slugify(dto.name);
 
     return this.prisma.statusDefinition
       .create({
@@ -97,13 +99,13 @@ export class DefinitionsService {
           workspaceId,
           projectId,
           name: dto.name,
-          slug: slugify(dto.name),
+          slug,
           category: dto.category as StatusCategory,
           colorToken: dto.colorToken ?? 'gray',
           position,
         },
       })
-      .catch(rethrowDuplicate('status'));
+      .catch(rethrowDuplicate('status', () => this.hiddenStatus(workspaceId, projectId, slug)));
   }
 
   async updateStatus(
@@ -135,38 +137,34 @@ export class DefinitionsService {
     // Archiving a status that tasks still hold would leave those tasks pointing
     // at something no picker offers, with no way to change it back.
     if (dto.isArchived === true) {
-      const inUse = await this.prisma.task.count({ where: { statusDefinitionId: statusId } });
-
-      if (inUse > 0) {
-        throw AppException.badRequest(
-          'BAD_REQUEST',
-          `${inUse} task(s) still use "${status.name}". Move them first.`,
-        );
-      }
+      await this.assertNoLiveTask({ statusDefinitionId: statusId }, status.name);
     }
 
-    return this.prisma.statusDefinition
-      .update({ where: { id: statusId }, data })
-      .catch(rethrowDuplicate('status'));
+    return this.prisma.statusDefinition.update({ where: { id: statusId }, data }).catch(
+      rethrowDuplicate('status', () =>
+        // Its own list, which is the workspace's for a status a project inherits.
+        this.hiddenStatus(workspaceId, status.projectId, slugify(dto.name ?? status.name)),
+      ),
+    );
   }
 
+  /**
+   * Deletes a status, or archives it when a deleted task still holds it.
+   *
+   * The foreign key would clear it on that task, which would then come back
+   * from a restore without the status it had. Archived, it is offered nowhere
+   * and the task keeps its name.
+   */
   async removeStatus(
     workspaceId: string,
     projectId: string,
     role: WorkspaceRole,
     statusId: string,
-  ): Promise<{ deleted: true }> {
+  ): Promise<RemoveDefinitionResult> {
     const status = await this.requireStatus(workspaceId, projectId, statusId);
     this.assertMayManage(role);
 
-    const inUse = await this.prisma.task.count({ where: { statusDefinitionId: statusId } });
-
-    if (inUse > 0) {
-      throw AppException.badRequest(
-        'BAD_REQUEST',
-        `${inUse} task(s) still use "${status.name}". Move them first.`,
-      );
-    }
+    await this.assertNoLiveTask({ statusDefinitionId: statusId }, status.name);
 
     if (status.isDefault) {
       throw AppException.badRequest(
@@ -175,8 +173,24 @@ export class DefinitionsService {
       );
     }
 
+    if (await this.isHeld({ statusDefinitionId: statusId })) {
+      await this.prisma.$transaction([
+        // As the delete would: a section must not go on giving it to the tasks
+        // that arrive there.
+        this.prisma.section.updateMany({
+          where: { defaultStatusId: statusId },
+          data: { defaultStatusId: null },
+        }),
+        this.prisma.statusDefinition.update({
+          where: { id: statusId },
+          data: { isArchived: true },
+        }),
+      ]);
+      return { deleted: false, archived: true };
+    }
+
     await this.prisma.statusDefinition.delete({ where: { id: statusId } });
-    return { deleted: true };
+    return { deleted: true, archived: false };
   }
 
   async reorderStatuses(
@@ -236,18 +250,20 @@ export class DefinitionsService {
       select: { position: true },
     });
 
+    const slug = slugify(dto.name);
+
     return this.prisma.priorityDefinition
       .create({
         data: {
           workspaceId,
           name: dto.name,
-          slug: slugify(dto.name),
+          slug,
           level: dto.level,
           colorToken: dto.colorToken ?? 'gray',
           position: (last?.position ?? 0) + 1,
         },
       })
-      .catch(rethrowDuplicate('priority'));
+      .catch(rethrowDuplicate('priority', () => this.hiddenPriority(workspaceId, slug)));
   }
 
   async updatePriority(
@@ -256,7 +272,7 @@ export class DefinitionsService {
     priorityId: string,
     dto: UpdatePriorityDto,
   ): Promise<PriorityDefinition> {
-    await this.requirePriority(workspaceId, priorityId);
+    const priority = await this.requirePriority(workspaceId, priorityId);
     this.assertMayManage(role);
 
     const data: Prisma.PriorityDefinitionUpdateInput = {};
@@ -274,28 +290,34 @@ export class DefinitionsService {
 
     return this.prisma.priorityDefinition
       .update({ where: { id: priorityId }, data })
-      .catch(rethrowDuplicate('priority'));
+      .catch(
+        rethrowDuplicate('priority', () =>
+          this.hiddenPriority(workspaceId, slugify(dto.name ?? priority.name)),
+        ),
+      );
   }
 
+  /** Deletes a priority, or archives it for a deleted task, as with a status. */
   async removePriority(
     workspaceId: string,
     role: WorkspaceRole,
     priorityId: string,
-  ): Promise<{ deleted: true }> {
+  ): Promise<RemoveDefinitionResult> {
     const priority = await this.requirePriority(workspaceId, priorityId);
     this.assertMayManage(role);
 
-    const inUse = await this.prisma.task.count({ where: { priorityDefinitionId: priorityId } });
+    await this.assertNoLiveTask({ priorityDefinitionId: priorityId }, priority.name);
 
-    if (inUse > 0) {
-      throw AppException.badRequest(
-        'BAD_REQUEST',
-        `${inUse} task(s) still use "${priority.name}". Move them first.`,
-      );
+    if (await this.isHeld({ priorityDefinitionId: priorityId })) {
+      await this.prisma.priorityDefinition.update({
+        where: { id: priorityId },
+        data: { isArchived: true },
+      });
+      return { deleted: false, archived: true };
     }
 
     await this.prisma.priorityDefinition.delete({ where: { id: priorityId } });
-    return { deleted: true };
+    return { deleted: true, archived: false };
   }
 
   async reorderPriorities(
@@ -371,10 +393,15 @@ export class DefinitionsService {
     }
   }
 
-  /** Copies the workspace set into a project, so an override starts complete. */
+  /**
+   * Copies the workspace set into a project, so an override starts complete.
+   *
+   * Without the archived ones: a copy starts out live, and would bring back a
+   * status somebody had removed.
+   */
   private async forkWorkspaceStatuses(workspaceId: string, projectId: string): Promise<void> {
     const workspaceStatuses = await this.prisma.statusDefinition.findMany({
-      where: { workspaceId, projectId: null },
+      where: { workspaceId, projectId: null, isArchived: false },
       orderBy: { position: 'asc' },
     });
 
@@ -392,6 +419,47 @@ export class DefinitionsService {
         isDefault: status.isDefault,
       })),
       skipDuplicates: true,
+    });
+  }
+
+  /**
+   * Refuses while a task somebody can see uses the definition.
+   *
+   * Deleted tasks are not counted. They are on no list to be moved from, so
+   * counting them asked for something nobody could do.
+   */
+  private async assertNoLiveTask(holding: Prisma.TaskWhereInput, name: string): Promise<void> {
+    const inUse = await this.prisma.task.count({ where: { ...holding, archivedAt: null } });
+
+    if (inUse > 0) {
+      throw AppException.badRequest(
+        'BAD_REQUEST',
+        `${inUse} task(s) still use "${name}". Move them first.`,
+      );
+    }
+  }
+
+  /** Whether any task holds the definition, deleted ones included. */
+  private async isHeld(holding: Prisma.TaskWhereInput): Promise<boolean> {
+    return (await this.prisma.task.findFirst({ where: holding, select: { id: true } })) !== null;
+  }
+
+  /** The archived status that has a name in a list, if that is what has it. */
+  private hiddenStatus(
+    workspaceId: string,
+    projectId: string | null,
+    slug: string,
+  ): Promise<HiddenDefinition | null> {
+    return this.prisma.statusDefinition.findFirst({
+      where: { workspaceId, projectId, slug, isArchived: true },
+      select: hiddenDefinition,
+    });
+  }
+
+  private hiddenPriority(workspaceId: string, slug: string): Promise<HiddenDefinition | null> {
+    return this.prisma.priorityDefinition.findFirst({
+      where: { workspaceId, slug, isArchived: true },
+      select: hiddenDefinition,
     });
   }
 
@@ -438,11 +506,39 @@ export class DefinitionsService {
   }
 }
 
-function rethrowDuplicate(kind: string) {
-  return (error: unknown): never => {
-    if ((error as { code?: string }).code === 'P2002') {
+/** An archived definition's name, and a deleted task that uses it when one does. */
+interface HiddenDefinition {
+  name: string;
+  tasks: { id: string }[];
+}
+
+const hiddenDefinition = {
+  name: true,
+  tasks: { where: { archivedAt: { not: null } }, select: { id: true }, take: 1 },
+} as const;
+
+/**
+ * Says a name is taken, and by what when that is on no list.
+ *
+ * "Already exists" sends somebody looking for a status they deleted, and which
+ * nothing on the screen shows them.
+ */
+function rethrowDuplicate(
+  kind: 'status' | 'priority',
+  findHidden: () => Promise<HiddenDefinition | null>,
+) {
+  return async (error: unknown): Promise<never> => {
+    if ((error as { code?: string }).code !== 'P2002') throw error;
+
+    const hidden = await findHidden();
+    if (!hidden) {
       throw AppException.conflict('RESOURCE_CONFLICT', `A ${kind} by that name already exists.`);
     }
-    throw error;
+
+    const why = hidden.tasks.length > 0 ? ' that deleted tasks still use' : '';
+    throw AppException.conflict(
+      'RESOURCE_CONFLICT',
+      `That name is taken by "${hidden.name}", a deleted or archived ${kind}${why}. Choose another name.`,
+    );
   };
 }

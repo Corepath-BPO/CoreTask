@@ -68,7 +68,9 @@ export class UpdateStatusDto {
   @MaxLength(40)
   icon?: string;
 
-  @ApiPropertyOptional({ description: 'Refused while tasks still hold this status.' })
+  @ApiPropertyOptional({
+    description: 'Refused while tasks still hold this status, deleted ones aside.',
+  })
   @IsOptional()
   @IsBoolean()
   isArchived?: boolean;
