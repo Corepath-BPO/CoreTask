@@ -140,7 +140,11 @@ export class ProjectWorkItemService {
     const taskFilters = compileFilters(conditions, customFields, definitions);
     const ticketFilters = compileTicketFilters(conditions, customFields);
 
-    const plan = compileOrder(query.sorts ?? [], query.groupBy ?? null, customFields);
+    const listed = await this.fieldMetadata.listedStates(workspaceId, projectId, [
+      query.groupBy,
+      ...(query.sorts ?? []).map((sort) => sort.field),
+    ]);
+    const plan = compileOrder(query.sorts ?? [], query.groupBy ?? null, customFields, listed);
     const after = decodeWorkItemCursor(query.cursor);
 
     /*

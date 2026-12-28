@@ -46,25 +46,37 @@ export function isNoPriority(priority: WorkItemStateRef): boolean {
 }
 
 /**
+ * The entry of a list that a held value is, or nothing when it is on no line.
+ *
+ * The same name under another id is the same entry. A project that starts its
+ * own statuses gets copies of the workspace's, and tasks from before keep the
+ * originals; a task older than definitions holds only the built-in value. Two
+ * entries called "Done" would be one too many, in a picker as in a grouping.
+ */
+export function listedState<Listed extends { id: string; name: string }>(
+  listed: readonly Listed[],
+  held: { id: string; name: string },
+): Listed | undefined {
+  const name = held.name.toLowerCase();
+
+  return (
+    listed.find((entry) => entry.id === held.id) ??
+    listed.find((entry) => entry.name.toLowerCase() === name)
+  );
+}
+
+/**
  * What a picker lists for a task, and which entry of it the task holds.
  *
  * A task can hold a value the list does not offer: one archived while the task
  * itself was deleted, or another project's on a task linked in. That one is
  * added at the end, so the picker never opens with nothing chosen.
- *
- * The same name under another id is the same choice. A project that starts its
- * own statuses gets copies of the workspace's, and tasks from before keep the
- * originals; a task older than definitions holds only the built-in value. Two
- * entries called "Done" would be one too many.
  */
 export function stateChoices(
   offered: WorkItemStateRef[],
   held: WorkItemStateRef,
 ): { options: WorkItemStateRef[]; value: string } {
-  const name = held.name.toLowerCase();
-  const same =
-    offered.find((option) => option.id === held.id) ??
-    offered.find((option) => option.name.toLowerCase() === name);
+  const same = listedState(offered, held);
 
   return same
     ? { options: offered, value: same.id }

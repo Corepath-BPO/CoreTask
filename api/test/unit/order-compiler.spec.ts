@@ -60,6 +60,49 @@ describe('order compiler', () => {
     expect(values(plan.keys[0]!.ticket)).toContain('OPEN');
   });
 
+  it('gives a built-in value the place of the listed one it is named for', () => {
+    const placed = (sql: Prisma.Sql, name: string) => values(sql)[values(sql).indexOf(name) + 1];
+    const plan = compileOrder(
+      [
+        { field: 'status', direction: 'ASC' },
+        { field: 'priority', direction: 'ASC' },
+      ],
+      null,
+      fields,
+      {
+        // This project put Done first, and calls nothing Blocked.
+        statuses: [
+          { name: 'Done', position: 0 },
+          { name: 'To Do', position: 1 },
+          { name: 'In Progress', position: 2 },
+          { name: 'With legal', position: 3 },
+        ],
+        priorities: [
+          { name: 'Low', position: 0 },
+          { name: 'High', position: 1 },
+          { name: 'Critical', position: 2 },
+        ],
+      },
+    );
+    const [status, priority] = plan.keys;
+
+    expect(placed(status!.task, 'DONE')).toBe(0);
+    expect(placed(status!.task, 'done')).toBe(0);
+    expect(placed(status!.task, 'with legal')).toBe(3);
+    expect(placed(status!.ticket, 'IN_PROGRESS')).toBe(2);
+
+    // One nothing is named for stays beside its neighbour in the enum.
+    const blocked = placed(status!.task, 'BLOCKED');
+    expect(blocked).toBeGreaterThan(2);
+    expect(blocked).toBeLessThan(3);
+    const urgent = placed(priority!.ticket, 'URGENT');
+    expect(urgent).toBeGreaterThan(placed(priority!.ticket, 'HIGH') as number);
+    expect(urgent).toBeLessThan(2);
+
+    // Names are the workspace's own words, so they are bound like any value.
+    expect(text(status!.task)).not.toContain('legal');
+  });
+
   it('orders people by name, joining the users table once per key', () => {
     const plan = compileOrder(
       [

@@ -98,8 +98,10 @@ Not yet done. In order:
    either half contradicts Asana about whether it is done.
 3. Switch reads to the definitions: filters, the badges that still draw the
    enums, and crucially the rollups, which must move from `CLOSED_TASK_STATUSES`
-   to `CLOSED_STATUS_CATEGORIES`. Grouping, and the badges on the List, the
-   Board and the task panel, read them already.
+   to `CLOSED_STATUS_CATEGORIES`. Grouping, report charts, and the badges on the
+   List, the Board and the task panel, read them already. Until every task has
+   an FK, those put one with only the enum under the definition of the same
+   name, so a status is one group, one bar and one place in the order.
 4. Run with both populated for long enough to trust it.
 5. **Only then** a separate migration dropping `Task.status`, `Task.priority`
    and the enums, with the parity spec updated in the same commit.

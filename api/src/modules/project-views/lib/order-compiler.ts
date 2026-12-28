@@ -2,6 +2,10 @@ import {
   CUSTOM_FIELD_KIND,
   CustomFieldType,
   SystemField,
+  TASK_PRIORITY_DISPLAY,
+  TASK_STATUS_DISPLAY,
+  TICKET_PRIORITY_DISPLAY,
+  TICKET_STATUS_DISPLAY,
   isSystemField,
   parseCustomFieldRef,
   type SortDirection,
@@ -30,6 +34,20 @@ export interface OrderPlan {
   ticketJoins: Prisma.Sql[];
 }
 
+/** A status or priority the project offers, by what decides its place. */
+export interface ListedState {
+  name: string;
+  position: number;
+}
+
+/** The project's lists. Empty where the ordering does not use them. */
+export interface ListedStates {
+  statuses: readonly ListedState[];
+  priorities: readonly ListedState[];
+}
+
+const NOTHING_LISTED: ListedStates = { statuses: [], priorities: [] };
+
 /**
  * Turns a view's sorts (and its group key) into the pieces of one SQL ordering.
  *
@@ -42,11 +60,15 @@ export interface OrderPlan {
  * Tasks and tickets are ordered in one query so a due-date sort interleaves
  * them by date; for a custom field, which tickets do not hold, every ticket's
  * key is `NULL` and lands after the valued tasks in both directions.
+ *
+ * `listed` puts the rows of one status or priority together however each holds
+ * it, because the List draws them under one heading. See `placesOf`.
  */
 export function compileOrder(
   sorts: readonly SortEntry[],
   groupBy: string | null,
   customFields: CustomFieldMap,
+  listed: ListedStates = NOTHING_LISTED,
 ): OrderPlan {
   // The group key leads, so a page never splits a group in two.
   const entries: SortEntry[] = groupBy
@@ -82,7 +104,7 @@ export function compileOrder(
       throw AppException.badRequest('BAD_REQUEST', `Cannot sort by "${entry.field}".`);
     }
 
-    plan.keys.push({ ...systemKey(entry.field, join), direction: entry.direction });
+    plan.keys.push({ ...systemKey(entry.field, join, listed), direction: entry.direction });
   });
 
   return plan;
@@ -92,9 +114,7 @@ type Joiner = (side: 'task' | 'ticket', name: string, fragment: Prisma.Sql) => v
 
 /*
  * The enum vocabularies, in the order the UI lists them, for a task with no
- * definition and for every ticket. A definition's `position` wins when there
- * is one; the two are on the same scale only loosely, which is acceptable
- * because a project mixes them only while its backfill is verified.
+ * definition and for every ticket.
  */
 const TASK_STATUS_ORDER = [
   'BACKLOG',
@@ -109,17 +129,67 @@ const TASK_PRIORITY_ORDER = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 const TICKET_STATUS_ORDER = ['OPEN', 'TRIAGED', 'IN_PROGRESS', 'WAITING', 'RESOLVED', 'CLOSED'];
 const TICKET_PRIORITY_ORDER = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
 
+/**
+ * Where each enum value goes among the listed definitions, which are placed by
+ * `position`.
+ *
+ * With the one of its name, when there is one: a task holding only the built-in
+ * "Done" is drawn under the project's "Done", and a rank of its own put it with
+ * "Blocked" instead, because the list has a "Waiting" the enum does not. A
+ * value nothing is named for goes just after the enum value before it, so a
+ * ticket's "Urgent" stays above its "High".
+ */
+function placesOf(
+  order: readonly string[],
+  display: Readonly<Record<string, { name: string }>>,
+  listed: readonly ListedState[],
+): [value: string, place: number][] {
+  if (listed.length === 0) return order.map((value, rank) => [value, rank]);
+
+  // Small enough that a run of unlisted values stops short of the next place.
+  const step = 1 / (order.length + 1);
+  let place = -1;
+
+  return order.map((value) => {
+    const name = display[value]?.name.toLowerCase();
+    place = listed.find((entry) => entry.name.toLowerCase() === name)?.position ?? place + step;
+    return [value, place];
+  });
+}
+
 /** `CASE col WHEN 'A' THEN 0 WHEN 'B' THEN 1 … END::double precision`. */
-function enumRank(column: Prisma.Sql, order: readonly string[]): Prisma.Sql {
-  const arms = order.map((value, rank) => Prisma.sql`WHEN ${value} THEN ${rank}::double precision`);
+function rankBy(column: Prisma.Sql, places: readonly (readonly [string, number])[]): Prisma.Sql {
+  const arms = places.map(
+    ([value, place]) => Prisma.sql`WHEN ${value} THEN ${place}::double precision`,
+  );
   return Prisma.sql`(CASE ${column}::text ${Prisma.join(arms, ' ')} END)`;
+}
+
+/**
+ * A task's place by its definition: the listed one of that name, which is how a
+ * status from the workspace's list joins the copy a project made of it, or the
+ * definition's own `position` when none is.
+ */
+function definitionRank(definition: Prisma.Sql, listed: readonly ListedState[]): Prisma.Sql {
+  const own = Prisma.sql`${definition}.position::double precision`;
+  if (listed.length === 0) return own;
+
+  const byName = rankBy(
+    Prisma.sql`lower(${definition}.name)`,
+    listed.map((entry) => [entry.name.toLowerCase(), entry.position]),
+  );
+  return Prisma.sql`${byName}, ${own}`;
 }
 
 const NULL_TEXT = Prisma.sql`NULL::text`;
 const NULL_NUMBER = Prisma.sql`NULL::double precision`;
 const NULL_DATE = Prisma.sql`NULL::timestamp`;
 
-function systemKey(field: SystemField, join: Joiner): Omit<OrderKey, 'direction'> {
+function systemKey(
+  field: SystemField,
+  join: Joiner,
+  listed: ListedStates,
+): Omit<OrderKey, 'direction'> {
   switch (field) {
     case SystemField.TITLE:
       return { task: Prisma.sql`lower(t.title)`, ticket: Prisma.sql`lower(k.title)` };
@@ -131,8 +201,14 @@ function systemKey(field: SystemField, join: Joiner): Omit<OrderKey, 'direction'
         Prisma.sql`LEFT JOIN status_definitions sd ON sd.id = t."statusDefinitionId"`,
       );
       return {
-        task: Prisma.sql`COALESCE(sd.position::double precision, ${enumRank(Prisma.sql`t.status`, TASK_STATUS_ORDER)})`,
-        ticket: enumRank(Prisma.sql`k.status`, TICKET_STATUS_ORDER),
+        task: Prisma.sql`COALESCE(${definitionRank(Prisma.sql`sd`, listed.statuses)}, ${rankBy(
+          Prisma.sql`t.status`,
+          placesOf(TASK_STATUS_ORDER, TASK_STATUS_DISPLAY, listed.statuses),
+        )})`,
+        ticket: rankBy(
+          Prisma.sql`k.status`,
+          placesOf(TICKET_STATUS_ORDER, TICKET_STATUS_DISPLAY, listed.statuses),
+        ),
       };
 
     case SystemField.PRIORITY:
@@ -142,8 +218,14 @@ function systemKey(field: SystemField, join: Joiner): Omit<OrderKey, 'direction'
         Prisma.sql`LEFT JOIN priority_definitions pd ON pd.id = t."priorityDefinitionId"`,
       );
       return {
-        task: Prisma.sql`COALESCE(pd.position::double precision, ${enumRank(Prisma.sql`t.priority`, TASK_PRIORITY_ORDER)})`,
-        ticket: enumRank(Prisma.sql`k.priority`, TICKET_PRIORITY_ORDER),
+        task: Prisma.sql`COALESCE(${definitionRank(Prisma.sql`pd`, listed.priorities)}, ${rankBy(
+          Prisma.sql`t.priority`,
+          placesOf(TASK_PRIORITY_ORDER, TASK_PRIORITY_DISPLAY, listed.priorities),
+        )})`,
+        ticket: rankBy(
+          Prisma.sql`k.priority`,
+          placesOf(TICKET_PRIORITY_ORDER, TICKET_PRIORITY_DISPLAY, listed.priorities),
+        ),
       };
 
     case SystemField.SECTION:

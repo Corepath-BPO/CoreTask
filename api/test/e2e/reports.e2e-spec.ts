@@ -135,6 +135,169 @@ describe('Reports (e2e)', () => {
       .expect(422);
   });
 
+  /*
+   * A task with no definition of its own holds only the built-in value, and a
+   * project with its own statuses holds copies of the workspace's. All of them
+   * read "Done", so a chart draws one bar.
+   */
+  describe('a status or priority held more than one way', () => {
+    interface Definition {
+      id: string;
+      name: string;
+      colorToken: string;
+    }
+
+    const definitions = async (scope: Awaited<ReturnType<typeof setup>>, path: string) => {
+      const response = await request(server())
+        .get(url(`/workspaces/${scope.workspaceId}${path}`))
+        .set(scope.owner.auth)
+        .expect(200);
+      const rows = response.body.data as Definition[];
+      return (name: string) => rows.find((row) => row.name === name) as Definition;
+    };
+
+    const tasksIn = (
+      scope: Awaited<ReturnType<typeof setup>>,
+      projectId: string,
+      ...rows: Record<string, unknown>[]
+    ) =>
+      context.prisma.task.createMany({
+        data: rows.map((row, index) => ({
+          workspaceId: scope.workspaceId,
+          projectId,
+          title: `Task ${index}`,
+          createdById: scope.owner.userId,
+          ...row,
+        })),
+      });
+
+    const bars = async (
+      scope: Awaited<ReturnType<typeof setup>>,
+      groupBy: 'STATUS' | 'PRIORITY',
+      ...projectIds: string[]
+    ) => {
+      const response = await request(server())
+        .get(url(`/workspaces/${scope.workspaceId}/reports/tasks`))
+        .query({ groupBy, ...(projectIds.length > 0 ? { projectIds: projectIds.join(',') } : {}) })
+        .set(scope.owner.auth)
+        .expect(200);
+      return response.body.data.groups as {
+        key: string;
+        label: string;
+        count: number;
+        color: string | null;
+      }[];
+    };
+    const drawn = (groups: { label: string; count: number }[]) =>
+      groups.map((group) => [group.label, group.count]);
+
+    it('draws one status bar for the built-in value and the workspace’s own', async () => {
+      const scope = await setup();
+      const status = await definitions(scope, `/projects/${scope.leasing}/statuses`);
+      await tasksIn(
+        scope,
+        scope.leasing,
+        { status: 'DONE' },
+        { status: 'DONE', statusDefinitionId: status('Done').id },
+        { status: 'BLOCKED', statusDefinitionId: status('Waiting').id },
+      );
+
+      const groups = await bars(scope, 'STATUS');
+
+      // In the list's order, the four tasks with no definition among them.
+      expect(drawn(groups)).toEqual([
+        ['To Do', 4],
+        ['Waiting', 1],
+        ['Done', 2],
+      ]);
+      expect(groups[2]).toMatchObject({ key: status('Done').id, color: status('Done').colorToken });
+      expect(groups[0]).toMatchObject({ key: status('To Do').id });
+    });
+
+    it('draws one priority bar for the built-in value and the workspace’s own', async () => {
+      const scope = await setup();
+      const priority = await definitions(scope, '/priorities');
+      await tasksIn(
+        scope,
+        scope.leasing,
+        { priority: 'HIGH' },
+        { priority: 'HIGH', priorityDefinitionId: priority('High').id },
+        { priority: 'LOW', priorityDefinitionId: priority('Low').id },
+      );
+
+      // Highest first.
+      expect(drawn(await bars(scope, 'PRIORITY'))).toEqual([
+        ['High', 2],
+        ['Low', 1],
+        ['None', 4],
+      ]);
+    });
+
+    it('draws one bar across projects that keep their own copy of the list', async () => {
+      const scope = await setup();
+      const workspace = await definitions(scope, `/projects/${scope.leasing}/statuses`);
+      await request(server())
+        .post(url(`/workspaces/${scope.workspaceId}/projects/${scope.board}/statuses`))
+        .set(scope.owner.auth)
+        .send({ name: 'With legal', category: 'BLOCKED' })
+        .expect(201);
+      const own = await definitions(scope, `/projects/${scope.board}/statuses`);
+      expect(own('Done').id).not.toBe(workspace('Done').id);
+
+      await tasksIn(scope, scope.leasing, {
+        status: 'DONE',
+        statusDefinitionId: workspace('Done').id,
+      });
+      await tasksIn(
+        scope,
+        scope.board,
+        { status: 'DONE', statusDefinitionId: own('Done').id },
+        { status: 'DONE' },
+        { status: 'BLOCKED', statusDefinitionId: own('With legal').id },
+      );
+
+      expect(drawn(await bars(scope, 'STATUS'))).toEqual([
+        ['To Do', 4],
+        ['Done', 3],
+        ['With legal', 1],
+      ]);
+      expect(drawn(await bars(scope, 'STATUS', scope.board))).toEqual([
+        ['To Do', 1],
+        ['Done', 2],
+        ['With legal', 1],
+      ]);
+    });
+
+    it('keeps a renamed or a hidden one under its own name', async () => {
+      const scope = await setup();
+      const priority = await definitions(scope, '/priorities');
+      await tasksIn(
+        scope,
+        scope.leasing,
+        { priority: 'HIGH' },
+        { priority: 'HIGH', priorityDefinitionId: priority('High').id },
+        { priority: 'LOW', priorityDefinitionId: priority('Low').id },
+      );
+      await request(server())
+        .patch(url(`/workspaces/${scope.workspaceId}/priorities/${priority('High').id}`))
+        .set(scope.owner.auth)
+        .send({ name: 'Drop everything' })
+        .expect(200);
+      await context.prisma.priorityDefinition.update({
+        where: { id: priority('Low').id },
+        data: { isArchived: true },
+      });
+
+      // The task with only the built-in value still reads "High" everywhere else.
+      expect(drawn(await bars(scope, 'PRIORITY'))).toEqual([
+        ['Drop everything', 1],
+        ['Low', 1],
+        ['None', 4],
+        ['High', 1],
+      ]);
+    });
+  });
+
   it('keeps dashboards for the workspace, changed only by their owner or a manager', async () => {
     const scope = await setup();
     const dashboards = url(`/workspaces/${scope.workspaceId}/report-dashboards`);

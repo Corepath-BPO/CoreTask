@@ -1,5 +1,4 @@
-import type { ColorToken } from '@coretask/contracts';
-import type { CustomFieldType } from '@coretask/contracts';
+import { SystemField, type ColorToken, type CustomFieldType } from '@coretask/contracts';
 import type { ProjectFieldMetadata } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
 
@@ -9,6 +8,7 @@ import { DefinitionsService } from '../definitions/definitions.service';
 import { assignableIds } from '../project-access/assignable';
 
 import { namesDefinition, type DefinitionLists } from './lib/definition-filter';
+import type { ListedStates } from './lib/order-compiler';
 import type { CustomFieldMap, FilterCondition } from './lib/query-compiler';
 
 /**
@@ -123,6 +123,27 @@ export class FieldMetadataService {
         orderBy: { position: 'asc' },
         select: { id: true, slug: true, level: true, isArchived: true },
       }),
+    ]);
+
+    return { statuses, priorities };
+  }
+
+  /**
+   * The statuses and priorities this project offers, for ordering by them.
+   *
+   * `orderedBy` is what the view groups and sorts by, so a read that uses
+   * neither asks for neither.
+   */
+  async listedStates(
+    workspaceId: string,
+    projectId: string,
+    orderedBy: readonly (string | null | undefined)[],
+  ): Promise<ListedStates> {
+    const [statuses, priorities] = await Promise.all([
+      orderedBy.includes(SystemField.STATUS)
+        ? this.definitions.listStatuses(workspaceId, projectId)
+        : [],
+      orderedBy.includes(SystemField.PRIORITY) ? this.definitions.listPriorities(workspaceId) : [],
     ]);
 
     return { statuses, priorities };
