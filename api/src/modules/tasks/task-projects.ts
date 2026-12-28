@@ -145,7 +145,8 @@ export async function linkedProjectIds(db: Db, taskId: string): Promise<string[]
 /**
  * Every task in each project — at home there or linked in — and how many are
  * done. A project's progress counts the tasks on its board, wherever else they
- * also are.
+ * also are. Deleted tasks are archived rows and on no board, so all five
+ * queries leave them out: one that did not would throw the subtraction off.
  */
 export async function projectTaskCounts(
   db: Db,
@@ -158,22 +159,22 @@ export async function projectTaskCounts(
   const [homeAll, homeDone, linkAll, linkDone, ownHome] = await Promise.all([
     db.task.groupBy({
       by: ['projectId'],
-      where: { projectId: { in: ids } },
+      where: { projectId: { in: ids }, archivedAt: null },
       _count: { _all: true },
     }),
     db.task.groupBy({
       by: ['projectId'],
-      where: { projectId: { in: ids }, status: TaskStatus.DONE },
+      where: { projectId: { in: ids }, archivedAt: null, status: TaskStatus.DONE },
       _count: { _all: true },
     }),
     db.taskProject.groupBy({
       by: ['projectId'],
-      where: { projectId: { in: ids } },
+      where: { projectId: { in: ids }, task: { archivedAt: null } },
       _count: { _all: true },
     }),
     db.taskProject.groupBy({
       by: ['projectId'],
-      where: { projectId: { in: ids }, task: { status: TaskStatus.DONE } },
+      where: { projectId: { in: ids }, task: { archivedAt: null, status: TaskStatus.DONE } },
       _count: { _all: true },
     }),
     // A subtask's link to its own home project is its row there, and the
@@ -185,6 +186,7 @@ export async function projectTaskCounts(
         FROM task_projects tp
         JOIN tasks t ON t.id = tp."taskId" AND t."projectId" = tp."projectId"
        WHERE tp."projectId" IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+         AND t."archivedAt" IS NULL
        GROUP BY tp."projectId"`,
   ]);
 

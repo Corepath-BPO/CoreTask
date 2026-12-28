@@ -22,7 +22,8 @@ import { taskTagsInclude, toTagRefs } from './tag.mapper';
 
 const tagInclude = {
   createdBy: { select: { id: true, name: true } },
-  _count: { select: { tasks: true } },
+  // A deleted task keeps its tags for a restore, but does not count.
+  _count: { select: { tasks: { where: { task: { archivedAt: null } } } } },
 } satisfies Prisma.TagInclude;
 
 type TagRow = Prisma.TagGetPayload<{ include: typeof tagInclude }>;

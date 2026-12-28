@@ -357,6 +357,117 @@ describe('Multi-homing (e2e)', () => {
     expect(link.sectionId).toBe(scope.other.sections[0]);
   });
 
+  it('leaves deleted tasks out of every count, home and linked alike', async () => {
+    const scope = await setup();
+    const workspace = (path: string) => url(`/workspaces/${scope.workspaceId}${path}`);
+    const add = async (body: Record<string, unknown>) =>
+      (
+        await request(server())
+          .post(scope.items(scope.home.id))
+          .set(scope.owner.auth)
+          .send({ type: 'TASK', ...body })
+          .expect(201)
+      ).body.data.id as string;
+    const finish = (taskId: string) =>
+      request(server())
+        .patch(workspace(`/tasks/${taskId}`))
+        .set(scope.owner.auth)
+        .send({ status: 'DONE' })
+        .expect(200);
+    const link = (taskId: string) =>
+      request(server())
+        .post(workspace(`/tasks/${taskId}/projects`))
+        .set(scope.owner.auth)
+        .send({ projectId: scope.other.id, sectionId: scope.other.sections[1] })
+        .expect(201);
+    // As the app deletes: the row stays, archived.
+    const remove = (taskId: string) =>
+      request(server())
+        .delete(workspace(`/tasks/${taskId}`))
+        .set(scope.owner.auth)
+        .expect(200);
+
+    /** The Overview's progress, and how many rows the List shows beside it. */
+    const progress = async (projectId: string) => {
+      const project = await request(server())
+        .get(workspace(`/projects/${projectId}`))
+        .set(scope.owner.auth)
+        .expect(200);
+      const list = await request(server())
+        .get(scope.items(projectId))
+        .set(scope.owner.auth)
+        .expect(200);
+      return {
+        total: project.body.data.taskCount as number,
+        done: project.body.data.completedTaskCount as number,
+        listed: (list.body.data.items as unknown[]).length,
+      };
+    };
+    const inSection = async (project: { id: string; sections: string[] }, index: number) => {
+      const sections = await request(server())
+        .get(workspace(`/projects/${project.id}/sections`))
+        .set(scope.owner.auth)
+        .expect(200);
+      return (sections.body.data as { id: string; taskCount: number }[]).find(
+        (section) => section.id === project.sections[index],
+      )?.taskCount;
+    };
+
+    // "Approve the budget", open, and "Sign the minutes", done, are in both
+    // projects; "Book the room" is in its home only.
+    const minutes = await add({ title: 'Sign the minutes', sectionId: scope.home.sections[1] });
+    const room = await add({ title: 'Book the room', sectionId: scope.home.sections[1] });
+    await finish(minutes);
+    await link(scope.taskId);
+    await link(minutes);
+    // A finished subtask its own home lists as a row, as an import leaves it:
+    // the one task both a home row and a link of the same project.
+    const listed = await add({ title: 'Check figures', parentId: scope.taskId });
+    await finish(listed);
+    await context.prisma.taskProject.create({
+      data: {
+        taskId: listed,
+        projectId: scope.home.id,
+        sectionId: scope.home.sections[1]!,
+        position: 1,
+      },
+    });
+    expect(await progress(scope.home.id)).toEqual({ total: 4, done: 2, listed: 4 });
+    expect(await progress(scope.other.id)).toEqual({ total: 2, done: 1, listed: 2 });
+
+    // The subtask goes from the home's count once, not twice and not never.
+    await remove(listed);
+    expect(await progress(scope.home.id)).toEqual({ total: 3, done: 1, listed: 3 });
+    expect(await progress(scope.other.id)).toEqual({ total: 2, done: 1, listed: 2 });
+    expect(await inSection(scope.home, 0)).toBe(1);
+    expect(await inSection(scope.home, 1)).toBe(2);
+
+    // A done task, from the finished half as well as the whole, in both.
+    await remove(minutes);
+    expect(await progress(scope.home.id)).toEqual({ total: 2, done: 0, listed: 2 });
+    expect(await progress(scope.other.id)).toEqual({ total: 1, done: 0, listed: 1 });
+    expect(await inSection(scope.home, 1)).toBe(1);
+    expect(await inSection(scope.other, 1)).toBe(1);
+
+    // A task at home only, then one that is linked.
+    await remove(room);
+    expect(await progress(scope.home.id)).toEqual({ total: 1, done: 0, listed: 1 });
+    expect(await inSection(scope.home, 1)).toBe(0);
+    await remove(scope.taskId);
+    expect(await progress(scope.home.id)).toEqual({ total: 0, done: 0, listed: 0 });
+    expect(await progress(scope.other.id)).toEqual({ total: 0, done: 0, listed: 0 });
+    expect(await inSection(scope.home, 0)).toBe(0);
+    expect(await inSection(scope.other, 1)).toBe(0);
+
+    // Undo counts it again, in both.
+    await request(server())
+      .post(workspace(`/tasks/${minutes}/restore`))
+      .set(scope.owner.auth)
+      .expect(200);
+    expect(await progress(scope.home.id)).toEqual({ total: 1, done: 1, listed: 1 });
+    expect(await progress(scope.other.id)).toEqual({ total: 1, done: 1, listed: 1 });
+  });
+
   it('lets a linked project’s rules answer, acting on its own board', async () => {
     const scope = await setup();
     await request(server())
