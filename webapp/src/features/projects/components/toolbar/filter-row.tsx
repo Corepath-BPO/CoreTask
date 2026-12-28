@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+import { startCondition } from '../../lib/filter-conditions';
 import { filterableFields, type QueryableField } from '../../lib/view-fields';
 import { FieldTypeIcon } from '../field-picker/field-type-icon';
 
@@ -56,11 +57,6 @@ export function FilterRow({
   const field = fields.find((entry) => entry.ref === condition.field);
   const operators = field ? OPERATORS_BY_KIND[field.kind] : [];
 
-  const chooseField = (next: QueryableField) => {
-    const operator = OPERATORS_BY_KIND[next.kind][0] as FilterOperator;
-    onChange({ field: next.ref, operator });
-  };
-
   const chooseOperator = (operator: FilterOperator) => {
     // A value survives between two operators of the same shape; it does not
     // survive a change of shape (one to many, or to none).
@@ -77,7 +73,11 @@ export function FilterRow({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter">
-      <FieldPicker fields={fields} current={field} onChoose={chooseField} />
+      <FieldPicker
+        fields={fields}
+        current={field}
+        onChoose={(next) => onChange(startCondition(next))}
+      />
 
       <Select
         value={condition.operator}

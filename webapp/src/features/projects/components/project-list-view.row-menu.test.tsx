@@ -1,6 +1,6 @@
 import { SystemField, WorkItemType, WorkspaceRole } from '@coretask/contracts';
 import type { ProjectFieldMetadata, ProjectWorkItem } from '@coretask/types';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TaskRowMenuProvider } from '@/features/tasks/components/task-row-menu';
@@ -106,6 +106,7 @@ const rowOf = (title: string) =>
 
 function renderList() {
   const onOpenTask = vi.fn();
+  const onSettingsChange = vi.fn();
   renderWithProviders(
     <TaskRowMenuProvider workspaceId="ws-1" role={WorkspaceRole.MANAGER} onOpenTask={onOpenTask}>
       <ProjectListView
@@ -115,11 +116,12 @@ function renderList() {
         canArchive
         columns={[{ field: SystemField.TITLE, width: 320 }, { field: SystemField.ASSIGNEE }]}
         onColumnsChange={vi.fn()}
+        onSettingsChange={onSettingsChange}
         onOpenTask={onOpenTask}
       />
     </TaskRowMenuProvider>,
   );
-  return { onOpenTask };
+  return { onOpenTask, onSettingsChange };
 }
 
 describe('ProjectListView row menu', { timeout: 15_000 }, () => {
@@ -147,5 +149,27 @@ describe('ProjectListView row menu', { timeout: 15_000 }, () => {
     expect(
       screen.getByRole('button', { name: 'Hide subtasks of "Fix the gate"' }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('ProjectListView column menu', { timeout: 15_000 }, () => {
+  it('opens the filters with a row for the column, and filters by nothing yet', async () => {
+    const user = setupUser();
+    const { onSettingsChange } = renderList();
+    const filterByAssignee = async () => {
+      await user.click(screen.getByRole('button', { name: 'Show options for Assignee column' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Filter' }));
+    };
+
+    await filterByAssignee();
+    const row = await screen.findByRole('group', { name: 'Filter' });
+    expect(within(row).getByRole('button', { name: 'Field' })).toHaveTextContent('Assignee');
+    // A person not chosen yet is not a filter: the API refuses one.
+    expect(onSettingsChange).not.toHaveBeenCalled();
+
+    // Left unfinished it goes with the menu, and the column offers it again.
+    await user.keyboard('{Escape}');
+    await filterByAssignee();
+    expect(await screen.findAllByRole('group', { name: 'Filter' })).toHaveLength(1);
   });
 });

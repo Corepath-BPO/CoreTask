@@ -1,6 +1,8 @@
 import { FilterOperator, RelativeDate, SystemField } from '@coretask/contracts';
 import type { ViewFilterCondition, ViewSettings } from '@coretask/types';
 
+import { sameCondition } from './filter-conditions';
+
 /**
  * Asana's one-click filters at the top of the Filter popover.
  *
@@ -66,14 +68,6 @@ function conditionsFor(quick: QuickFilter, meId: string): ViewFilterCondition[] 
         },
       ];
   }
-}
-
-function sameCondition(a: ViewFilterCondition, b: ViewFilterCondition): boolean {
-  return (
-    a.field === b.field &&
-    a.operator === b.operator &&
-    JSON.stringify(a.value ?? null) === JSON.stringify(b.value ?? null)
-  );
 }
 
 export function isQuickFilterActive(settings: Settings, quick: QuickFilter, meId: string): boolean {

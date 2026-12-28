@@ -34,6 +34,7 @@ import { FieldCatalogDto, FieldCatalogQueryDto } from './dto/field-catalog.dto';
 import { FieldCatalogService, type FieldCatalog } from './field-catalog.service';
 import { ProjectFieldMetadataDto } from './dto/field-metadata.dto';
 import { FieldMetadataService } from './field-metadata.service';
+import type { FilterCondition } from './lib/query-compiler';
 
 /**
  * Paging and search arrive as query parameters; filters and sorts do not.
@@ -139,18 +140,20 @@ export class ProjectTasksController {
     @Query() query: ProjectTaskQueryDto,
     @Body() body: { filters?: unknown[]; sorts?: unknown[] } = {},
   ): Promise<PaginatedResult<Task>> {
-    const filters = parseAll(body.filters, filterConditionSchema, 'filter');
+    const filters = parseAll<FilterCondition>(body.filters, filterConditionSchema, 'filter');
     const sorts = parseAll(body.sorts, sortEntrySchema, 'sort');
 
     // Loaded once and handed to the compiler, so a filter naming twenty custom
     // fields still costs one query rather than twenty.
     const customFields = await this.metadata.customFieldMap(workspaceId, projectId);
+    const definitions = await this.metadata.definitionLists(workspaceId, filters);
 
     return this.tasks.listForView(
       workspaceId,
       projectId,
       { ...query, filters, sorts } as never,
       customFields,
+      definitions,
     );
   }
 

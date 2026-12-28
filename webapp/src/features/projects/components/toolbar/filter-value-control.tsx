@@ -7,7 +7,7 @@ import {
   type FilterOperator,
 } from '@coretask/contracts';
 import type { ProjectFieldMetadata } from '@coretask/types';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Input } from '@/components/ui/input';
 import {
@@ -204,13 +204,27 @@ function DebouncedInput({
     setDraft(value);
   }
 
+  // `onCommit` is a fresh closure each render, and an old one would put back the
+  // rows as they were when the typing began.
+  const latest = useRef({ draft, value, onCommit });
+  useEffect(() => {
+    latest.current = { draft, value, onCommit };
+  });
+
   useEffect(() => {
     if (draft === value) return;
-    const handle = setTimeout(() => onCommit(draft), DEBOUNCE_MS);
+    const handle = setTimeout(() => latest.current.onCommit(draft), DEBOUNCE_MS);
     return () => clearTimeout(handle);
-    // `onCommit` is a fresh closure each render; the draft is what matters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft]);
+  }, [draft, value]);
+
+  // Closing the menu does not wait for the pause: what was typed still counts.
+  useEffect(
+    () => () => {
+      const { draft: typed, value: held, onCommit: commit } = latest.current;
+      if (typed !== held) commit(typed);
+    },
+    [],
+  );
 
   return (
     <Input

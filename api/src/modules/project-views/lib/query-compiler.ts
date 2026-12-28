@@ -6,6 +6,7 @@ import {
   SystemField,
   isRelativeDate,
   isSystemField,
+  operatorTakesValue,
   parseCustomFieldRef,
   resolveRelativeDate,
   type FieldKind,
@@ -14,6 +15,13 @@ import {
 import type { Prisma } from '@prisma/client';
 
 import { AppException } from '../../../common/exceptions/app.exception';
+
+import {
+  compileDefined,
+  isDefinedField,
+  namesDefinition,
+  type DefinitionLists,
+} from './definition-filter';
 
 export interface FilterCondition {
   field: string;
@@ -42,13 +50,15 @@ export type CustomFieldMap = Map<string, { id: string; type: CustomFieldType }>;
 export function compileFilters(
   conditions: readonly FilterCondition[],
   customFields: CustomFieldMap,
+  definitions: DefinitionLists,
 ): Prisma.TaskWhereInput[] {
-  return conditions.map((condition) => compileCondition(condition, customFields));
+  return conditions.map((condition) => compileCondition(condition, customFields, definitions));
 }
 
 function compileCondition(
   condition: FilterCondition,
   customFields: CustomFieldMap,
+  definitions: DefinitionLists,
 ): Prisma.TaskWhereInput {
   const customFieldId = parseCustomFieldRef(condition.field);
 
@@ -69,11 +79,22 @@ function compileCondition(
     throw AppException.badRequest('BAD_REQUEST', `Cannot filter by "${condition.field}".`);
   }
 
-  return compileSystemField(condition.field, condition);
+  return compileSystemField(condition.field, condition, definitions);
 }
 
-function compileSystemField(field: SystemField, condition: FilterCondition): Prisma.TaskWhereInput {
+function compileSystemField(
+  field: SystemField,
+  condition: FilterCondition,
+  definitions: DefinitionLists,
+): Prisma.TaskWhereInput {
   if (field === SystemField.TAGS) return compileTags(condition);
+  // The enum's own names are what the column holds, and go straight to it.
+  if (
+    isDefinedField(field) &&
+    (namesDefinition(condition) || !operatorTakesValue(condition.operator))
+  ) {
+    return compileDefined(field, condition, definitions);
+  }
   const kind = SYSTEM_FIELD_KIND[field];
   const clause = buildClause(kind, condition);
 

@@ -206,6 +206,14 @@ on this project. Operators come from `OPERATORS_BY_KIND` in
 `@startOfWeek`, `@endOfWeek`, `@startOfNextWeek`, `@endOfNextWeek` — resolved
 at query time, Monday-start, UTC midnight.
 
+A `status` or `priority` value is either the enum's name (`DONE`, `HIGH`) or the
+id of a status or priority definition, which is what the Filter menu offers. A
+definition matches the tasks that point at it and those that have only the enum
+it stands for; a rule's conditions go by the same mapping. Waiting and Blocked
+share the enum `BLOCKED`: a task with only the enum is Blocked, and a task is
+Waiting only when its definition says so. An id the workspace does not have
+matches no task; a word that is neither is `400`.
+
 **Tickets** answer a filter where they can and are excluded where they cannot:
 
 | Filter on                                                               | Tickets                                                   |

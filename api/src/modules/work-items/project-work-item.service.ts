@@ -136,7 +136,8 @@ export class ProjectWorkItemService {
     const customFields = wantsFields
       ? await this.fieldMetadata.customFieldMap(workspaceId, projectId)
       : new Map();
-    const taskFilters = compileFilters(conditions, customFields);
+    const definitions = await this.fieldMetadata.definitionLists(workspaceId, conditions);
+    const taskFilters = compileFilters(conditions, customFields, definitions);
     const ticketFilters = compileTicketFilters(conditions, customFields);
 
     const plan = compileOrder(query.sorts ?? [], query.groupBy ?? null, customFields);

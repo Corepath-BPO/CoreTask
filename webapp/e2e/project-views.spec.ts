@@ -130,6 +130,58 @@ test.describe('project views', () => {
     await saved;
   });
 
+  test('a status chosen in a new filter row finds the tasks that have it', async ({ page }) => {
+    await openProject(page);
+    await page.getByRole('tab', { name: /^list$/i }).click();
+    const done = page.getByRole('button', { name: /^Open "Add refresh-token rotation/ });
+    const inProgress = page.getByRole('button', { name: /^Open "Wire the dashboard summary/ });
+    await expect(inProgress).toBeVisible();
+
+    await page.getByRole('button', { name: /^filter$/i }).click();
+    await page.getByRole('button', { name: 'Add filter' }).click();
+    const row = page.getByRole('group', { name: 'Filter', exact: true });
+    await row.getByRole('button', { name: 'Field' }).click();
+    await page.getByRole('option', { name: 'Status' }).click();
+    // Not a filter until it says which status.
+    await expect(inProgress).toBeVisible();
+
+    let saved = persisted(page);
+    await row.getByRole('button', { name: 'Choose…' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Done' }).click();
+    await expect(inProgress).toBeHidden();
+    expect((await saved).status()).toBe(200);
+
+    await page.reload();
+    await expect(done).toBeVisible();
+    await expect(inProgress).toBeHidden();
+
+    await page.getByRole('button', { name: /filter, 1 active/i }).click();
+    saved = persisted(page);
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await expect(inProgress).toBeVisible();
+    await saved;
+  });
+
+  /*
+   * Only a real browser shows this one: the column's menu fades out holding the
+   * focus, and the Filter menu closed itself for having lost it.
+   */
+  test('a column’s Filter opens the filters with a row for it', async ({ page }) => {
+    await openProject(page);
+    await page.getByRole('tab', { name: /^list$/i }).click();
+
+    await page.getByRole('columnheader', { name: 'Priority' }).hover();
+    await page.getByRole('button', { name: 'Show options for Priority column' }).click();
+    await page.getByRole('menuitem', { name: 'Filter' }).click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+
+    const row = page.getByRole('group', { name: 'Filter', exact: true });
+    await expect(row.getByRole('button', { name: 'Field' })).toHaveText('Priority');
+    // Opened, and still open once every closing animation has run.
+    await page.waitForTimeout(500);
+    await expect(row).toBeVisible();
+  });
+
   test('sorting by a field takes the drag handles away', async ({ page }) => {
     await openProject(page);
     await page.getByRole('tab', { name: /^list$/i }).click();
