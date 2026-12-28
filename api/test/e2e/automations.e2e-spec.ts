@@ -999,6 +999,38 @@ describe('Automations (e2e)', () => {
 
       const task = await context.prisma.task.findUnique({ where: { id: scope.taskId } });
       expect(task?.priorityDefinitionId).toBe(definition.id);
+      // My Tasks and the dashboard read this column. A rule that left it
+      // alone reported success on a task still showing its old priority.
+      expect(task?.priority).toBe('LOW');
+    });
+
+    it('leaves no priority behind that disagrees when the rule holds an enum name', async () => {
+      const scope = await setupScope();
+      const define = (name: string, level: number) =>
+        context.prisma.priorityDefinition.create({
+          data: {
+            workspaceId: scope.workspaceId,
+            name,
+            slug: name.toLowerCase(),
+            level,
+            position: level,
+          },
+        });
+      const minor = await define('Minor', 1);
+      const urgent = await define('Urgent', 5);
+      await context.prisma.task.update({
+        where: { id: scope.taskId },
+        data: { priority: 'LOW', priorityDefinitionId: minor.id },
+      });
+
+      await publishGraph(scope, [
+        { nodeType: 'TRIGGER', subtype: 'TASK_MOVED_TO_SECTION' },
+        { nodeType: 'ACTION', subtype: 'UPDATE_PRIORITY', configuration: { priority: 'CRITICAL' } },
+      ]);
+      await runner.handle(moveEvent(scope));
+
+      const task = await context.prisma.task.findUnique({ where: { id: scope.taskId } });
+      expect(task).toMatchObject({ priority: 'CRITICAL', priorityDefinitionId: urgent.id });
     });
 
     it('sets a custom field the builder chose', async () => {

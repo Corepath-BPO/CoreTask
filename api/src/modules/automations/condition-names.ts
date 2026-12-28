@@ -1,7 +1,7 @@
-import { TASK_PRIORITIES } from '@coretask/contracts';
-import type { PriorityDefinition, StatusDefinition, Task, TaskPriority } from '@prisma/client';
+import type { PriorityDefinition, StatusDefinition, Task } from '@prisma/client';
 
 import type { PrismaService } from '../../database/prisma.service';
+import { enumPriorityOf } from '../tasks/task-priority';
 import { enumStatusOf } from '../tasks/task-status';
 
 /**
@@ -36,23 +36,6 @@ type PriorityRow = Pick<PriorityDefinition, 'id' | 'slug' | 'level' | 'isArchive
 /** `IN_PROGRESS` → `in-progress`, the slug its default definition is given. */
 const slugOf = (name: string) => name.toLowerCase().replaceAll('_', '-');
 
-/**
- * The enum value a defined priority amounts to.
- *
- * By slug where the workspace kept a default one, since that is the word both
- * show. A renamed or added one goes by its level, which the defaults number in
- * the enum's own order; anything past the last is as high as the enum goes.
- */
-export function enumPriorityOf({
-  slug,
-  level,
-}: Pick<PriorityDefinition, 'slug' | 'level'>): TaskPriority {
-  return (
-    TASK_PRIORITIES.find((priority) => slugOf(priority) === slug) ??
-    (TASK_PRIORITIES[Math.min(level, TASK_PRIORITIES.length - 1)] as TaskPriority)
-  );
-}
-
 /** The names a task's status answers to, for a condition to look among. */
 export function statusNames(
   task: Pick<Task, 'status' | 'statusDefinitionId'>,
@@ -72,9 +55,8 @@ export function priorityNames(
 /**
  * The enum name, and one definition from each list.
  *
- * The enum decides, because it is what the List and the task show. A few paths
- * still write only the definition — a section's default status is one — and
- * where the two disagree a rule should go by what a person sees.
+ * The enum decides. Every path that sets a status or a priority writes both, so
+ * the two disagree only on a task whose own was last chosen before they did.
  *
  * Where they agree the definition says more. Waiting and Blocked are one value
  * to the enum, so a task has one definition per list rather than every one

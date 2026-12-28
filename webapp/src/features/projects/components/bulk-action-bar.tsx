@@ -1,11 +1,10 @@
-import { TASK_PRIORITIES, TASK_STATUSES, isComputedFieldType } from '@coretask/contracts';
+import { isComputedFieldType } from '@coretask/contracts';
 import type { CustomField, ProjectFieldMetadata } from '@coretask/types';
 import { Calendar, ChevronLeft, SlidersHorizontal, Trash2, UserRound, X } from 'lucide-react';
 import { useImperativeHandle, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PersonAvatar } from '@/components/data-display/person-avatar';
-import { TaskPriorityBadge, TaskStatusBadge } from '@/components/data-display/status-badge';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,6 +33,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { TaskDatePopover } from '@/features/tasks/components/task-date-popover';
+import {
+  NoPriority,
+  PriorityStateBadge,
+  StateBadge,
+} from '@/features/work-items/components/state-badge';
+import { priorityOptions, statusOptions } from '@/features/work-items/lib/state-choices';
 import { cn, type Schedule } from '@/lib/utils';
 
 import { CustomFieldCell } from './cells/custom-field-cell';
@@ -71,8 +76,9 @@ interface BulkActionBarProps {
   pending: boolean;
   onAssign: (assigneeId: string | null) => void;
   onSchedule: (changes: Partial<Schedule>) => void;
-  onStatus: (status: string) => void;
-  onPriority: (priority: string) => void;
+  /** The id of one of the project's statuses, or of the workspace's priorities. */
+  onStatus: (statusId: string) => void;
+  onPriority: (priorityId: string) => void;
   onMove: (sectionId: string) => void;
   onFieldValue: (field: CustomField, payload: Record<string, unknown>) => void;
   onArchive: () => void;
@@ -228,9 +234,9 @@ export function BulkActionBar({
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
-              {TASK_STATUSES.map((status) => (
-                <SelectItem key={status} value={status}>
-                  <TaskStatusBadge status={status} />
+              {statusOptions(metadata).map((status) => (
+                <SelectItem key={status.id} value={status.id}>
+                  <StateBadge state={status} />
                 </SelectItem>
               ))}
             </SelectContent>
@@ -243,9 +249,9 @@ export function BulkActionBar({
               <SelectValue placeholder="Priority" />
             </SelectTrigger>
             <SelectContent>
-              {TASK_PRIORITIES.map((priority) => (
-                <SelectItem key={priority} value={priority}>
-                  <TaskPriorityBadge priority={priority} />
+              {priorityOptions(metadata).map((priority) => (
+                <SelectItem key={priority.id} value={priority.id}>
+                  <PriorityStateBadge state={priority} none={<NoPriority />} />
                 </SelectItem>
               ))}
             </SelectContent>

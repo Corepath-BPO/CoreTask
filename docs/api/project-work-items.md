@@ -115,6 +115,11 @@ no definition row, so the read model reports `TODO` as the id, and a ticket's
 status is only ever an enum. Whatever the server hands out has to be accepted
 back, or setting a status fails on exactly the rows that need it most.
 
+Either way, both halves of what a task holds are written: a definition sets the
+enum value it stands for, and an enum value moves a task that has a definition
+to the one that means the same. See
+[the migration note](../database/project-view-migration.md#the-cut-over-when-you-are-ready).
+
 A ticket given a task status (`BACKLOG`) is refused with 400 — the vocabularies
 are not interchangeable.
 

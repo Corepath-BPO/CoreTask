@@ -632,6 +632,65 @@ describe('Project views and custom fields (e2e)', () => {
       ]);
     });
 
+    it('names a status and priority of the project’s own, as the rows above do', async () => {
+      const scope = await setupScope();
+      const authorization = `Bearer ${scope.owner.token}`;
+      const define = async (path: string, body: object) => {
+        // Read first: opening the list is what makes the default ones.
+        await request(server())
+          .get(url(`/workspaces/${scope.workspaceId}${path}`))
+          .set('Authorization', authorization)
+          .expect(200);
+        const made = await request(server())
+          .post(url(`/workspaces/${scope.workspaceId}${path}`))
+          .set('Authorization', authorization)
+          .send(body)
+          .expect(201);
+        return made.body.data.id as string;
+      };
+      const statusId = await define(`/projects/${scope.projectId}/statuses`, {
+        name: 'Waiting on customer',
+        category: 'BLOCKED',
+        colorToken: 'violet',
+      });
+      const priorityId = await define('/priorities', {
+        name: 'Urgent',
+        level: 5,
+        colorToken: 'rose',
+      });
+      const named = await addSubtask(scope, 'Named by the project');
+      const builtIn = await addSubtask(scope, 'Older than definitions');
+      await request(server())
+        .patch(
+          url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/work-items/${named}`),
+        )
+        .set('Authorization', authorization)
+        .send({ statusId, priorityId })
+        .expect(200);
+      await context.prisma.task.update({
+        where: { id: builtIn },
+        data: { statusDefinitionId: null, priorityDefinitionId: null, priority: 'HIGH' },
+      });
+
+      const response = await request(server())
+        .get(subtasksUrl(scope, scope.taskId))
+        .set('Authorization', authorization)
+        .expect(200);
+
+      const row = (id: string) =>
+        response.body.data.find((entry: { id: string }) => entry.id === id);
+      expect(row(named)).toMatchObject({
+        status: 'BLOCKED',
+        statusRef: { id: statusId, name: 'Waiting on customer', colorToken: 'violet' },
+        priority: 'CRITICAL',
+        priorityRef: { id: priorityId, name: 'Urgent', colorToken: 'rose' },
+      });
+      expect(row(builtIn)).toMatchObject({
+        statusRef: { id: 'TODO', name: 'To Do' },
+        priorityRef: { id: 'HIGH', name: 'High' },
+      });
+    });
+
     it('keeps subtasks out of the top level of the view', async () => {
       const scope = await setupScope();
       await addSubtask(scope, 'Hidden child');

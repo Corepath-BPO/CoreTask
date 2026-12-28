@@ -10,7 +10,13 @@ import { SemanticBadge } from '@/features/colors/components/semantic-badge';
 import { CustomFieldValue } from '@/features/projects/components/cells/custom-field-value';
 import { TagChips } from '@/features/tags/components/tag-chip';
 import { WorkItemTypeIcon } from '@/features/work-items/components/work-item-type-icon';
-import { isTicketRow, type WorkItemRow } from '@/features/work-items/lib/work-item-row';
+import { PriorityStateBadge } from '@/features/work-items/components/state-badge';
+import { isNoPriority } from '@/features/work-items/lib/state-choices';
+import {
+  isTicketRow,
+  rowPriorityRef,
+  type WorkItemRow,
+} from '@/features/work-items/lib/work-item-row';
 import { cn, daysUntil, formatDate, formatDue, isOverdue } from '@/lib/utils';
 
 import { useTaskRowMenu } from '../lib/task-row-menu-context';
@@ -54,6 +60,10 @@ export function TaskCard({
   const overdue = !done && isOverdue(task);
   // Today or tomorrow — the list's due-date cell draws the same green.
   const dueNow = !overdue && (days === 0 || days === 1);
+  // By the workspace's own name where the row carries it. My Tasks' cards do
+  // not, and a ticket's priorities are fixed; both draw the built-in value.
+  const priority = isTicketRow(task) ? null : rowPriorityRef(task);
+  const hasPriority = priority ? !isNoPriority(priority) : task.priority !== 'NONE';
 
   return (
     <article
@@ -101,7 +111,7 @@ export function TaskCard({
 
       {task.tags?.length > 0 && <TagChips tags={task.tags} max={3} className="mt-1.5" />}
 
-      {(task.priority !== 'NONE' ||
+      {(hasPriority ||
         task.dueDate ||
         task.subtaskCount > 0 ||
         task.commentCount > 0 ||
@@ -109,7 +119,11 @@ export function TaskCard({
         task.assignee ||
         task.description) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <TaskPriorityBadge priority={task.priority} />
+          {priority ? (
+            <PriorityStateBadge state={priority} />
+          ) : (
+            <TaskPriorityBadge priority={task.priority} />
+          )}
 
           {task.dueDate && (
             <span

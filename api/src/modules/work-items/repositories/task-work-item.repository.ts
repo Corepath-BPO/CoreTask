@@ -6,12 +6,13 @@ import type {
   UpdateWorkItemPayload,
 } from '@coretask/types';
 import { Injectable } from '@nestjs/common';
-import { Prisma, TaskPriority } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { AppException } from '../../../common/exceptions/app.exception';
 import { normalizeRichText } from '../../../common/utils/rich-text.util';
 import { initialSchedule, resolveSchedule } from '../../../common/utils/schedule.util';
 import { PrismaService } from '../../../database/prisma.service';
+import { priorityColumns } from '../../tasks/task-priority';
 import { statusColumns } from '../../tasks/task-status';
 import { descendantIds } from '../../tasks/task-tree';
 import { taskToWorkItem, workItemTaskInclude } from '../lib/work-item.mapper';
@@ -146,6 +147,15 @@ export class TaskWorkItemRepository {
           payload.statusId,
         )
       : {};
+    // The schema accepts a priority at create — dropping it here meant a task
+    // created with one arrived without it, while update honoured it.
+    const priority = payload.priorityId
+      ? await priorityColumns(
+          this.prisma,
+          { workspaceId, priorityDefinitionId: null },
+          payload.priorityId,
+        )
+      : {};
 
     const created = await this.prisma.task.create({
       data: {
@@ -165,9 +175,7 @@ export class TaskWorkItemRepository {
         assigneeId: payload.assigneeIds?.[0] ?? null,
         createdById: userId,
         ...status,
-        // The schema accepts a priority at create — dropping it here meant a
-        // task created with one arrived without it, while update honoured it.
-        ...(payload.priorityId ? this.priorityData(payload.priorityId) : {}),
+        ...priority,
         startDate: start.date,
         startAt: start.at,
         dueDate: due.date,
@@ -196,11 +204,10 @@ export class TaskWorkItemRepository {
       payload.startAt !== undefined ||
       payload.dueDate !== undefined ||
       payload.dueAt !== undefined;
-    // The status too: whether the task is done follows from it, and that
-    // needs the status and completion time it has now.
-    const touchesStatus = Boolean(payload.statusId);
+    // The status and priority too. Each is held twice, and what the second
+    // half becomes depends on what the task holds now.
     const existing =
-      touchesDates || touchesStatus
+      touchesDates || payload.statusId || payload.priorityId
         ? await this.prisma.task.findFirstOrThrow({
             where: { id: taskId, workspaceId },
             select: {
@@ -211,6 +218,7 @@ export class TaskWorkItemRepository {
               workspaceId: true,
               projectId: true,
               statusDefinitionId: true,
+              priorityDefinitionId: true,
               completedAt: true,
             },
           })
@@ -235,6 +243,10 @@ export class TaskWorkItemRepository {
       existing && payload.statusId
         ? await statusColumns(this.prisma, existing, payload.statusId)
         : {};
+    const priority =
+      existing && payload.priorityId
+        ? await priorityColumns(this.prisma, existing, payload.priorityId)
+        : {};
 
     const updated = await this.prisma.task.update({
       where: { id: taskId },
@@ -244,7 +256,7 @@ export class TaskWorkItemRepository {
           ? {}
           : { description: normalizeRichText(payload.description) }),
         ...status,
-        ...(payload.priorityId ? this.priorityData(payload.priorityId) : {}),
+        ...priority,
         ...(payload.assigneeIds === undefined
           ? {}
           : { assigneeId: payload.assigneeIds[0] ?? null }),
@@ -377,17 +389,6 @@ export class TaskWorkItemRepository {
     });
 
     return taskToWorkItem(archived);
-  }
-
-  private priorityData(priorityId: string): {
-    priority?: TaskPriority;
-    priorityDefinitionId?: string;
-  } {
-    if (priorityId in TaskPriority) {
-      return { priority: priorityId as TaskPriority };
-    }
-
-    return { priorityDefinitionId: priorityId };
   }
 
   /**

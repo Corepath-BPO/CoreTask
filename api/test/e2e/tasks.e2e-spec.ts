@@ -606,6 +606,68 @@ describe('Tasks (e2e)', () => {
       });
     });
 
+    /** The same for its priority, whose definitions are the workspace's. */
+    describe('on a task holding one of the workspace’s own priorities', () => {
+      const define = (scope: Scope, name: string, level: number) =>
+        context.prisma.priorityDefinition.create({
+          data: {
+            workspaceId: scope.workspaceId,
+            name,
+            slug: name.toLowerCase(),
+            level,
+            position: level,
+          },
+        });
+
+      const setPriority = async (
+        scope: Scope,
+        held: { id: string },
+        from: TaskPriority,
+        to: TaskPriority,
+      ) => {
+        const task = await createTask(scope);
+        await context.prisma.task.update({
+          where: { id: task.id },
+          data: { priority: from, priorityDefinitionId: held.id },
+        });
+        await request(server())
+          .patch(`${tasksUrl(scope)}/${task.id}`)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ priority: to })
+          .expect(200);
+        return context.prisma.task.findUniqueOrThrow({ where: { id: task.id } });
+      };
+
+      it('takes the matching one when the priority changes', async () => {
+        const scope = await setupScope();
+        const minor = await define(scope, 'Minor', 1);
+        const urgent = await define(scope, 'Urgent', 5);
+
+        const task = await setPriority(scope, urgent, TaskPriority.CRITICAL, TaskPriority.LOW);
+
+        expect(task).toMatchObject({ priority: TaskPriority.LOW, priorityDefinitionId: minor.id });
+      });
+
+      it('holds none when the workspace has nothing that means the same', async () => {
+        const scope = await setupScope();
+        const urgent = await define(scope, 'Urgent', 5);
+
+        const task = await setPriority(scope, urgent, TaskPriority.CRITICAL, TaskPriority.LOW);
+
+        expect(task).toMatchObject({ priority: TaskPriority.LOW, priorityDefinitionId: null });
+      });
+
+      it('keeps the one it has when that already means the same', async () => {
+        const scope = await setupScope();
+        await define(scope, 'Critical', 4);
+        const urgent = await define(scope, 'Urgent', 5);
+
+        const task = await setPriority(scope, urgent, TaskPriority.CRITICAL, TaskPriority.CRITICAL);
+
+        expect(task.priorityDefinitionId).toBe(urgent.id);
+      });
+    });
+
     it('refuses to reposition through the update endpoint', async () => {
       const scope = await setupScope();
       const task = await createTask(scope);

@@ -71,9 +71,10 @@ Two fields are worth explaining because they look redundant:
   column of the same grid. Resolving server-side is what lets one cell render
   either.
 - `details.rawStatus` / `details.rawPriority` are the **enum**. They are not the
-  same thing: for a task with a definition, `status.id` is a uuid — fine for
-  display, useless to a control that renders a fixed set of enum badges. Using
-  the resolved id in the grid printed `019fce6b-…` where a status should be.
+  same thing: for a task with a definition, `status.id` is a uuid — what to draw
+  and what to send back, useless to code that asks whether a task is done. The
+  raw value answers that, and never what a status is called: "Waiting on
+  customer" and "Blocked" can both stand for `BLOCKED`.
 
 ## One position space per section
 

@@ -31,6 +31,21 @@ export class TagRefDto {
   color!: string;
 }
 
+/** A status or priority by the name and colour it goes by in the project. */
+export class TaskStateRefDto {
+  @ApiProperty({
+    description: 'The definition’s uuid, or the built-in value on a task that has none.',
+    example: 'IN_PROGRESS',
+  })
+  id!: string;
+
+  @ApiProperty({ example: 'In Progress' })
+  name!: string;
+
+  @ApiProperty({ example: 'blue', description: 'A colour token.' })
+  colorToken!: string;
+}
+
 /** Whose subtask a listed task is. */
 export class TaskParentDto {
   @ApiProperty({ format: 'uuid' })
@@ -82,6 +97,20 @@ export class TaskDto {
 
   @ApiProperty({ enum: TASK_PRIORITIES, example: 'HIGH' })
   priority!: string;
+
+  @ApiPropertyOptional({
+    type: () => TaskStateRefDto,
+    description:
+      'The status by the project’s own name and colour. Carried by a project’s subtask rows.',
+  })
+  statusRef?: TaskStateRefDto;
+
+  @ApiPropertyOptional({
+    type: () => TaskStateRefDto,
+    description:
+      'The priority by the workspace’s own name and colour. Carried by a project’s subtask rows.',
+  })
+  priorityRef?: TaskStateRefDto;
 
   @ApiProperty({ example: 2000, description: 'Fractional ordering within the section.' })
   position!: number;

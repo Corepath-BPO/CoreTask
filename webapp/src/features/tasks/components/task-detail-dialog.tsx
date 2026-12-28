@@ -4,6 +4,7 @@ import {
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TaskStatus,
+  WorkItemType,
   WorkspaceRole,
   hasAtLeastRole,
   type TaskPriority,
@@ -13,7 +14,14 @@ import {
   TASK_KIND_LABEL,
   TaskKind,
 } from '@coretask/contracts';
-import type { ProjectFieldMetadata, Task, TaskCustomFieldValue, TaskDetail } from '@coretask/types';
+import type {
+  ProjectFieldMetadata,
+  Task,
+  TaskCustomFieldValue,
+  TaskDetail,
+  UpdateWorkItemPayload,
+  WorkItemStateRef,
+} from '@coretask/types';
 import {
   ArchiveRestore,
   ArrowRightToLine,
@@ -100,7 +108,19 @@ import {
   useProjectWorkItem,
   useUpdateProjectWorkItem,
 } from '@/features/work-items/hooks/use-project-work-items';
+import {
+  NoPriority,
+  PriorityStateBadge,
+  StateBadge,
+} from '@/features/work-items/components/state-badge';
 import { toWorkItemUpdate } from '@/features/work-items/lib/cell-payload';
+import {
+  priorityOptions,
+  stateChoices,
+  statusOptions,
+  taskPriorityRef,
+  taskStatusRef,
+} from '@/features/work-items/lib/state-choices';
 import { isTicketRow, toWorkItemRow } from '@/features/work-items/lib/work-item-row';
 import { useTeams } from '@/features/teams/hooks/use-teams';
 import { useWorkspaceMembers } from '@/features/workspaces/hooks/use-workspaces';
@@ -222,10 +242,30 @@ export function TaskDetailPanel({
 
   /* The project's field definitions and the value writer — the same pair the
      List's cells use, so a value edited here lands the same way. */
-  const { data: metadata } = useFieldMetadata(projectId ? workspaceId : undefined, projectId ?? '');
+  const { data: metadata, isLoading: metadataLoading } = useFieldMetadata(
+    projectId ? workspaceId : undefined,
+    projectId ?? '',
+  );
   const setFieldValue = useSetCustomFieldValue(workspaceId, projectId ?? '');
+  const updateWorkItem = useUpdateProjectWorkItem(workspaceId, projectId ?? '');
 
   const workItemRow = workItemQuery.data ? toWorkItemRow(workItemQuery.data) : null;
+
+  /*
+   * The status and priority by the names the project uses, off the same work
+   * item, and saved the way the List saves them: in this project, so a pick
+   * from its list lands on a task that is only linked into it too.
+   */
+  const named: NamedState | 'loading' | undefined =
+    workItemQuery.isLoading || metadataLoading
+      ? 'loading'
+      : workItemRow && workItemRow.workItem.type !== WorkItemType.TICKET
+        ? {
+            status: taskStatusRef(workItemRow),
+            priority: taskPriorityRef(workItemRow),
+            onSave: (payload) => updateWorkItem.mutate({ workItemId: workItemRow.id, payload }),
+          }
+        : undefined;
 
   const task: TaskDetail | undefined =
     taskQuery.data ??
@@ -421,6 +461,7 @@ export function TaskDetailPanel({
               active={open}
               metadata={metadata}
               customFieldValues={workItemRow?.customFieldValues}
+              named={named}
               onSaveField={(fieldId, value) =>
                 setFieldValue.mutate(
                   { taskId: task.id, fieldId, value },
@@ -499,6 +540,13 @@ function TaskPanelSkeleton() {
   );
 }
 
+/** A project task's status and priority as the project names them, and how to change one. */
+interface NamedState {
+  status: WorkItemStateRef;
+  priority: WorkItemStateRef;
+  onSave: (payload: Pick<UpdateWorkItemPayload, 'statusId' | 'priorityId'>) => void;
+}
+
 interface TaskDetailBodyProps {
   task: TaskDetail;
   workspaceId: string | undefined;
@@ -509,6 +557,12 @@ interface TaskDetailBodyProps {
   metadata?: ProjectFieldMetadata | undefined;
   /** This item's stored values, straight off the work-item record. */
   customFieldValues?: TaskCustomFieldValue[] | undefined;
+  /**
+   * Absent for a ticket and for a task in no project, which have the built-in
+   * statuses and priorities. While it loads the rows say nothing: the built-in
+   * name and list shown meanwhile would be the wrong ones.
+   */
+  named?: NamedState | 'loading' | undefined;
   onSaveField?: ((fieldId: string, value: Record<string, unknown>) => void) | undefined;
   /** False while the panel is slid away: it stays mounted, but its chords must not. */
   active?: boolean;
@@ -524,6 +578,7 @@ function TaskDetailBody({
   onOpenTask,
   metadata,
   customFieldValues,
+  named,
   onSaveField,
   active = true,
   linkedCommentId,
@@ -944,59 +999,70 @@ function TaskDetailBody({
         )}
 
         {/* Status and priority, which Asana keeps as fields in the pane; here
-            they are built in, in each kind's own vocabulary. */}
+            they are built in: a project task's by the project's own names, a
+            ticket's and any other task's by the fixed ones. */}
         <FieldRow label="Status">
-          <Select
-            value={task.status}
-            onValueChange={(value) => save({ status: value as TaskStatus })}
-            disabled={!canEdit}
-          >
-            <SelectTrigger
-              aria-label="Status"
-              className="h-8 w-fit min-w-32 border-0 bg-transparent px-2 shadow-none hover:bg-muted"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(ticket ? TICKET_STATUSES : TASK_STATUSES).map((value) => (
-                <SelectItem key={value} value={value}>
-                  {ticket ? (
-                    <TicketStatusBadge status={value as TicketStatus} />
-                  ) : (
-                    <TaskStatusBadge status={value as TaskStatus} />
-                  )}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {named === 'loading' ? (
+            <Skeleton className="mx-2 h-5 w-20" />
+          ) : named ? (
+            <ChoiceSelect
+              label="Status"
+              {...stateChoices(statusOptions(metadata), named.status)}
+              render={(status) => <StateBadge state={status} />}
+              held={named.status}
+              disabled={!canEdit}
+              onChange={(statusId) => named.onSave({ statusId })}
+            />
+          ) : (
+            <ChoiceSelect
+              label="Status"
+              options={(ticket ? TICKET_STATUSES : TASK_STATUSES).map((id) => ({ id }))}
+              value={task.status}
+              render={({ id }) =>
+                ticket ? (
+                  <TicketStatusBadge status={id as TicketStatus} />
+                ) : (
+                  <TaskStatusBadge status={id as TaskStatus} />
+                )
+              }
+              held={{ id: task.status }}
+              disabled={!canEdit}
+              onChange={(status) => save({ status: status as TaskStatus })}
+            />
+          )}
         </FieldRow>
 
         <FieldRow label="Priority">
-          <Select
-            value={task.priority}
-            onValueChange={(value) => save({ priority: value as TaskPriority })}
-            disabled={!canEdit}
-          >
-            <SelectTrigger
-              aria-label="Priority"
-              className="h-8 w-fit min-w-32 border-0 bg-transparent px-2 shadow-none hover:bg-muted"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(ticket ? TICKET_PRIORITIES : TASK_PRIORITIES).map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value === 'NONE' ? (
-                    <span className="text-muted-foreground">No priority</span>
-                  ) : ticket ? (
-                    <TicketPriorityBadge priority={value as TicketPriority} />
-                  ) : (
-                    <TaskPriorityBadge priority={value as TaskPriority} />
-                  )}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {named === 'loading' ? (
+            <Skeleton className="mx-2 h-5 w-20" />
+          ) : named ? (
+            <ChoiceSelect
+              label="Priority"
+              {...stateChoices(priorityOptions(metadata), named.priority)}
+              render={(priority) => <PriorityStateBadge state={priority} none={<NoPriority />} />}
+              held={named.priority}
+              disabled={!canEdit}
+              onChange={(priorityId) => named.onSave({ priorityId })}
+            />
+          ) : (
+            <ChoiceSelect
+              label="Priority"
+              options={(ticket ? TICKET_PRIORITIES : TASK_PRIORITIES).map((id) => ({ id }))}
+              value={task.priority}
+              render={({ id }) =>
+                id === 'NONE' ? (
+                  <NoPriority />
+                ) : ticket ? (
+                  <TicketPriorityBadge priority={id as TicketPriority} />
+                ) : (
+                  <TaskPriorityBadge priority={id as TaskPriority} />
+                )
+              }
+              held={{ id: task.priority }}
+              disabled={!canEdit}
+              onChange={(priority) => save({ priority: priority as TaskPriority })}
+            />
+          )}
         </FieldRow>
 
         {/* Dependencies are between tasks; tickets have none. */}
@@ -1490,6 +1556,45 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
       <span className="text-xs text-muted-foreground">{label}</span>
       <div className="flex min-w-0 items-center">{children}</div>
     </div>
+  );
+}
+
+/** The pane's Status or Priority: the value as a badge, and a list to change it from. */
+function ChoiceSelect<T extends { id: string }>({
+  label,
+  options,
+  value,
+  held,
+  render,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  options: T[];
+  /** The id of the option the task holds. */
+  value: string;
+  /** What it holds, drawn as the task has it rather than as the list does. */
+  held: T;
+  render: (option: T) => React.ReactNode;
+  disabled: boolean;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger
+        aria-label={label}
+        className="h-8 w-fit min-w-32 border-0 bg-transparent px-2 shadow-none hover:bg-muted"
+      >
+        <SelectValue>{render(held)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.id} value={option.id}>
+            {render(option)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 

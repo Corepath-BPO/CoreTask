@@ -684,6 +684,200 @@ describe('Project work items (e2e)', () => {
       expect(task.body.data.completedAt).toEqual(expect.any(String));
     });
 
+    /**
+     * A task holds its priority twice, as a status is held: the enum, which My
+     * Tasks and the dashboard read, and a definition, which is where a priority
+     * the workspace named itself lives. Writing one of them left the other
+     * saying something else, so a task created as High showed no priority.
+     */
+    describe('a priority, which a task holds twice', () => {
+      /** The workspace's priorities by name, with one of its own added. */
+      const definePriorities = async (scope: Scope) => {
+        const prioritiesUrl = url(`/workspaces/${scope.workspaceId}/priorities`);
+        // Read first: opening the list is what makes the default ones.
+        await request(server())
+          .get(prioritiesUrl)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .expect(200);
+        await request(server())
+          .post(prioritiesUrl)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ name: 'Urgent', level: 5, colorToken: 'rose' })
+          .expect(201);
+        const rows = await context.prisma.priorityDefinition.findMany({
+          where: { workspaceId: scope.workspaceId },
+        });
+
+        return (name: string) => rows.find((row) => row.name === name)!.id;
+      };
+
+      const setPriority = (scope: Scope, taskId: string, priorityId: string) =>
+        request(server())
+          .patch(`${itemsUrl(scope)}/${taskId}`)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ priorityId })
+          .expect(200);
+
+      it.each([
+        ['Urgent', 'CRITICAL'],
+        ['High', 'HIGH'],
+      ])('keeps both when a task is created as %s', async (name, rawPriority) => {
+        const scope = await setupScope();
+        const idOf = await definePriorities(scope);
+
+        const task = await create(scope, {
+          type: 'TASK',
+          title: 'A task',
+          priorityId: idOf(name),
+        }).expect(201);
+
+        expect(task.body.data).toMatchObject({
+          priority: { id: idOf(name), name },
+          details: { rawPriority },
+        });
+      });
+
+      it('moves both when a definition is chosen, and when an enum name is', async () => {
+        const scope = await setupScope();
+        const idOf = await definePriorities(scope);
+        const task = await create(scope, { type: 'TASK', title: 'A task' }).expect(201);
+
+        const urgent = await setPriority(scope, task.body.data.id, idOf('Urgent'));
+        expect(urgent.body.data).toMatchObject({
+          priority: { name: 'Urgent', colorToken: 'rose' },
+          details: { rawPriority: 'CRITICAL' },
+        });
+
+        const low = await setPriority(scope, task.body.data.id, 'LOW');
+        expect(low.body.data).toMatchObject({
+          priority: { id: idOf('Low'), name: 'Low' },
+          details: { rawPriority: 'LOW' },
+        });
+      });
+
+      it('leaves a task that has no definition without one when an enum name is chosen', async () => {
+        const scope = await setupScope();
+        await definePriorities(scope);
+        const task = await create(scope, { type: 'TASK', title: 'A task' }).expect(201);
+
+        const high = await setPriority(scope, task.body.data.id, 'HIGH');
+
+        expect(high.body.data).toMatchObject({
+          priority: { id: 'HIGH' },
+          details: { rawPriority: 'HIGH' },
+        });
+      });
+
+      it('changes it for a selection as for one task', async () => {
+        const scope = await setupScope();
+        const idOf = await definePriorities(scope);
+        const task = await create(scope, { type: 'TASK', title: 'A task' }).expect(201);
+
+        await request(server())
+          .post(`${itemsUrl(scope)}/bulk`)
+          .set('Authorization', `Bearer ${scope.owner.token}`)
+          .send({ workItemIds: [task.body.data.id], update: { priorityId: idOf('Urgent') } })
+          .expect(201);
+
+        const saved = await context.prisma.task.findUniqueOrThrow({
+          where: { id: task.body.data.id },
+        });
+        expect(saved).toMatchObject({
+          priority: 'CRITICAL',
+          priorityDefinitionId: idOf('Urgent'),
+        });
+      });
+
+      /*
+       * "1 task(s) still use it. Move them first" counts the definition. While
+       * a change of priority left that behind, somebody could move every task
+       * and still be refused.
+       */
+      it.each([
+        ['the work item route', 'items', { priorityId: 'LOW' }],
+        ['the task route', 'tasks', { priority: 'LOW' }],
+      ] as const)(
+        'lets a priority go once its tasks are moved by %s',
+        async (_name, route, body) => {
+          const scope = await setupScope();
+          const idOf = await definePriorities(scope);
+          const task = await create(scope, {
+            type: 'TASK',
+            title: 'A task',
+            priorityId: idOf('Urgent'),
+          }).expect(201);
+          const remove = () =>
+            request(server())
+              .delete(url(`/workspaces/${scope.workspaceId}/priorities/${idOf('Urgent')}`))
+              .set('Authorization', `Bearer ${scope.owner.token}`);
+
+          await remove().expect(400);
+
+          const taskUrl =
+            route === 'items'
+              ? `${itemsUrl(scope)}/${task.body.data.id}`
+              : url(`/workspaces/${scope.workspaceId}/tasks/${task.body.data.id}`);
+          await request(server())
+            .patch(taskUrl)
+            .set('Authorization', `Bearer ${scope.owner.token}`)
+            .send(body)
+            .expect(200);
+
+          await remove().expect(200);
+        },
+      );
+
+      /*
+       * Deleting a priority only deleted tasks hold archives it, so a task
+       * restored later holds one no list offers.
+       */
+      it('keeps an archived one on a restored task until another is chosen', async () => {
+        const scope = await setupScope();
+        const idOf = await definePriorities(scope);
+        const authorization = `Bearer ${scope.owner.token}`;
+        const task = await create(scope, {
+          type: 'TASK',
+          title: 'A task',
+          priorityId: idOf('Urgent'),
+        }).expect(201);
+        const taskUrl = url(`/workspaces/${scope.workspaceId}/tasks/${task.body.data.id}`);
+        const sendEnum = async (priority: string) => {
+          await request(server())
+            .patch(taskUrl)
+            .set('Authorization', authorization)
+            .send({ priority })
+            .expect(200);
+          return context.prisma.task.findUniqueOrThrow({ where: { id: task.body.data.id } });
+        };
+
+        await request(server()).delete(taskUrl).set('Authorization', authorization).expect(200);
+        const removed = await request(server())
+          .delete(url(`/workspaces/${scope.workspaceId}/priorities/${idOf('Urgent')}`))
+          .set('Authorization', authorization)
+          .expect(200);
+        expect(removed.body.data).toEqual({ deleted: false, archived: true });
+        await request(server())
+          .post(`${taskUrl}/restore`)
+          .set('Authorization', authorization)
+          .expect(200);
+
+        // What Urgent already stands for, as a client sending back what it read.
+        expect(await sendEnum('CRITICAL')).toMatchObject({
+          priority: 'CRITICAL',
+          priorityDefinitionId: idOf('Urgent'),
+        });
+        expect(await sendEnum('LOW')).toMatchObject({
+          priority: 'LOW',
+          priorityDefinitionId: idOf('Low'),
+        });
+        // And not back to the archived one, which is no longer a choice.
+        expect(await sendEnum('CRITICAL')).toMatchObject({
+          priority: 'CRITICAL',
+          priorityDefinitionId: idOf('Critical'),
+        });
+      });
+    });
+
     it('refuses an assignee who is not a member of the workspace', async () => {
       const scope = await setupScope();
       const task = await create(scope, { type: 'TASK', title: 'A task' }).expect(201);

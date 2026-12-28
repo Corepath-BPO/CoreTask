@@ -10,13 +10,15 @@ incomplete**. Read this before touching `Task.status` or `Task.priority`.
 ```prisma
 status               TaskStatus    // legacy enum — AUTHORITATIVE
 priority             TaskPriority  // legacy enum — AUTHORITATIVE
-statusDefinitionId   String?       // new FK — populated, not yet read
-priorityDefinitionId String?       // new FK — populated, not yet read
+statusDefinitionId   String?       // new FK — names it on a project's screens
+priorityDefinitionId String?       // new FK — names it on a project's screens
 ```
 
-Everything still reads the enums. The FKs are backfilled and maintained but
-nothing depends on them. That is the intended state until the cut-over is
-verified in a real deployment.
+The enums still decide: whether a task is done, what a filter matches, what a
+rule reads, what the dashboards count. The FKs say what a value is called and
+what colour it is, on the List, the Board and the task panel. My Tasks, Home and
+the Calendar still draw the enums. That is the intended state until the cut-over
+is verified in a real deployment.
 
 ## Why phased
 
@@ -25,7 +27,7 @@ The enums are load-bearing across more of the app than a schema diff suggests:
 - `TasksService` filtering, sorting and summaries
 - `CLOSED_TASK_STATUSES` in dashboard rollups
 - ticket status/priority, which are separate enums that look similar
-- the board, My Tasks, and every status/priority badge
+- My Tasks, Home and the Calendar, which draw the enums
 - the seed script
 - `enum-parity.spec.ts`, which asserts contracts mirror Prisma
 
@@ -87,14 +89,17 @@ Not yet done. In order:
 2. Make writes set both the enum and the FK. Choosing a status does, through
    `statusColumns` in `tasks/task-status.ts`: a definition always sets its enum
    value too, and an enum value moves the FK along with it on a task that has
-   one. A section’s default status and the Asana sync go through it too. A task
-   without an FK still gets only the enum. Nothing goes back over tasks whose
-   two halves already disagree: such a task comes right the next time its status
-   is chosen, or when a sync saves it and either half contradicts Asana about
-   whether it is done.
-3. Switch reads to the definitions: badges, filters, grouping, and crucially the
-   rollups, which must move from `CLOSED_TASK_STATUSES` to
-   `CLOSED_STATUS_CATEGORIES`.
+   one. A section’s default status and the Asana sync go through it too.
+   Choosing a priority does the same through `priorityColumns` in
+   `tasks/task-priority.ts`, from the task and work-item routes and from a rule.
+   A task without an FK still gets only the enum. Nothing goes back over tasks
+   whose two halves already disagree: such a task comes right the next time its
+   status or priority is chosen, or, for a status, when a sync saves it and
+   either half contradicts Asana about whether it is done.
+3. Switch reads to the definitions: filters, the badges that still draw the
+   enums, and crucially the rollups, which must move from `CLOSED_TASK_STATUSES`
+   to `CLOSED_STATUS_CATEGORIES`. Grouping, and the badges on the List, the
+   Board and the task panel, read them already.
 4. Run with both populated for long enough to trust it.
 5. **Only then** a separate migration dropping `Task.status`, `Task.priority`
    and the enums, with the parity spec updated in the same commit.
@@ -104,6 +109,8 @@ the new scheme. Do not fold it into an earlier step.
 
 ## Rollback
 
-Steps 1–3 are additive and reversible: drop the new tables and columns and the
-application is unchanged, because nothing reads them. That property is the point
-of doing it this way, and it survives only until step 5.
+Until step 5 the enums hold every task's status and priority, so the old reads
+can be put back without losing any. Dropping the new tables and columns is not
+free: it takes the names and colours people gave their own statuses and
+priorities, and every task that held one is left with the built-in value it
+stands for.
