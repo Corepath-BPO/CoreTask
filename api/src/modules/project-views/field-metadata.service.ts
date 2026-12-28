@@ -8,7 +8,8 @@ import { CustomFieldsService, type FieldActor } from '../custom-fields/custom-fi
 import { DefinitionsService } from '../definitions/definitions.service';
 import { assignableIds } from '../project-access/assignable';
 
-import type { CustomFieldMap } from './lib/query-compiler';
+import { namesDefinition, type DefinitionLists } from './lib/definition-filter';
+import type { CustomFieldMap, FilterCondition } from './lib/query-compiler';
 
 /**
  * One request for everything the Fields menu and filter builder need.
@@ -96,5 +97,34 @@ export class FieldMetadataService {
     return new Map(
       fields.map((field) => [field.id, { id: field.id, type: field.type as CustomFieldType }]),
     );
+  }
+
+  /**
+   * The workspace's statuses and priorities, for the same compiler.
+   *
+   * Every project's statuses rather than this one's: a task linked in from
+   * another project holds that project's. Archived ones too, as with fields.
+   * Read only when a condition names a definition, which most do not.
+   */
+  async definitionLists(
+    workspaceId: string,
+    conditions: readonly FilterCondition[],
+  ): Promise<DefinitionLists> {
+    if (!conditions.some(namesDefinition)) return { statuses: [], priorities: [] };
+
+    const [statuses, priorities] = await Promise.all([
+      this.prisma.statusDefinition.findMany({
+        where: { workspaceId },
+        orderBy: { position: 'asc' },
+        select: { id: true, slug: true, category: true, projectId: true, isArchived: true },
+      }),
+      this.prisma.priorityDefinition.findMany({
+        where: { workspaceId },
+        orderBy: { position: 'asc' },
+        select: { id: true, slug: true, level: true, isArchived: true },
+      }),
+    ]);
+
+    return { statuses, priorities };
   }
 }

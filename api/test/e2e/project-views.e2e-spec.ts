@@ -1,4 +1,5 @@
 import { API_PREFIX, WorkspaceRole } from '@coretask/contracts';
+import type { Prisma } from '@prisma/client';
 import request from 'supertest';
 
 import {
@@ -1963,6 +1964,248 @@ describe('Project views and custom fields (e2e)', () => {
           filters: filters({ field: `custom:${theirs.body.data.id}`, operator: 'IS_EMPTY' }),
         }).expect(400);
         await listItems(scope, { filters: '{nope' }).expect(422);
+      });
+
+      describe('by status and priority', () => {
+        interface Definition {
+          id: string;
+          name: string;
+        }
+
+        /** What the filter offers: the project's definitions, by name. */
+        const choicesOf = async (scope: Scope) => {
+          const response = await request(server())
+            .get(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/field-metadata`))
+            .set('Authorization', auth(scope))
+            .expect(200);
+          const { statuses, priorities } = response.body.data as {
+            statuses: Definition[];
+            priorities: Definition[];
+          };
+          const idIn = (list: Definition[]) => (name: string) => {
+            const found = list.find((entry) => entry.name === name);
+            if (!found) throw new Error(`No definition called ${name}`);
+            return found.id;
+          };
+          return { status: idIn(statuses), priority: idIn(priorities) };
+        };
+
+        /** Written straight to the row: most real tasks hold the enum alone. */
+        const taskWith = async (
+          scope: Scope,
+          title: string,
+          data: Prisma.TaskUncheckedUpdateInput,
+        ) => {
+          const id = await createItem(scope, { title });
+          await context.prisma.task.update({ where: { id }, data });
+        };
+
+        const matching = async (
+          scope: Scope,
+          field: string,
+          operator: string,
+          value?: string | string[],
+        ) => {
+          const response = await listItems(scope, {
+            filters: filters({ field, operator, ...(value === undefined ? {} : { value }) }),
+          }).expect(200);
+          return titlesOf(response).sort();
+        };
+
+        it('matches a status by its definition and by its enum name', async () => {
+          const scope = await setupScope();
+          const { status } = await choicesOf(scope);
+          await taskWith(scope, 'Enum done', { status: 'DONE' });
+          await taskWith(scope, 'Defined done', {
+            status: 'DONE',
+            statusDefinitionId: status('Done'),
+          });
+          await taskWith(scope, 'Defined to do', {
+            status: 'TODO',
+            statusDefinitionId: status('To Do'),
+          });
+          await createItem(scope, { type: 'TICKET', title: 'Ticket' });
+
+          for (const done of [status('Done'), 'DONE']) {
+            const isDone = ['Defined done', 'Enum done'];
+            expect(await matching(scope, 'status', 'EQUALS', done)).toEqual(isDone);
+            expect(await matching(scope, 'status', 'IN', [done])).toEqual(isDone);
+
+            const isNot = ['A task', 'Defined to do'];
+            expect(await matching(scope, 'status', 'NOT_EQUALS', done)).toEqual(isNot);
+            expect(await matching(scope, 'status', 'NOT_IN', [done])).toEqual(isNot);
+          }
+
+          // Several at once, in either spelling and in both.
+          const either = ['A task', 'Defined done', 'Defined to do', 'Enum done'];
+          expect(await matching(scope, 'status', 'IN', [status('Done'), status('To Do')])).toEqual(
+            either,
+          );
+          expect(await matching(scope, 'status', 'IN', [status('Done'), 'TODO'])).toEqual(either);
+          expect(await matching(scope, 'status', 'NOT_IN', [status('Done'), 'TODO'])).toEqual([]);
+        });
+
+        it('matches a priority by its definition and by its enum name', async () => {
+          const scope = await setupScope();
+          const { priority } = await choicesOf(scope);
+          await taskWith(scope, 'Enum high', { priority: 'HIGH' });
+          await taskWith(scope, 'Defined high', {
+            priority: 'HIGH',
+            priorityDefinitionId: priority('High'),
+          });
+          await taskWith(scope, 'Defined low', {
+            priority: 'LOW',
+            priorityDefinitionId: priority('Low'),
+          });
+
+          for (const high of [priority('High'), 'HIGH']) {
+            const isHigh = ['Defined high', 'Enum high'];
+            expect(await matching(scope, 'priority', 'EQUALS', high)).toEqual(isHigh);
+            expect(await matching(scope, 'priority', 'IN', [high])).toEqual(isHigh);
+
+            const isNot = ['A task', 'Defined low'];
+            expect(await matching(scope, 'priority', 'NOT_EQUALS', high)).toEqual(isNot);
+            expect(await matching(scope, 'priority', 'NOT_IN', [high])).toEqual(isNot);
+          }
+        });
+
+        /*
+         * The two share the enum's BLOCKED, so only a definition tells them
+         * apart. A task without one is Blocked, which is the word it shows.
+         */
+        it('keeps Waiting and Blocked apart', async () => {
+          const scope = await setupScope();
+          const { status } = await choicesOf(scope);
+          await taskWith(scope, 'Enum blocked', { status: 'BLOCKED' });
+          await taskWith(scope, 'Defined blocked', {
+            status: 'BLOCKED',
+            statusDefinitionId: status('Blocked'),
+          });
+          await taskWith(scope, 'Defined waiting', {
+            status: 'BLOCKED',
+            statusDefinitionId: status('Waiting'),
+          });
+
+          const waiting = [status('Waiting')];
+          const blocked = [status('Blocked')];
+          expect(await matching(scope, 'status', 'IN', waiting)).toEqual(['Defined waiting']);
+          expect(await matching(scope, 'status', 'IN', blocked)).toEqual([
+            'Defined blocked',
+            'Enum blocked',
+          ]);
+          // The one a NULL definition would drop out of: "not in (…)" is
+          // neither true nor false of a task that has none.
+          expect(await matching(scope, 'status', 'NOT_IN', waiting)).toEqual([
+            'A task',
+            'Defined blocked',
+            'Enum blocked',
+          ]);
+          expect(await matching(scope, 'status', 'NOT_IN', blocked)).toEqual([
+            'A task',
+            'Defined waiting',
+          ]);
+          // The enum's own name still means both.
+          expect(await matching(scope, 'status', 'EQUALS', 'BLOCKED')).toHaveLength(3);
+        });
+
+        it('goes by the status the List shows where a task’s two disagree', async () => {
+          const scope = await setupScope();
+          const { status } = await choicesOf(scope);
+          await taskWith(scope, 'Shows to do', {
+            status: 'TODO',
+            statusDefinitionId: status('Done'),
+          });
+
+          expect(await matching(scope, 'status', 'IN', [status('Done')])).toEqual([]);
+          expect(await matching(scope, 'status', 'IN', [status('To Do')])).toEqual([
+            'A task',
+            'Shows to do',
+          ]);
+        });
+
+        it('matches a project’s own statuses against the workspace’s and the enum', async () => {
+          const scope = await setupScope();
+          const workspace = await choicesOf(scope);
+          await taskWith(scope, 'Enum done', { status: 'DONE' });
+          await taskWith(scope, 'Workspace done', {
+            status: 'DONE',
+            statusDefinitionId: workspace.status('Done'),
+          });
+          // Its first status of its own copies the workspace's list forward.
+          await request(server())
+            .post(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/statuses`))
+            .set('Authorization', auth(scope))
+            .send({ name: 'Shipped', category: 'COMPLETED' })
+            .expect(201);
+          const own = await choicesOf(scope);
+          expect(own.status('Done')).not.toBe(workspace.status('Done'));
+          await taskWith(scope, 'Own done', {
+            status: 'DONE',
+            statusDefinitionId: own.status('Done'),
+          });
+          await taskWith(scope, 'Own shipped', {
+            status: 'DONE',
+            statusDefinitionId: own.status('Shipped'),
+          });
+
+          expect(await matching(scope, 'status', 'IN', [own.status('Done')])).toEqual([
+            'Enum done',
+            'Own done',
+            'Workspace done',
+          ]);
+          expect(await matching(scope, 'status', 'IN', [own.status('Shipped')])).toEqual([
+            'Own shipped',
+          ]);
+        });
+
+        it('reads a status and a priority as never empty', async () => {
+          const scope = await setupScope();
+
+          for (const field of ['status', 'priority']) {
+            expect(await matching(scope, field, 'IS_EMPTY')).toEqual([]);
+            expect(await matching(scope, field, 'IS_NOT_EMPTY')).toEqual(['A task']);
+          }
+        });
+
+        it('matches nothing by a definition that is gone or another workspace’s', async () => {
+          const scope = await setupScope();
+          const theirs = await choicesOf(await setupScope());
+          const gone = '01900000-0000-7000-8000-000000000000';
+
+          for (const id of [gone, theirs.status('To Do')]) {
+            expect(await matching(scope, 'status', 'EQUALS', id)).toEqual([]);
+            expect(await matching(scope, 'status', 'IN', [id, 'TODO'])).toEqual(['A task']);
+            expect(await matching(scope, 'status', 'NOT_EQUALS', id)).toEqual(['A task']);
+          }
+        });
+
+        it('refuses a word that is neither', async () => {
+          const scope = await setupScope();
+
+          for (const operator of ['EQUALS', 'NOT_EQUALS']) {
+            await listItems(scope, {
+              filters: filters({ field: 'priority', operator, value: 'URGENT-ISH' }),
+            }).expect(400);
+          }
+          await listItems(scope, {
+            filters: filters({ field: 'status', operator: 'IN', value: ['DONE', 'toString'] }),
+          }).expect(400);
+        });
+
+        it('answers the project’s task query the same way', async () => {
+          const scope = await setupScope();
+          const { status } = await choicesOf(scope);
+          await taskWith(scope, 'Enum done', { status: 'DONE' });
+
+          const response = await request(server())
+            .post(url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/tasks/query`))
+            .set('Authorization', auth(scope))
+            .send({ filters: [{ field: 'status', operator: 'IN', value: [status('Done')] }] })
+            .expect(200);
+          expect((response.body.data as { title: string }[]).map((task) => task.title)).toEqual([
+            'Enum done',
+          ]);
+        });
       });
     });
   });

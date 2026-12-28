@@ -2,10 +2,11 @@ import { CustomFieldType, FilterOperator } from '@coretask/contracts';
 
 import { AppException } from '../../src/common/exceptions/app.exception';
 import {
-  compileFilters,
+  compileFilters as compileAll,
   compileSorts,
   compileTicketFilters,
   type CustomFieldMap,
+  type FilterCondition,
 } from '../../src/modules/project-views/lib/query-compiler';
 
 /**
@@ -38,6 +39,10 @@ describe('query compiler', () => {
       },
     ],
   ]);
+
+  // None of these name a definition; the ones that do are in their own spec.
+  const compileFilters = (conditions: FilterCondition[], customFields: CustomFieldMap) =>
+    compileAll(conditions, customFields, { statuses: [], priorities: [] });
 
   const compile = (field: string, operator: FilterOperator, value?: unknown) =>
     compileFilters([{ field, operator, value: value as never }], fields)[0];

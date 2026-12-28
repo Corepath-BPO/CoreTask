@@ -1,5 +1,5 @@
 import type { ProjectViewType } from '@coretask/contracts';
-import type { ProjectFieldMetadata, ViewSettings } from '@coretask/types';
+import type { ProjectFieldMetadata, ViewFilterCondition, ViewSettings } from '@coretask/types';
 import { Save } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,7 @@ export function ViewToolbarControls({
   onSaveAs,
   filterOpen,
   onFilterOpenChange,
+  filterStartWith,
 }: {
   viewType: ProjectViewType;
   settings: ViewSettings;
@@ -42,6 +43,8 @@ export function ViewToolbarControls({
   /** The Filter popover, when the view opens it itself (a column's "Filter"). */
   filterOpen?: boolean | undefined;
   onFilterOpenChange?: ((open: boolean) => void) | undefined;
+  /** The row a column's "Filter" begins with. */
+  filterStartWith?: ViewFilterCondition | undefined;
 }) {
   return (
     <div className="flex items-center gap-1" role="group" aria-label="View settings">
@@ -58,6 +61,7 @@ export function ViewToolbarControls({
         onChange={onChange}
         open={filterOpen}
         onOpenChange={onFilterOpenChange}
+        startWith={filterStartWith}
       />
       <SortPopover settings={settings} metadata={metadata} onChange={onChange} />
       <GroupPopover settings={settings} metadata={metadata} onChange={onChange} />

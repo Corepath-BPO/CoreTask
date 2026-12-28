@@ -19,6 +19,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { useRef } from 'react';
 
 import {
   DropdownMenu,
@@ -85,6 +86,7 @@ export function ColumnMenu({ label, actions }: { label: string; actions: ColumnM
     onAddAutomation,
     onDelete,
   } = actions;
+  const filtering = useRef(false);
 
   const own = Boolean(onEditField || onFieldAccess || onReplaceAssignee);
   const view = Boolean(onSort || onFilter || onGroup);
@@ -99,7 +101,18 @@ export function ColumnMenu({ label, actions }: { label: string; actions: ColumnM
       >
         <ChevronDown className="size-3.5" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        // The Filter menu opens once this one has gone. While this one fades out
+        // it holds the focus, and a popover that loses the focus closes itself.
+        onCloseAutoFocus={(event) => {
+          if (!filtering.current) return;
+          filtering.current = false;
+          event.preventDefault();
+          onFilter?.();
+        }}
+      >
         {onEditField && (
           <DropdownMenuItem onSelect={onEditField}>
             <Pencil />
@@ -139,7 +152,11 @@ export function ColumnMenu({ label, actions }: { label: string; actions: ColumnM
           </DropdownMenuSub>
         )}
         {onFilter && (
-          <DropdownMenuItem onSelect={onFilter}>
+          <DropdownMenuItem
+            onSelect={() => {
+              filtering.current = true;
+            }}
+          >
             <ListFilter />
             Filter
           </DropdownMenuItem>

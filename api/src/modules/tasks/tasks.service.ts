@@ -30,6 +30,7 @@ import {
   fieldChangeTriggers,
   taskFieldSnapshot,
 } from '../automations/task-field-triggers';
+import type { DefinitionLists } from '../project-views/lib/definition-filter';
 import {
   compileFilters,
   compileSorts,
@@ -157,8 +158,9 @@ export class TasksService {
     projectId: string,
     query: ViewQuery,
     customFields: CustomFieldMap,
+    definitions: DefinitionLists,
   ): Promise<PaginatedResult<Task, TaskListMeta>> {
-    const conditions = compileFilters(query.filters ?? [], customFields);
+    const conditions = compileFilters(query.filters ?? [], customFields, definitions);
 
     const where: Prisma.TaskWhereInput = {
       workspaceId,

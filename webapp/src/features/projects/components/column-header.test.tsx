@@ -1,5 +1,5 @@
 import type { ProjectFieldMetadata, ViewColumn } from '@coretask/types';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { setupUser } from '@/test/test-utils';
@@ -88,7 +88,9 @@ describe('a column’s menu', () => {
 
   it('edits, filters, groups and hides through the view', async () => {
     const user = setupUser();
-    const props = renderHeader();
+    const menuAtFilter = vi.fn();
+    const onFilter = vi.fn(() => menuAtFilter(screen.queryByRole('menu')));
+    const props = renderHeader({ onFilter });
     const open = () =>
       user.click(screen.getByRole('button', { name: 'Show options for Priority column' }));
 
@@ -98,7 +100,10 @@ describe('a column’s menu', () => {
 
     await open();
     await user.click(screen.getByRole('menuitem', { name: 'Filter' }));
-    expect(props.onFilter).toHaveBeenCalledWith('custom:f-priority');
+    await waitFor(() => expect(onFilter).toHaveBeenCalledWith('custom:f-priority'));
+    // Once the menu has gone: one still closing takes the focus back, and the
+    // Filter menu that lost it would close again.
+    expect(menuAtFilter).toHaveBeenCalledWith(null);
 
     await open();
     screen.getByRole('menuitem', { name: 'Group' }).focus();

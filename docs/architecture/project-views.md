@@ -117,6 +117,11 @@ reverts with a toast on failure. It never re-syncs from the server while a save
 is pending, so a refetch cannot overwrite what is being typed. The List's
 `pendingColumns` folded into it.
 
+**An unfinished filter row stays in the menu.** A row has no value when it is
+added, nor once its field changes, and the API refuses a condition without one.
+`useFilterRows` keeps such a row to itself and hands on only finished ones;
+closing the menu drops it.
+
 **Who may write.** `canPersistView` mirrors the API: a personal view is its
 owner's, a shared view is any member's. Anyone else keeps a draft and is offered
 "Save as my view", which creates a personal view with the draft and opens it at

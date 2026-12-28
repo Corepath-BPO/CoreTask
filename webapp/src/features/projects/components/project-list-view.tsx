@@ -1,10 +1,7 @@
 import {
-  MAX_FILTERS_PER_VIEW,
-  OPERATORS_BY_KIND,
   SystemField,
   TaskStatus,
   type CreatableWorkItemType,
-  type FilterOperator,
   type WorkItemType,
 } from '@coretask/contracts';
 import type {
@@ -13,6 +10,7 @@ import type {
   Task,
   TaskCustomFieldValue,
   ViewColumn,
+  ViewFilterCondition,
   ViewSettings,
 } from '@coretask/types';
 
@@ -139,6 +137,7 @@ import { FieldAccessDialog } from './field-picker/field-access-dialog';
 import { RemoveFieldDialog } from './field-picker/remove-field-dialog';
 import { ReplaceAssigneeDialog } from './replace-assignee-dialog';
 import { FieldPickerPopover } from './field-picker/field-picker-popover';
+import { startCondition } from '../lib/filter-conditions';
 import { findQueryableField } from '../lib/view-fields';
 
 import { ColumnHeaderTable, FROZEN_EDGE_SHADOW } from './column-header';
@@ -235,6 +234,7 @@ export function ProjectListView({
   const [searchOpen, setSearchOpen] = useState(false);
   // A column's "Filter" opens the toolbar's popover with that field's row added.
   const [filterOpen, setFilterOpen] = useState(false);
+  const [filterStartWith, setFilterStartWith] = useState<ViewFilterCondition>();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   /*
@@ -314,18 +314,7 @@ export function ProjectListView({
   /** A column's "Filter": a row for that field in the Filter popover, which opens. */
   const filterByColumn = (field: string) => {
     const queryable = findQueryableField(field, metadata);
-    const conditions = settings.filters.conditions;
-    if (queryable && conditions.length < MAX_FILTERS_PER_VIEW) {
-      onSettingsChange?.({
-        filters: {
-          ...settings.filters,
-          conditions: [
-            ...conditions,
-            { field, operator: OPERATORS_BY_KIND[queryable.kind][0] as FilterOperator },
-          ],
-        },
-      });
-    }
+    if (queryable) setFilterStartWith(startCondition(queryable));
     setFilterOpen(true);
   };
   const renameSection = useRenameSection(workspaceId, projectId);
@@ -804,6 +793,7 @@ export function ProjectListView({
               onSaveAs={() => onSaveAs?.()}
               filterOpen={filterOpen}
               onFilterOpenChange={setFilterOpen}
+              filterStartWith={filterStartWith}
             />
 
             {searchOpen || search !== '' ? (
