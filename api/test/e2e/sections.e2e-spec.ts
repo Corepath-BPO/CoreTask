@@ -478,6 +478,64 @@ describe('Sections (e2e)', () => {
       expect(moved).toBe(3);
     });
 
+    it('moves deleted tasks along too, without counting them', async () => {
+      const scope = await setupScope();
+      const doomed = scope.sections[1]!;
+      const first = scope.sections[0]!;
+      const elsewhere = await request(server())
+        .post(url(`/workspaces/${scope.workspaceId}/projects`))
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .send({ name: 'Somewhere Else' })
+        .expect(201);
+
+      const add = (title: string, projectId: string, deleted: boolean) =>
+        context.prisma.task.create({
+          data: {
+            workspaceId: scope.workspaceId,
+            projectId,
+            sectionId: projectId === scope.projectId ? doomed.id : null,
+            title,
+            createdById: scope.owner.userId,
+            archivedAt: deleted ? new Date() : null,
+          },
+        });
+      await add('Kept', scope.projectId, false);
+      const deleted = await add('Deleted', scope.projectId, true);
+      const otherId = elsewhere.body.data.id as string;
+      const linked = await add('Linked and kept', otherId, false);
+      const linkedDeleted = await add('Linked and deleted', otherId, true);
+      await context.prisma.taskProject.createMany({
+        data: [linked, linkedDeleted].map((task, index) => ({
+          taskId: task.id,
+          projectId: scope.projectId,
+          sectionId: doomed.id,
+          position: index + 1,
+        })),
+      });
+
+      // What the dialog says will move, and what the toast says did.
+      const before = await request(server())
+        .get(sectionsUrl(scope))
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      expect(before.body.data[1]).toMatchObject({ id: doomed.id, taskCount: 2 });
+      const response = await request(server())
+        .delete(`${sectionsUrl(scope)}/${doomed.id}`)
+        .set('Authorization', `Bearer ${scope.owner.token}`)
+        .expect(200);
+      expect(response.body.data).toEqual({ deleted: true, reassignedTaskCount: 2 });
+
+      // The deleted ones went as well: restored, each is on the board.
+      expect(
+        await context.prisma.task.findUniqueOrThrow({ where: { id: deleted.id } }),
+      ).toMatchObject({ sectionId: first.id });
+      expect(
+        await context.prisma.taskProject.findUniqueOrThrow({
+          where: { taskId_projectId: { taskId: linkedDeleted.id, projectId: scope.projectId } },
+        }),
+      ).toMatchObject({ sectionId: first.id });
+    });
+
     it('reports the remaining task counts per section', async () => {
       const scope = await setupScope();
 

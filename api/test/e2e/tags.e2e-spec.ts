@@ -173,6 +173,21 @@ describe('Tags (e2e)', () => {
       .expect(200);
     expect(renamed.body.data).toMatchObject({ name: 'Urgent!', color: 'red', taskCount: 1 });
 
+    // A deleted task keeps its tags, for a restore, but is not counted.
+    const urgentCount = async () =>
+      (
+        (await request(server()).get(tags).set(owner.auth).expect(200)).body.data as {
+          id: string;
+          taskCount: number;
+        }[]
+      ).find((tag) => tag.id === urgentId)?.taskCount;
+    expect(await urgentCount()).toBe(1);
+    const leakTask = url(`/workspaces/${workspaceId}/tasks/${leak}`);
+    await request(server()).delete(leakTask).set(owner.auth).expect(200);
+    expect(await urgentCount()).toBe(0);
+    await request(server()).post(`${leakTask}/restore`).set(owner.auth).expect(200);
+    expect(await urgentCount()).toBe(1);
+
     // Off one task; deleted by its maker or a manager only.
     const left = await request(server())
       .delete(`${onTask(leak)}/${urgentId}`)

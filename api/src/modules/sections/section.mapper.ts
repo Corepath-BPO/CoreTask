@@ -2,8 +2,14 @@ import type { Section } from '@coretask/types';
 import type { Prisma } from '@prisma/client';
 
 const SECTION_INCLUDE = {
-  // Tasks at home in the section, and tasks linked into it from elsewhere.
-  _count: { select: { tasks: true, taskLinks: true } },
+  // Tasks at home in the section, and tasks linked into it from elsewhere;
+  // not the deleted ones, which keep their place in it for a restore.
+  _count: {
+    select: {
+      tasks: { where: { archivedAt: null } },
+      taskLinks: { where: { task: { archivedAt: null } } },
+    },
+  },
 } satisfies Prisma.SectionInclude;
 
 export const sectionInclude = SECTION_INCLUDE;

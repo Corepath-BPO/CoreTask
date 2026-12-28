@@ -227,15 +227,20 @@ export class SectionsService {
       // The schema's `onDelete: SetNull` would silently orphan these tasks —
       // they would vanish from the board with no way to find them again. Move
       // them to the leftmost remaining column instead.
+      const data = { sectionId: fallback?.id ?? null };
       const { count } = await tx.task.updateMany({
-        where: { sectionId },
-        data: { sectionId: fallback?.id ?? null },
+        where: { sectionId, archivedAt: null },
+        data,
       });
       // Tasks linked into this project from elsewhere go the same way.
       const linked = await tx.taskProject.updateMany({
-        where: { sectionId },
-        data: { sectionId: fallback?.id ?? null },
+        where: { sectionId, task: { archivedAt: null } },
+        data,
       });
+      // The rows still here are deleted tasks. They move too, so a restore puts
+      // them on the board, but are not counted, as in the section's `taskCount`.
+      await tx.task.updateMany({ where: { sectionId }, data });
+      await tx.taskProject.updateMany({ where: { sectionId }, data });
 
       await tx.section.delete({ where: { id: sectionId } });
       return count + linked.count;
