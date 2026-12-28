@@ -16,6 +16,11 @@ export interface HandOverCounts {
  * Only open work. A finished task records who did it, and rewriting that
  * would falsify history; the same goes for comments and reported tickets.
  *
+ * Deleted tasks go the same way, or restoring one would give it back to
+ * someone who has left. They are not counted: nobody can see them, and the
+ * console's Members page, whose number the dialog shows, leaves them out.
+ * Tickets are never archived, so there are no deleted ones to tell apart.
+ *
  * Runs in the caller's transaction, so the hand-over and the end of access
  * can never disagree.
  */
@@ -28,11 +33,12 @@ export async function handOverOpenWork(
   },
 ): Promise<HandOverCounts> {
   const { workspaceId, fromUserId, to } = input;
-  const openTasks: Prisma.TaskWhereInput = {
+  const theirTasks: Prisma.TaskWhereInput = {
     workspaceId,
     assigneeId: fromUserId,
     status: { notIn: [...CLOSED_TASK_STATUSES] },
   };
+  const openTasks: Prisma.TaskWhereInput = { ...theirTasks, archivedAt: null };
   const openTickets: Prisma.TicketWhereInput = {
     workspaceId,
     assigneeId: fromUserId,
@@ -67,6 +73,11 @@ export async function handOverOpenWork(
         data: { assigneeId: to.userId },
       })
     ).count;
+    // What still matches is deleted tasks.
+    await tx.task.updateMany({
+      where: { ...theirTasks, ...taskWhere },
+      data: { assigneeId: to.userId },
+    });
     ticketsReassigned = (
       await tx.ticket.updateMany({
         where: { ...openTickets, ...ticketWhere },
@@ -76,6 +87,7 @@ export async function handOverOpenWork(
   }
 
   const tasks = await tx.task.updateMany({ where: openTasks, data: { assigneeId: null } });
+  await tx.task.updateMany({ where: theirTasks, data: { assigneeId: null } });
   const tickets = await tx.ticket.updateMany({ where: openTickets, data: { assigneeId: null } });
 
   return {

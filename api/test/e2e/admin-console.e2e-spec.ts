@@ -120,6 +120,27 @@ describe('Admin console (e2e)', () => {
     return task.body.data.id as string;
   };
 
+  const deleteTask = (scope: Scope, taskId: string) =>
+    request(server())
+      .delete(url(`/workspaces/${scope.workspaceId}/tasks/${taskId}`))
+      .set('Authorization', `Bearer ${scope.owner.token}`)
+      .expect(200);
+
+  const restoreTask = (scope: Scope, taskId: string) =>
+    as(scope.owner)
+      .post(url(`/workspaces/${scope.workspaceId}/tasks/${taskId}/restore`))
+      .expect(200);
+
+  const assigneeOf = async (taskId: string) =>
+    (await context.prisma.task.findUniqueOrThrow({ where: { id: taskId } })).assigneeId;
+
+  /** The number the Members page, its CSV and the hand-over dialog show for them. */
+  const openTasksOf = async (scope: Scope, actor: Actor): Promise<number> => {
+    const response = await as(scope.owner).get(adminUrl(scope, '/members')).expect(200);
+    const members = response.body.data as { user: { id: string }; openTasks: number }[];
+    return members.find((member) => member.user.id === actor.userId)!.openTasks;
+  };
+
   // -------------------------------------------------------------------------
   describe('who reaches it', () => {
     /** Every route, so a route added without the class's gate fails here. */
@@ -483,6 +504,72 @@ describe('Admin console (e2e)', () => {
         await context.prisma.workspaceMember.findUnique({ where: { id: leaverId } }),
       ).toBeNull();
     });
+
+    /** Deleting a task archives its row, which stays assigned and can be restored. */
+    it('hands deleted tasks over too, without counting them', async () => {
+      const scope = await setupScope();
+      const leaver = await registerUser('Leaver');
+      const leaverId = await join(scope, leaver, WorkspaceRole.MEMBER);
+      const recipient = await registerUser('Recipient');
+      await join(scope, recipient, WorkspaceRole.MEMBER);
+      await joinProject(scope, leaver);
+      await joinProject(scope, recipient);
+      const other = await as(scope.owner)
+        .post(url(`/workspaces/${scope.workspaceId}/projects`), { name: 'Other board' })
+        .expect(201);
+      await joinProject(scope, leaver, other.body.data.id);
+
+      const openTask = await createTask(scope, leaver.userId);
+      const deletedTask = await createTask(scope, leaver.userId);
+      const deletedElsewhere = await createTask(
+        scope,
+        leaver.userId,
+        other.body.data.sections[0].id,
+      );
+      await deleteTask(scope, deletedTask);
+      await deleteTask(scope, deletedElsewhere);
+
+      // The dialog shows this number, and the hand-over then reports the same.
+      expect(await openTasksOf(scope, leaver)).toBe(1);
+      const response = await as(scope.owner)
+        .post(adminUrl(scope, `/members/${leaverId}/remove`), {
+          reassignToUserId: recipient.userId,
+        })
+        .expect(200);
+      expect(response.body.data).toMatchObject({ tasksReassigned: 1, tasksUnassigned: 0 });
+
+      const told = await context.prisma.notification.findMany({
+        where: { userId: recipient.userId, title: { contains: 'handed over' } },
+      });
+      expect(told.map((notification) => notification.title)).toEqual(['1 task handed over to you']);
+
+      // Nothing is left with the leaver, deleted or not.
+      expect(await assigneeOf(openTask)).toBe(recipient.userId);
+      expect(await assigneeOf(deletedTask)).toBe(recipient.userId);
+      expect(await assigneeOf(deletedElsewhere)).toBeNull();
+
+      await restoreTask(scope, deletedTask);
+      expect(await openTasksOf(scope, recipient)).toBe(2);
+    });
+
+    it('unassigns deleted tasks without counting them when nobody takes over', async () => {
+      const scope = await setupScope();
+      const leaver = await registerUser('Leaver');
+      const leaverId = await join(scope, leaver, WorkspaceRole.MEMBER);
+      await joinProject(scope, leaver);
+      const openTask = await createTask(scope, leaver.userId);
+      const deletedTask = await createTask(scope, leaver.userId);
+      await deleteTask(scope, deletedTask);
+
+      expect(await openTasksOf(scope, leaver)).toBe(1);
+      const response = await as(scope.owner)
+        .post(adminUrl(scope, `/members/${leaverId}/deactivate`))
+        .expect(200);
+      expect(response.body.data).toMatchObject({ tasksReassigned: 0, tasksUnassigned: 1 });
+
+      expect(await assigneeOf(openTask)).toBeNull();
+      expect(await assigneeOf(deletedTask)).toBeNull();
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -517,6 +604,21 @@ describe('Admin console (e2e)', () => {
       });
       // No password hash, nor anything like one, leaves the API.
       expect(JSON.stringify(response.body)).not.toMatch(/passwordHash|\$argon2/);
+    });
+
+    it('leaves deleted tasks out of their open work until they are restored', async () => {
+      const scope = await setupScope();
+      const member = await registerUser('Member');
+      await join(scope, member, WorkspaceRole.MEMBER);
+      await joinProject(scope, member);
+      await createTask(scope, member.userId);
+      const deletedTask = await createTask(scope, member.userId);
+      await deleteTask(scope, deletedTask);
+
+      expect(await openTasksOf(scope, member)).toBe(1);
+
+      await restoreTask(scope, deletedTask);
+      expect(await openTasksOf(scope, member)).toBe(2);
     });
 
     it('lists every team with its counts', async () => {
