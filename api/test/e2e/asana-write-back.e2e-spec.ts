@@ -361,6 +361,82 @@ describe('Asana write-back (e2e)', () => {
       expect(await changesOf(taskId)).toHaveLength(1);
     });
 
+    it('takes a move into a section whose default is done as closing the task too', async () => {
+      const scope = await setupScope();
+      const taskId = await importedTask(scope);
+      const shipped = await context.prisma.statusDefinition.create({
+        data: {
+          workspaceId: scope.workspaceId,
+          projectId: scope.projectId,
+          name: 'Shipped',
+          slug: 'shipped',
+          category: 'COMPLETED',
+          position: 0,
+        },
+      });
+      const sections = `/workspaces/${scope.workspaceId}/projects/${scope.projectId}/sections`;
+      const section = await as(scope.owner)
+        .post(sections, { name: 'Shipped', defaultStatusId: shipped.id })
+        .expect(201);
+      const plain = await as(scope.owner).post(sections, { name: 'Elsewhere' }).expect(201);
+      await switchOn(scope).expect(200);
+      const { capture, ledger } = worker();
+      const moveTo = (targetSectionId: string) =>
+        as(scope.owner)
+          .patch(
+            `/workspaces/${scope.workspaceId}/projects/${scope.projectId}/work-items/${taskId}/move`,
+            { targetSectionId },
+          )
+          .expect(200);
+      const raised = async () => {
+        const events = await eventsFor(taskId);
+        await automation.drain(true);
+        return events;
+      };
+
+      await moveTo(section.body.data.id);
+      const events = await raised();
+      expect(events.map((event) => event.trigger).sort()).toEqual(
+        [
+          AutomationTrigger.TASK_COMPLETED,
+          AutomationTrigger.TASK_MOVED_TO_SECTION,
+          AutomationTrigger.TASK_STATUS_CHANGED,
+          AutomationTrigger.TASK_UPDATED,
+        ].sort(),
+      );
+
+      for (const event of events) await capture.capture(event);
+      const changes = await changesOf(taskId);
+      expect(changes.map(({ kind, fields }) => ({ kind, fields }))).toEqual(
+        expect.arrayContaining([
+          { kind: AsanaWriteBackKind.MOVE_TASK, fields: ['section'] },
+          { kind: AsanaWriteBackKind.UPDATE_TASK, fields: ['completed'] },
+        ]),
+      );
+      // Until it lands, a sync leaves both halves of the status, and the time.
+      const { held } = await ledger.copyState(scope.workspaceId, taskId, new Date());
+      expect([...held]).toEqual(
+        expect.arrayContaining(['status', 'statusDefinitionId', 'completedAt']),
+      );
+
+      // Out again, to a section with no default: a move, and nothing more.
+      await moveTo(plain.body.data.id);
+      expect((await raised()).map((event) => event.trigger)).toEqual([
+        AutomationTrigger.TASK_MOVED_TO_SECTION,
+      ]);
+
+      // One that a move marked done before both halves were kept together: its
+      // status has the same name all along, and it is finished only now.
+      await context.prisma.task.update({
+        where: { id: taskId },
+        data: { status: 'TODO', completedAt: null },
+      });
+      await moveTo(section.body.data.id);
+      expect((await raised()).map((event) => event.trigger)).toContain(
+        AutomationTrigger.TASK_COMPLETED,
+      );
+    });
+
     it('leaves alone a project not chosen, and records nothing for a rule’s change', async () => {
       const scope = await setupScope();
       const taskId = await importedTask(scope);

@@ -408,34 +408,7 @@ export class ProjectWorkItemService {
       });
     }
 
-    for (const trigger of this.triggersFor(before, updated, changedFields)) {
-      await this.automation.publish({
-        workspaceId,
-        projectId,
-        trigger,
-        entityType: updated.type === WorkItemType.TICKET ? 'TICKET' : 'TASK',
-        entityId: updated.id,
-        actorId: userId,
-        ...(trigger === AutomationTrigger.TASK_UPDATED ? { changedFields } : {}),
-        before: {
-          status: before.status?.id,
-          priority: before.priority?.id,
-          title: before.title,
-          dueDate: before.dueDate,
-          startDate: before.startDate,
-          estimatedMinutes: estimateOf(before),
-        },
-        after: {
-          status: updated.status?.id,
-          priority: updated.priority?.id,
-          title: updated.title,
-          dueDate: updated.dueDate,
-          startDate: updated.startDate,
-          estimatedMinutes: estimateOf(updated),
-        },
-        ...(payload.correlationId ? { correlationId: payload.correlationId } : {}),
-      });
-    }
+    await this.publishChange(projectId, userId, before, updated, changedFields, payload);
 
     this.emit(ServerEvent.WORK_ITEM_UPDATED, updated, userId, {
       changedFields,
@@ -515,9 +488,33 @@ export class ProjectWorkItemService {
       before.type === WorkItemType.TICKET
         ? await this.tickets.move(workspaceId, workItemId, sectionId, plan.position)
         : linked
-          ? await this.tasks.moveLink(workspaceId, workItemId, projectId, sectionId, plan.position)
-          : await this.tasks.move(workspaceId, workItemId, sectionId, plan.position);
+          ? await this.tasks.moveLink(
+              workspaceId,
+              workItemId,
+              projectId,
+              before.sectionId,
+              sectionId,
+              plan.position,
+            )
+          : await this.tasks.move(
+              workspaceId,
+              workItemId,
+              before.sectionId,
+              sectionId,
+              plan.position,
+            );
     const moved = inProject(raw, projectId);
+
+    // Arriving in a section may have finished the task, or reopened it, by the
+    // section's default status: what follows from an edit of the status follows
+    // here too. Not from a reorder, which leaves the status alone.
+    const arrived = before.sectionId !== moved.sectionId;
+    const finished = arrived && before.completedAt === null && moved.completedAt !== null;
+    const reopened = arrived && before.completedAt !== null && moved.completedAt === null;
+    const statusMoved = finished || reopened || (arrived && before.status?.id !== moved.status?.id);
+    if (finished && moved.type !== WorkItemType.TICKET) {
+      await spawnNextOccurrence(this.prisma, moved.id, userId);
+    }
 
     /*
      * A section story, with both names, when the column changed. A drag that
@@ -537,14 +534,21 @@ export class ProjectWorkItemService {
         return section ? { id: section.id, label: section.name } : null;
       };
 
+      const stories = diffItemStories(
+        snapshotFromWorkItem(before, { section: ref(before.sectionId) }),
+        snapshotFromWorkItem(moved, { section: ref(moved.sectionId) }),
+        moved.type === WorkItemType.TICKET ? 'ticket' : 'task',
+      );
       await this.activity.recordStories(
         { workspaceId, actorId: userId, entity, entityId: moved.id, projectId },
-        diffItemStories(
-          snapshotFromWorkItem(before, { section: ref(before.sectionId) }),
-          snapshotFromWorkItem(moved, { section: ref(moved.sectionId) }),
-          moved.type === WorkItemType.TICKET ? 'ticket' : 'task',
-        ),
+        stories,
       );
+      if (statusMoved) {
+        const told = await this.followerNotifier.notifyStories(this.refOf(moved), userId, stories);
+        if (finished) {
+          await this.projectNotifier.itemCompleted(this.refOf(moved), projectId, userId, told);
+        }
+      }
     } else {
       await this.activity.record({
         workspaceId,
@@ -576,6 +580,9 @@ export class ProjectWorkItemService {
         after: { sectionId: moved.sectionId },
         ...(payload.correlationId ? { correlationId: payload.correlationId } : {}),
       });
+    }
+    if (statusMoved) {
+      await this.publishChange(projectId, userId, before, moved, ['status'], payload);
     }
 
     this.emit(ServerEvent.WORK_ITEM_MOVED, raw, userId, {
@@ -988,6 +995,45 @@ export class ProjectWorkItemService {
     if (assignees(before) !== assignees(after)) fields.push('assignees');
 
     return fields;
+  }
+
+  /** Tells the rules, and Asana write-back, what changed on an item. */
+  private async publishChange(
+    projectId: string,
+    actorId: string,
+    before: ProjectWorkItem,
+    after: ProjectWorkItem,
+    changedFields: string[],
+    { correlationId }: { correlationId?: string },
+  ): Promise<void> {
+    for (const trigger of this.triggersFor(before, after, changedFields)) {
+      await this.automation.publish({
+        workspaceId: after.workspaceId,
+        projectId,
+        trigger,
+        entityType: after.type === WorkItemType.TICKET ? 'TICKET' : 'TASK',
+        entityId: after.id,
+        actorId,
+        ...(trigger === AutomationTrigger.TASK_UPDATED ? { changedFields } : {}),
+        before: {
+          status: before.status?.id,
+          priority: before.priority?.id,
+          title: before.title,
+          dueDate: before.dueDate,
+          startDate: before.startDate,
+          estimatedMinutes: estimateOf(before),
+        },
+        after: {
+          status: after.status?.id,
+          priority: after.priority?.id,
+          title: after.title,
+          dueDate: after.dueDate,
+          startDate: after.startDate,
+          estimatedMinutes: estimateOf(after),
+        },
+        ...(correlationId ? { correlationId } : {}),
+      });
+    }
   }
 
   private triggersFor(

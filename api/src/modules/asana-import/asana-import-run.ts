@@ -56,6 +56,7 @@ import { AppException } from '../../common/exceptions/app.exception';
 import { normalizeRichText } from '../../common/utils/rich-text.util';
 import { readSnapshot, ruleAssignees } from '../automations/versions/rule-snapshot';
 import type { AsanaWriteBackLedger } from '../asana-write-back/asana-write-back.ledger';
+import { enumStatusOf, statusColumns } from '../tasks/task-status';
 import { descendantIds } from '../tasks/task-tree';
 
 import {
@@ -1911,7 +1912,6 @@ export class AsanaImportRun {
       parentTaskId: placement.parentTaskId,
       title: clip(task.name, LIMITS.taskTitle, 'Untitled task'),
       description: description(task.html_notes, this.person, this.image),
-      status: done ? TaskStatus.DONE : TaskStatus.TODO,
       completedAt: done ? (instant(task.completed_at) ?? new Date()) : null,
       // Open work is not handed back to someone removed, who cannot open it;
       // finished work still records who did it, as removing them left it.
@@ -1951,6 +1951,8 @@ export class AsanaImportRun {
           where: { id },
           data: without(
             {
+              ...(await this.statusFromAsana(id, done, placement.projectId)),
+              // After the status: when it was finished is Asana's to say.
               ...data,
               ...(placement.position === null ? {} : { position: placement.position }),
               ...(restored ? { archivedAt: null } : {}),
@@ -1964,6 +1966,7 @@ export class AsanaImportRun {
         this.prisma.task.create({
           data: {
             ...data,
+            status: done ? TaskStatus.DONE : TaskStatus.TODO,
             position: placement.position ?? (await this.lastPosition(placement)),
             workspaceId: this.workspaceId,
             createdById: creator?.id ?? this.starterId,
@@ -1988,6 +1991,42 @@ export class AsanaImportRun {
       );
     }
     return { taskId, written: true };
+  }
+
+  /**
+   * What Asana's copy changes about the status of a task already here.
+   *
+   * Asana knows only done or not. A status that says the same stays as it is,
+   * so an open task keeps being In progress through any other edit in Asana.
+   * One that does not is moved, its enum and its definition together; the
+   * statuses there are to choose from are read only then, since a sync saves
+   * many tasks and few of them are closed or reopened.
+   */
+  private async statusFromAsana(
+    taskId: string,
+    done: boolean,
+    projectId: string | null,
+  ): Promise<Prisma.TaskUncheckedUpdateInput> {
+    const task = await this.prisma.task.findUniqueOrThrow({
+      where: { id: taskId },
+      select: { status: true, statusDefinitionId: true, completedAt: true },
+    });
+    const definition = task.statusDefinitionId
+      ? await this.prisma.statusDefinition.findUnique({
+          where: { id: task.statusDefinitionId },
+          select: { slug: true, category: true },
+        })
+      : null;
+    // Both, since a task written before they were kept together may disagree.
+    const says = definition ? [task.status, enumStatusOf(definition)] : [task.status];
+    if (says.every((status) => (status === TaskStatus.DONE) === done)) return {};
+
+    const open = task.status === TaskStatus.DONE ? TaskStatus.TODO : task.status;
+    return statusColumns(
+      this.prisma,
+      { ...task, workspaceId: this.workspaceId, projectId },
+      done ? TaskStatus.DONE : open,
+    );
   }
 
   /**

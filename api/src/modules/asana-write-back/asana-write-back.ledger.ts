@@ -20,7 +20,7 @@ const OWN_STORY_AFTER_MS = 30_000;
 export const COLUMNS_OF_FIELD: Record<string, readonly string[]> = {
   name: ['title'],
   notes: ['description'],
-  completed: ['status', 'completedAt'],
+  completed: ['status', 'statusDefinitionId', 'completedAt'],
   assignee: ['assigneeId'],
   due: ['dueDate', 'dueAt'],
   start: ['startDate', 'startAt'],

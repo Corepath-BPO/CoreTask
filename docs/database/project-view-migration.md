@@ -87,8 +87,11 @@ Not yet done. In order:
 2. Make writes set both the enum and the FK. Choosing a status does, through
    `statusColumns` in `tasks/task-status.ts`: a definition always sets its enum
    value too, and an enum value moves the FK along with it on a task that has
-   one. A task without an FK still gets only the enum, and a section’s default
-   status still sets only the FK.
+   one. A section’s default status and the Asana sync go through it too. A task
+   without an FK still gets only the enum. Nothing goes back over tasks whose
+   two halves already disagree: such a task comes right the next time its status
+   is chosen, or when a sync saves it and either half contradicts Asana about
+   whether it is done.
 3. Switch reads to the definitions: badges, filters, grouping, and crucially the
    rollups, which must move from `CLOSED_TASK_STATUSES` to
    `CLOSED_STATUS_CATEGORIES`.

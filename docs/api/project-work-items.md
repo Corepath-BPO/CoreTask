@@ -135,7 +135,9 @@ from every section.
 The sibling list used to compute the new position contains both kinds.
 
 Moving a **task** into a section applies that section's `defaultStatusId` when
-one is set. Moving a **ticket** never does — see
+one is set, completion time included, and raises what an edit of the status
+would. Moving it within the section it is already in changes only its place.
+Moving a **ticket** never does — see
 [project work items](../architecture/project-work-items.md#what-a-sections-default-status-does-and-does-not).
 
 ## `POST /bulk` — one change for a selection

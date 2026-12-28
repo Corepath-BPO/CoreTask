@@ -85,6 +85,11 @@ subtask to, once a full run or a live sync catch-up ends.
   project (its `list_layout` ref records which fields it placed); later runs
   only add fields Asana has added since, so a column someone hides or moves
   stays as they left it.
+- **Status.** Asana knows only done or not done. A sync changes a task's status
+  when Asana says otherwise about that: completing it there makes it done here,
+  and reopening it there makes it To do, with the project's own status for each
+  where the task has one. Any other edit in Asana leaves the status alone, so an
+  open task stays In progress, Blocked or Cancelled.
 - **Fields from other projects.** Asana keeps a field's value on a task that
   moves on, so a lease in "LEASE PROCESS COMPLETE" still carries the fields of
   "Prepare New Lease". Those values come across like any other, and the task

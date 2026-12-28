@@ -259,32 +259,20 @@ export class TaskWorkItemRepository {
     return taskToWorkItem(updated);
   }
 
+  /** `fromSectionId` is the section it is in now, which decides whether it is arriving. */
   async move(
     workspaceId: string,
     taskId: string,
+    fromSectionId: string | null,
     sectionId: string | null,
     position: number,
   ): Promise<ProjectWorkItem> {
-    const section = sectionId
-      ? await this.prisma.section.findFirst({
-          where: { id: sectionId },
-          select: { defaultStatusId: true },
-        })
-      : null;
-
     const moved = await this.prisma.task.update({
       where: { id: taskId },
       data: {
         sectionId,
         position,
-        /*
-         * The section's default status, only when it has opted in.
-         *
-         * A section is a workflow column and a status is task state; coupling
-         * them by default is how "drag a card" becomes an unexplained status
-         * change. `defaultStatusId` is null unless somebody chose otherwise.
-         */
-        ...(section?.defaultStatusId ? { statusDefinitionId: section.defaultStatusId } : {}),
+        ...(await this.statusOnArrival(taskId, fromSectionId, sectionId)),
       },
       include: workItemTaskInclude,
     });
@@ -301,16 +289,10 @@ export class TaskWorkItemRepository {
     workspaceId: string,
     taskId: string,
     projectId: string,
+    fromSectionId: string | null,
     sectionId: string | null,
     position: number,
   ): Promise<ProjectWorkItem> {
-    const section = sectionId
-      ? await this.prisma.section.findFirst({
-          where: { id: sectionId },
-          select: { defaultStatusId: true },
-        })
-      : null;
-
     await this.prisma.taskProject.update({
       where: { taskId_projectId: { taskId, projectId } },
       data: { sectionId, position },
@@ -318,11 +300,43 @@ export class TaskWorkItemRepository {
 
     const moved = await this.prisma.task.update({
       where: { id: taskId },
-      data: section?.defaultStatusId ? { statusDefinitionId: section.defaultStatusId } : {},
+      data: await this.statusOnArrival(taskId, fromSectionId, sectionId),
       include: workItemTaskInclude,
     });
 
     return taskToWorkItem(moved);
+  }
+
+  /**
+   * The section's default status, only when it has opted in.
+   *
+   * A section is a workflow column and a status is task state; coupling them by
+   * default is how "drag a card" becomes an unexplained status change.
+   * `defaultStatusId` is null unless somebody chose otherwise.
+   *
+   * Only on the way in: a card put in another place in the column it is already
+   * in keeps the status it was given since. Otherwise tidying a column whose
+   * default is open would reopen what was finished there.
+   */
+  private async statusOnArrival(
+    taskId: string,
+    fromSectionId: string | null,
+    sectionId: string | null,
+  ): Promise<Prisma.TaskUncheckedUpdateInput> {
+    if (!sectionId || sectionId === fromSectionId) return {};
+
+    const section = await this.prisma.section.findFirst({
+      where: { id: sectionId },
+      select: { defaultStatusId: true },
+    });
+    if (!section?.defaultStatusId) return {};
+
+    const task = await this.prisma.task.findUniqueOrThrow({
+      where: { id: taskId },
+      select: { workspaceId: true, projectId: true, statusDefinitionId: true, completedAt: true },
+    });
+
+    return statusColumns(this.prisma, task, section.defaultStatusId);
   }
 
   /**
