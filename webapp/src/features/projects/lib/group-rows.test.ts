@@ -2,6 +2,13 @@ import { CustomFieldType, TaskPriority, TaskStatus, WorkItemType } from '@coreta
 import type { ProjectFieldMetadata, ProjectWorkItem } from '@coretask/types';
 import { describe, expect, it } from 'vitest';
 
+import {
+  priorityOptions,
+  stateChoices,
+  statusOptions,
+  taskPriorityRef,
+  taskStatusRef,
+} from '@/features/work-items/lib/state-choices';
 import { toWorkItemRow } from '@/features/work-items/lib/work-item-row';
 
 import { groupRows } from './group-rows';
@@ -202,6 +209,174 @@ describe('groupRows', () => {
     expect(groups[1]?.color?.colorToken).toBe('red');
     // Never a bare option id: the board's droppables share a context with card ids.
     expect(groups[1]?.id).toBe('custom:f-sev:o-high');
+  });
+});
+
+/*
+ * A task with a definition is handed out with its uuid, one without with the
+ * enum's name. Both read "Done", so both belong under one heading.
+ */
+describe('a status or priority held two ways', () => {
+  const listed: ProjectFieldMetadata = {
+    ...metadata,
+    statuses: [
+      { id: 'st-todo', name: 'To Do', category: 'NOT_STARTED', colorToken: 'gray' },
+      { id: 'st-active', name: 'In Progress', category: 'ACTIVE', colorToken: 'blue' },
+      { id: 'st-done', name: 'Done', category: 'COMPLETED', colorToken: 'emerald' },
+    ],
+    priorities: [
+      { id: 'pr-none', name: 'None', level: 0, colorToken: 'gray' },
+      { id: 'pr-low', name: 'Low', level: 1, colorToken: 'blue' },
+      { id: 'pr-high', name: 'High', level: 3, colorToken: 'orange' },
+    ],
+  };
+  const status = (id: string, name: string) => ({ id, name, colorToken: 'gray' });
+  const drawn = (groups: ReturnType<typeof groupRows>) =>
+    groups.map((group) => [group.name, group.tasks.map((task) => task.id)]);
+
+  const ticket = (id: string, overrides: Partial<ProjectWorkItem> = {}) =>
+    item({
+      id,
+      type: WorkItemType.TICKET,
+      details: {
+        kind: 'TICKET',
+        key: 'CORE-1',
+        number: 1,
+        ticketType: 'BUG',
+        severity: 'MINOR',
+        reporter: null,
+        rawStatus: 'IN_PROGRESS',
+        rawPriority: 'HIGH',
+        resolvedAt: null,
+        closedAt: null,
+      } as ProjectWorkItem['details'],
+      ...overrides,
+    });
+
+  it('draws one status group for the built-in value and the project’s own', () => {
+    const groups = groupRows(
+      rows(
+        item({ id: 'built-in', status: status('DONE', 'Done') }),
+        item({ id: 'linked', status: status('st-done', 'Done') }),
+      ),
+      'status',
+      listed,
+    );
+
+    expect(drawn(groups)).toEqual([
+      ['To Do', []],
+      ['In Progress', []],
+      ['Done', ['built-in', 'linked']],
+    ]);
+    // The project's own id and colour, which a drop there saves.
+    expect(groups[2]).toMatchObject({ key: 'st-done', color: { colorToken: 'emerald' } });
+  });
+
+  it('draws one priority group for the built-in value and the workspace’s own', () => {
+    const groups = groupRows(
+      rows(
+        item({ id: 'built-in', priority: status('HIGH', 'High') }),
+        item({ id: 'linked', priority: status('pr-high', 'High') }),
+        item({ id: 'unset', priority: status('NONE', 'None') }),
+      ),
+      'priority',
+      listed,
+    );
+
+    expect(drawn(groups)).toEqual([
+      ['None', ['unset']],
+      ['Low', []],
+      ['High', ['built-in', 'linked']],
+    ]);
+    expect(groups[2]?.key).toBe('pr-high');
+  });
+
+  it('files the workspace’s own under the copy a project made of it', () => {
+    const groups = groupRows(
+      rows(
+        item({ id: 'before', status: status('ws-done', 'Done') }),
+        item({ id: 'after', status: status('st-done', 'Done') }),
+      ),
+      'status',
+      listed,
+    );
+
+    expect(drawn(groups).at(-1)).toEqual(['Done', ['before', 'after']]);
+    expect(groups).toHaveLength(3);
+  });
+
+  it('keeps a renamed or a hidden one under the name its cell shows', () => {
+    const renamed = {
+      ...listed,
+      statuses: listed.statuses.map((entry) =>
+        entry.id === 'st-done' ? { ...entry, name: 'Shipped' } : entry,
+      ),
+    };
+    const groups = groupRows(
+      rows(
+        item({ id: 'built-in', status: status('DONE', 'Done') }),
+        item({ id: 'linked', status: status('st-done', 'Shipped') }),
+        item({ id: 'hidden', status: status('st-legal', 'With legal') }),
+        item({ id: 'hidden too', status: status('st-legal', 'With legal') }),
+      ),
+      'status',
+      renamed,
+    );
+
+    expect(drawn(groups)).toEqual([
+      ['To Do', []],
+      ['In Progress', []],
+      ['Shipped', ['linked']],
+      ['Done', ['built-in']],
+      ['With legal', ['hidden', 'hidden too']],
+    ]);
+  });
+
+  it('puts every row under the entry its picker has chosen', () => {
+    const held = rows(
+      item({ id: 'a', status: status('DONE', 'Done'), priority: status('LOW', 'Low') }),
+      item({ id: 'b', status: status('ws-done', 'done'), priority: status('pr-low', 'Low') }),
+      item({ id: 'c', status: status('BLOCKED', 'Blocked'), priority: status('pr-x', 'Urgent') }),
+    );
+    const heading = (groupBy: string, id: string) =>
+      groupRows(held, groupBy, listed).find((group) => group.tasks.some((task) => task.id === id));
+
+    for (const row of held) {
+      expect(heading('status', row.id)?.key).toBe(
+        stateChoices(statusOptions(listed), taskStatusRef(row)).value,
+      );
+      expect(heading('priority', row.id)?.key).toBe(
+        stateChoices(priorityOptions(listed), taskPriorityRef(row)).value,
+      );
+    }
+  });
+
+  it('keeps a ticket beside the tasks of the same name, and saves its own value', () => {
+    const row = ticket('k', {
+      status: status('IN_PROGRESS', 'In progress'),
+      priority: status('HIGH', 'High'),
+    });
+    const byStatus = groupRows(rows(row), 'status', listed);
+    const byPriority = groupRows(rows(row), 'priority', listed);
+
+    expect(drawn(byStatus)[1]).toEqual(['In Progress', ['k']]);
+    expect(byStatus).toHaveLength(3);
+    expect(drawn(byPriority)[2]).toEqual(['High', ['k']]);
+
+    // A ticket holds an enum, never a definition, whatever the heading's id is.
+    const dropped = rows(row)[0]!;
+    expect(groupValueChange('status', byStatus[1]!, dropped, listed)).toEqual({
+      kind: 'update',
+      payload: { statusId: 'IN_PROGRESS' },
+    });
+    expect(groupValueChange('priority', byPriority[1]!, dropped, listed)).toEqual({
+      kind: 'update',
+      payload: { priorityId: 'LOW' },
+    });
+    expect(groupValueChange('status', byStatus[2]!, dropped, listed)).toEqual({
+      kind: 'refused',
+      reason: 'Tickets have no “Done” status.',
+    });
   });
 });
 

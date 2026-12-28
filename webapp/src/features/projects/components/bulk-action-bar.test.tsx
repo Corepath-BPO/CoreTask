@@ -1,7 +1,9 @@
 import { CustomFieldType } from '@coretask/contracts';
-import type { CustomField } from '@coretask/types';
+import type { CustomField, ProjectFieldMetadata } from '@coretask/types';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { setupUser } from '@/test/test-utils';
 
 import { BulkActionBar } from './bulk-action-bar';
 
@@ -32,6 +34,22 @@ const field = (overrides: Partial<CustomField>): CustomField => ({
   updatedAt: '2026-01-01T00:00:00Z',
   ...overrides,
 });
+
+const metadata: ProjectFieldMetadata = {
+  customFields: [],
+  statuses: [
+    { id: 'st-todo', name: 'To Do', category: 'NOT_STARTED', colorToken: 'gray' },
+    { id: 'st-waiting', name: 'Waiting on customer', category: 'BLOCKED', colorToken: 'violet' },
+  ],
+  priorities: [
+    { id: 'pr-none', name: 'None', level: 0, colorToken: 'gray' },
+    { id: 'pr-urgent', name: 'Urgent', level: 5, colorToken: 'rose' },
+  ],
+  tags: [],
+  sections,
+  members: [],
+  assignees: [],
+};
 
 function renderBar(overrides: Partial<React.ComponentProps<typeof BulkActionBar>> = {}) {
   const handlers = {
@@ -78,6 +96,22 @@ describe('BulkActionBar', () => {
     expect(screen.getByRole('combobox', { name: 'Priority' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Assignee' })).toBeEnabled();
+  });
+
+  it('offers the project’s own statuses and the workspace’s priorities', async () => {
+    const user = setupUser();
+    const { onStatus, onPriority } = renderBar({ metadata });
+    const offered = () => screen.getAllByRole('option').map((option) => option.textContent);
+
+    await user.click(screen.getByRole('combobox', { name: 'Status' }));
+    expect(offered()).toEqual(['To Do', 'Waiting on customer']);
+    await user.click(screen.getByRole('option', { name: 'Waiting on customer' }));
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith('st-waiting');
+
+    await user.click(screen.getByRole('combobox', { name: 'Priority' }));
+    expect(offered()).toEqual(['No priority', 'Urgent']);
+    await user.click(screen.getByRole('option', { name: 'No priority' }));
+    expect(onPriority).toHaveBeenCalledExactlyOnceWith('pr-none');
   });
 
   it('offers Delete only to those who may archive', () => {

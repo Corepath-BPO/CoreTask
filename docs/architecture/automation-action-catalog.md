@@ -137,6 +137,10 @@ AI…" is described under [AI entries](#ai-entries).
 | Name        | `SET_TASK_NAME`                       | runs  |
 | Description | `SET_TASK_DESCRIPTION`                | runs  |
 
+`UPDATE_PRIORITY` takes a priority definition's id or, on an older rule, an enum
+name. Either way it writes both halves of what a task holds, through
+`priorityColumns` in `tasks/task-priority.ts`, as every other change does.
+
 `SET_DUE_DATE` and `SET_START_DATE` take `daysFromNow`, not a date. A fixed date
 written into a rule is stale the week after; "due in three days" stays
 meaningful for as long as the rule exists. `SET_DUE_DATE` may take

@@ -132,6 +132,11 @@ refused by name.
 Subtasks are fetched on expand rather than with the parent — a list of two
 hundred rows would otherwise fetch every child nobody looked at.
 
+Each is a task with `customFieldValues`, `statusRef` and `priorityRef` added.
+The last two are `{ id, name, colorToken }`, the shape a work item's `status`
+and `priority` have, so a subtask reads by the same names as the row above it.
+Beside them, `status` and `priority` are the built-in values.
+
 Subtask counts exclude archived children. Counting them unfiltered produced a
 badge reading `1/5` on a row that expanded to three.
 

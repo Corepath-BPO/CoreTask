@@ -115,6 +115,11 @@ no definition row, so the read model reports `TODO` as the id, and a ticket's
 status is only ever an enum. Whatever the server hands out has to be accepted
 back, or setting a status fails on exactly the rows that need it most.
 
+Either way, both halves of what a task holds are written: a definition sets the
+enum value it stands for, and an enum value moves a task that has a definition
+to the one that means the same. See
+[the migration note](../database/project-view-migration.md#the-cut-over-when-you-are-ready).
+
 A ticket given a task status (`BACKLOG`) is refused with 400 — the vocabularies
 are not interchangeable.
 
@@ -225,12 +230,22 @@ matches no task; a word that is neither is `400`.
 | `startDate`, `estimatedMinutes`, any custom field                       | excluded, except `IS_EMPTY`, which every ticket satisfies |
 
 **Ordering** is one SQL query over both kinds: a select by its option's
-position, people by name, status and priority by their definition's position
-(the enum's order as the fallback, and for tickets), text case-insensitively,
-`NULLS LAST` in both directions, then `position, id`. A ticket's key for a
-custom field, a start date or an estimate is `NULL`, so on those sorts every
-ticket lands after the valued tasks. Two reads with equal keys answer in the
-same order.
+position, people by name, status and priority by the project's list, text
+case-insensitively, `NULLS LAST` in both directions, then `position, id`. A
+ticket's key for a custom field, a start date or an estimate is `NULL`, so on
+those sorts every ticket lands after the valued tasks. Two reads with equal keys
+answer in the same order.
+
+A row takes the place of the listed status or priority **of the same name**,
+whichever way it holds it: a definition on the list, the workspace's original of
+one a project copied, or only the built-in value, as every ticket does. A
+built-in value nothing on the list is named for goes just after the one before
+it, so a ticket's Urgent stays above its High. A definition that is not on the
+list keeps its own `position`.
+
+A client that groups by `status.id` or `priority.id` alone draws two groups
+called Done. The List and the Board match by id, then by name (`listedState` in
+`webapp/src/features/work-items/lib/state-choices.ts`), as their pickers do.
 
 Refused with `400`: a field this project does not have, a formula (worked out
 on read, so nothing to compare), a name the compiler does not know. Malformed

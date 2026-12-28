@@ -33,6 +33,14 @@ const userRef = (
   } | null,
 ): UserRef | null => (user ? { ...user } : null);
 
+/** What a task's status and priority are named and coloured by. */
+export const taskStateInclude = {
+  statusDefinition: { select: { id: true, name: true, colorToken: true } },
+  priorityDefinition: { select: { id: true, name: true, colorToken: true } },
+} satisfies Prisma.TaskInclude;
+
+type TaskState = Prisma.TaskGetPayload<{ include: typeof taskStateInclude }>;
+
 /** Everything the mapper needs from a task, and nothing it does not. */
 export const workItemTaskInclude = {
   assignee: {
@@ -41,8 +49,7 @@ export const workItemTaskInclude = {
   createdBy: {
     select: { id: true, name: true, email: true, avatarUrl: true, isServiceAccount: true },
   },
-  statusDefinition: { select: { id: true, name: true, colorToken: true } },
-  priorityDefinition: { select: { id: true, name: true, colorToken: true } },
+  ...taskStateInclude,
   customFieldValues: true,
   tags: taskTagsInclude,
   _count: {
@@ -92,7 +99,9 @@ type TicketRow = Prisma.TicketGetPayload<{ include: typeof workItemTicketInclude
  * always has something to draw rather than an empty cell that reads as "no
  * status" — which is a different thing entirely.
  */
-function taskStatus(task: TaskRow): WorkItemStateRef {
+export function taskStatusRef(
+  task: Pick<TaskState, 'status' | 'statusDefinition'>,
+): WorkItemStateRef {
   if (task.statusDefinition) {
     return {
       id: task.statusDefinition.id,
@@ -108,7 +117,9 @@ function taskStatus(task: TaskRow): WorkItemStateRef {
   return { id: task.status, name: display.name, colorToken: display.colorToken };
 }
 
-function taskPriority(task: TaskRow): WorkItemStateRef {
+export function taskPriorityRef(
+  task: Pick<TaskState, 'priority' | 'priorityDefinition'>,
+): WorkItemStateRef {
   if (task.priorityDefinition) {
     return {
       id: task.priorityDefinition.id,
@@ -140,8 +151,8 @@ export function taskToWorkItem(task: TaskRow): ProjectWorkItem {
       sectionId: link.sectionId,
       position: link.position,
     })),
-    status: taskStatus(task),
-    priority: taskPriority(task),
+    status: taskStatusRef(task),
+    priority: taskPriorityRef(task),
     // An array even though a task has one assignee. The contract allows several
     // because tickets and future types may; collapsing it here would make every
     // consumer handle two shapes.

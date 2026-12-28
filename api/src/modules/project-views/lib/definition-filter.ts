@@ -3,7 +3,8 @@ import type { Prisma, PriorityDefinition, StatusDefinition } from '@prisma/clien
 import { isUUID } from 'class-validator';
 
 import { AppException } from '../../../common/exceptions/app.exception';
-import { enumPriorityOf, priorityNames, statusNames } from '../../automations/condition-names';
+import { priorityNames, statusNames } from '../../automations/condition-names';
+import { enumPriorityOf } from '../../tasks/task-priority';
 import { enumStatusOf } from '../../tasks/task-status';
 
 import type { FilterCondition } from './query-compiler';

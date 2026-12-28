@@ -1,4 +1,4 @@
-import { enumPriorityOf, priorityNames, statusNames } from './condition-names';
+import { priorityNames, statusNames } from './condition-names';
 
 /**
  * Which definitions a task answers to.
@@ -94,16 +94,6 @@ describe('the names a condition may hold', () => {
   });
 
   describe('of a priority', () => {
-    it('reads a default by its slug, whatever level it was moved to', () => {
-      expect(enumPriorityOf({ slug: 'high', level: 30 })).toBe('HIGH');
-    });
-
-    it('reads a renamed or added one by its level', () => {
-      expect(enumPriorityOf({ slug: 'urgent', level: 3 })).toBe('HIGH');
-      expect(enumPriorityOf({ slug: 'someday', level: 0 })).toBe('NONE');
-      expect(enumPriorityOf({ slug: 'drop-everything', level: 100 })).toBe('CRITICAL');
-    });
-
     it('names a task by its own definition, or the one its enum is named for', () => {
       const listed = [
         priority('low', 'low', 1),

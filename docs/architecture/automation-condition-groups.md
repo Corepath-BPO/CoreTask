@@ -142,8 +142,9 @@ definition’s id and older rules store the enum’s name (`HIGH`), while most t
 hold only the enum, so the runner reads the task as a set — its enum name, and
 the definition that means the same in the workspace’s list and in the project’s
 own — and asks whether the condition’s value is in it (`conditionNames`). Where a
-task’s definition and its enum disagree, the enum decides, because it is what the
-List shows.
+task’s definition and its enum disagree, the enum decides, as it does for a view
+filter. Only a task last changed before both were written together can disagree,
+and the List shows its definition’s name.
 
 An empty field never matches a number comparison (greater than, less than, the
 inclusive bounds, between), just as it never matches a view filter. Nothing is

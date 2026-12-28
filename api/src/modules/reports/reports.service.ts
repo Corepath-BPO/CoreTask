@@ -10,6 +10,8 @@ import {
   ReportChartKind,
   ReportCompletion,
   ReportGroupBy,
+  TASK_PRIORITY_DISPLAY,
+  TASK_STATUS_DISPLAY,
   WorkspaceRole,
   chartKindFits,
   hasAtLeastRole,
@@ -36,9 +38,57 @@ const WEEK_MS = 7 * DAY_MS;
 /** The most tasks one chart reads; past it the answer would be slow, not wrong in kind. */
 const MAX_REPORT_TASKS = 20_000;
 
-/** Legacy enum labels, for tasks without a defined status or priority. */
-const humanize = (value: string) =>
-  value.charAt(0) + value.slice(1).toLowerCase().replaceAll('_', ' ');
+/** A status or priority definition, with its place among the bars. */
+interface ListedState {
+  id: string;
+  name: string;
+  colorToken: string;
+  order: number;
+}
+
+/**
+ * One bar per status or priority, whichever way each task holds it.
+ *
+ * `tally` counts by definition id, or by enum name for a task without one. The
+ * same name is the same bar: a project that starts its own statuses gets copies
+ * of the workspace's, and a task from before definitions has only the built-in
+ * value, but every one of them reads "Done" on the task itself.
+ *
+ * The first of `defined` with the name lends its id, colour and place. A
+ * built-in value nothing there is called keeps the name and colour its cell
+ * has, after the rest.
+ */
+function stateGroups(
+  tally: ReadonlyMap<string, number>,
+  defined: readonly ListedState[],
+  builtIn: Readonly<Record<string, { name: string; colorToken: string }>>,
+): ReportResult['groups'] {
+  const bars = new Map<string, ListedState & { count: number }>();
+
+  for (const [key, count] of tally) {
+    const display = builtIn[key];
+    const held =
+      defined.find((row) => row.id === key) ??
+      (display && { id: `enum:${key}`, ...display, order: Number.MAX_SAFE_INTEGER });
+    if (!held) continue;
+
+    const name = held.name.toLowerCase();
+    const bar = bars.get(name) ?? {
+      ...(defined.find((row) => row.name.toLowerCase() === name) ?? held),
+      count: 0,
+    };
+    bars.set(name, { ...bar, count: bar.count + count });
+  }
+
+  return [...bars.values()]
+    .sort((a, b) => a.order - b.order || b.count - a.count)
+    .map(({ id, name, count, colorToken }) => ({
+      key: id,
+      label: name,
+      count,
+      color: colorToken,
+    }));
+}
 
 /** Monday 00:00 UTC of the week holding `time`. */
 function weekStart(time: number): number {
@@ -249,52 +299,51 @@ export class ReportsService {
         return { total, groups: [] };
 
       case ReportGroupBy.STATUS: {
-        for (const task of tasks) add(task.statusDefinitionId ?? `enum:${task.status}`);
+        for (const task of tasks) add(task.statusDefinitionId ?? task.status);
         const defined = await this.prisma.statusDefinition.findMany({
-          where: { id: { in: [...tally.keys()].filter((key) => !key.startsWith('enum:')) } },
+          where: {
+            OR: [
+              { workspaceId, projectId: null, isArchived: false },
+              { id: { in: [...tally.keys()].filter((key) => !(key in TASK_STATUS_DISPLAY)) } },
+            ],
+          },
+          // The workspace's before a project's copy of it.
+          orderBy: [
+            { projectId: { sort: 'asc', nulls: 'first' } },
+            { position: 'asc' },
+            { id: 'asc' },
+          ],
           select: { id: true, name: true, colorToken: true, position: true },
         });
-        const byId = new Map(defined.map((row) => [row.id, row]));
         return {
           total,
-          groups: [...tally.entries()]
-            .map(([key, count]) => {
-              const row = byId.get(key);
-              return {
-                key,
-                label: row?.name ?? humanize(key.replace('enum:', '')),
-                count,
-                color: row?.colorToken ?? null,
-                order: row?.position ?? Number.MAX_SAFE_INTEGER,
-              };
-            })
-            .sort((a, b) => a.order - b.order || b.count - a.count)
-            .map(({ order: _order, ...group }) => group),
+          groups: stateGroups(
+            tally,
+            defined.map((row) => ({ ...row, order: row.position })),
+            TASK_STATUS_DISPLAY,
+          ),
         };
       }
 
       case ReportGroupBy.PRIORITY: {
-        for (const task of tasks) add(task.priorityDefinitionId ?? `enum:${task.priority}`);
+        for (const task of tasks) add(task.priorityDefinitionId ?? task.priority);
         const defined = await this.prisma.priorityDefinition.findMany({
-          where: { id: { in: [...tally.keys()].filter((key) => !key.startsWith('enum:')) } },
+          where: {
+            OR: [
+              { workspaceId, isArchived: false },
+              { id: { in: [...tally.keys()].filter((key) => !(key in TASK_PRIORITY_DISPLAY)) } },
+            ],
+          },
+          orderBy: [{ level: 'desc' }, { position: 'asc' }, { id: 'asc' }],
           select: { id: true, name: true, colorToken: true, level: true },
         });
-        const byId = new Map(defined.map((row) => [row.id, row]));
         return {
           total,
-          groups: [...tally.entries()]
-            .map(([key, count]) => {
-              const row = byId.get(key);
-              return {
-                key,
-                label: row?.name ?? humanize(key.replace('enum:', '')),
-                count,
-                color: row?.colorToken ?? null,
-                order: row ? -row.level : Number.MAX_SAFE_INTEGER,
-              };
-            })
-            .sort((a, b) => a.order - b.order || b.count - a.count)
-            .map(({ order: _order, ...group }) => group),
+          groups: stateGroups(
+            tally,
+            defined.map((row) => ({ ...row, order: -row.level })),
+            TASK_PRIORITY_DISPLAY,
+          ),
         };
       }
 

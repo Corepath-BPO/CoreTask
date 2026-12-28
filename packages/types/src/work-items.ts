@@ -17,6 +17,7 @@ import type {
 import type { PaginationMeta } from './api.js';
 import type { Attachment } from './attachment.js';
 import type { ProjectAccess, ProjectMemberPreview } from './project-members.js';
+import type { WorkItemStateRef } from './project-work-item.js';
 
 /** Minimal user projection embedded in list responses. */
 export interface UserRef {
@@ -172,6 +173,13 @@ export interface Task {
   description: string | null;
   status: TaskStatus;
   priority: TaskPriority;
+  /**
+   * The status and priority by the name and colour the project gave them,
+   * where the two above are the built-in values they stand for. Carried by a
+   * project's subtask rows; absent from other responses.
+   */
+  statusRef?: WorkItemStateRef;
+  priorityRef?: WorkItemStateRef;
   /** Fractional; only meaningful relative to siblings in the same section. */
   position: number;
   /** The calendar date, at UTC midnight. Read the date part; never the clock. */

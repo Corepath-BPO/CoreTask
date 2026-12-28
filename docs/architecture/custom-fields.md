@@ -124,6 +124,10 @@ when only deleted tasks hold a definition, **deleting it archives it**: it is
 offered nowhere, and a restored task is still grouped under its name. The
 response says which happened, `{ deleted, archived }`.
 
+The restored task keeps it until something else is chosen. Sending the built-in
+value it already stands for changes nothing; any other moves the task to one the
+list offers, and never back to the archived one.
+
 An archived definition keeps its slug, so its name cannot be used again in the
 same list. A create or a rename that tries is refused with a 409, and since
 nothing on the screen shows the archived one, the message names it and says why.
@@ -139,7 +143,9 @@ choice.
 
 - **The legacy enums are still authoritative.** `Task.status` and
   `Task.priority` remain `TaskStatus`/`TaskPriority`; the definition FKs shadow
-  them. See [the migration note](../database/project-view-migration.md).
+  them, and name them on a project's screens. My Tasks, Home and the Calendar
+  show the built-in names. See
+  [the migration note](../database/project-view-migration.md).
 - **Future field types** (`RELATION`, `ROLLUP`) are named in the spec and
   deliberately absent from the enum until implemented. A type that only creates
   a name would lose the values people put in it. `RATING` and `FORMULA` landed

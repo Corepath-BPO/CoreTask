@@ -93,7 +93,7 @@ import { FormulaValuesService } from '../custom-fields/formula-values.service';
 import { labelValue } from '../custom-fields/lib/value-labels';
 import { assignableIds, isAssignable } from '../project-access/assignable';
 
-import { priorityData, readActionId } from './action-config';
+import { readActionId } from './action-config';
 import type { RuleEmailRequest, RuleSmsRequest, RuleWebhookRequest } from '../../jobs/queue-names';
 
 import { AutomationAiService } from './automation-ai.service';
@@ -108,6 +108,7 @@ import { conditionNames, type ConditionNames } from './condition-names';
 import { dropLinkToHome, endOfSection, leaveHome } from '../tasks/task-projects';
 import { descendantIds } from '../tasks/task-tree';
 import { spawnNextOccurrence } from '../tasks/task-recurrence';
+import { priorityColumns } from '../tasks/task-priority';
 import { statusColumns } from '../tasks/task-status';
 import { ticketLifecycle } from '../tickets/ticket-lifecycle';
 
@@ -2269,7 +2270,12 @@ export class AutomationRunnerService {
         if (!priority) return { succeeded: false, message: 'No priority was chosen.' };
 
         const before = task.priority;
-        const events = await this.updateTask(task, priorityData(priority), rule, event);
+        const events = await this.updateTask(
+          task,
+          await priorityColumns(this.prisma, task, priority),
+          rule,
+          event,
+        );
 
         return { succeeded: true, before, after: priority, events };
       }

@@ -1,6 +1,7 @@
 import { CustomFieldType, SystemField, parseCustomFieldRef } from '@coretask/contracts';
-import type { ProjectFieldMetadata } from '@coretask/types';
+import type { ProjectFieldMetadata, WorkItemStateRef } from '@coretask/types';
 
+import { listedState } from '@/features/work-items/lib/state-choices';
 import type { WorkItemRow } from '@/features/work-items/lib/work-item-row';
 
 import { bucketOf, dueBuckets } from './due-buckets';
@@ -28,9 +29,8 @@ export const NO_VALUE_KEY = '__none__';
  * Client-side over the page the API returned, which the API already ordered
  * with the group key first. Every group the vocabulary offers is drawn, empty
  * or not — an empty status column is still somewhere to drop a card — and
- * anything the vocabulary does not know (a ticket's own status in a task
- * status grouping, a legacy enum with no definition) gets a group of its own
- * rather than vanishing.
+ * anything the vocabulary does not know (a ticket's "Triaged", a status since
+ * hidden) gets a group of its own rather than vanishing.
  */
 export function groupRows(
   tasks: WorkItemRow[],
@@ -71,11 +71,7 @@ function groupRowsInOrder(
       return groupByVocabulary(
         tasks,
         groupBy,
-        (metadata?.statuses ?? []).map((status) => ({
-          key: status.id,
-          name: status.name,
-          color: { colorToken: status.colorToken, customColor: null },
-        })),
+        metadata?.statuses ?? [],
         (row) => row.workItem.status,
         'No status',
       );
@@ -83,11 +79,7 @@ function groupRowsInOrder(
       return groupByVocabulary(
         tasks,
         groupBy,
-        (metadata?.priorities ?? []).map((priority) => ({
-          key: priority.id,
-          name: priority.name,
-          color: { colorToken: priority.colorToken, customColor: null },
-        })),
+        metadata?.priorities ?? [],
         (row) => row.workItem.priority,
         'No priority',
       );
@@ -118,25 +110,24 @@ function groupRowsInOrder(
   }
 }
 
-interface Bucket {
-  key: string;
-  name: string;
-  color?: { colorToken: string; customColor: string | null } | null;
-}
-
 /**
  * Statuses and priorities: the project's definitions in their order, then any
- * value a row carries that the definitions do not name (a ticket's, or a
- * legacy enum's), then the rows with none.
+ * value a row carries that the definitions do not name, then the rows with
+ * none.
+ *
+ * A row joins the definition its picker shows as chosen, so the cell, the
+ * picker and the heading agree. That is by name as well as by id: a task with
+ * no definition of its own is handed out with the enum's name for an id, and
+ * would otherwise start a second "Done" under the first.
  */
 function groupByVocabulary(
   tasks: WorkItemRow[],
   groupBy: string,
-  known: Bucket[],
-  read: (row: WorkItemRow) => { id: string; name: string; colorToken: string } | null,
+  known: readonly WorkItemStateRef[],
+  read: (row: WorkItemRow) => WorkItemStateRef | null,
   noneLabel: string,
 ): RowGroup[] {
-  const buckets = new Map<string, Bucket>(known.map((bucket) => [bucket.key, bucket]));
+  const buckets = [...known];
   const rows = new Map<string, WorkItemRow[]>();
   const none: WorkItemRow[] = [];
 
@@ -146,23 +137,21 @@ function groupByVocabulary(
       none.push(row);
       continue;
     }
-    if (!buckets.has(value.id)) {
-      buckets.set(value.id, {
-        key: value.id,
-        name: value.name,
-        color: { colorToken: value.colorToken, customColor: null },
-      });
+    let bucket = listedState(buckets, value);
+    if (!bucket) {
+      bucket = value;
+      buckets.push(bucket);
     }
-    push(rows, value.id, row);
+    push(rows, bucket.id, row);
   }
 
-  const groups: RowGroup[] = [...buckets.values()].map((bucket) => ({
-    id: `${groupBy}:${bucket.key}`,
-    key: bucket.key,
+  const groups: RowGroup[] = buckets.map((bucket) => ({
+    id: `${groupBy}:${bucket.id}`,
+    key: bucket.id,
     name: bucket.name,
-    color: bucket.color ?? null,
+    color: { colorToken: bucket.colorToken, customColor: null },
     kind: 'value',
-    tasks: rows.get(bucket.key) ?? [],
+    tasks: rows.get(bucket.id) ?? [],
   }));
   if (none.length > 0) groups.push(noneGroup(groupBy, noneLabel, none));
   return groups;

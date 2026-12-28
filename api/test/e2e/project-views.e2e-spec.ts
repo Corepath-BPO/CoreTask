@@ -632,6 +632,65 @@ describe('Project views and custom fields (e2e)', () => {
       ]);
     });
 
+    it('names a status and priority of the project’s own, as the rows above do', async () => {
+      const scope = await setupScope();
+      const authorization = `Bearer ${scope.owner.token}`;
+      const define = async (path: string, body: object) => {
+        // Read first: opening the list is what makes the default ones.
+        await request(server())
+          .get(url(`/workspaces/${scope.workspaceId}${path}`))
+          .set('Authorization', authorization)
+          .expect(200);
+        const made = await request(server())
+          .post(url(`/workspaces/${scope.workspaceId}${path}`))
+          .set('Authorization', authorization)
+          .send(body)
+          .expect(201);
+        return made.body.data.id as string;
+      };
+      const statusId = await define(`/projects/${scope.projectId}/statuses`, {
+        name: 'Waiting on customer',
+        category: 'BLOCKED',
+        colorToken: 'violet',
+      });
+      const priorityId = await define('/priorities', {
+        name: 'Urgent',
+        level: 5,
+        colorToken: 'rose',
+      });
+      const named = await addSubtask(scope, 'Named by the project');
+      const builtIn = await addSubtask(scope, 'Older than definitions');
+      await request(server())
+        .patch(
+          url(`/workspaces/${scope.workspaceId}/projects/${scope.projectId}/work-items/${named}`),
+        )
+        .set('Authorization', authorization)
+        .send({ statusId, priorityId })
+        .expect(200);
+      await context.prisma.task.update({
+        where: { id: builtIn },
+        data: { statusDefinitionId: null, priorityDefinitionId: null, priority: 'HIGH' },
+      });
+
+      const response = await request(server())
+        .get(subtasksUrl(scope, scope.taskId))
+        .set('Authorization', authorization)
+        .expect(200);
+
+      const row = (id: string) =>
+        response.body.data.find((entry: { id: string }) => entry.id === id);
+      expect(row(named)).toMatchObject({
+        status: 'BLOCKED',
+        statusRef: { id: statusId, name: 'Waiting on customer', colorToken: 'violet' },
+        priority: 'CRITICAL',
+        priorityRef: { id: priorityId, name: 'Urgent', colorToken: 'rose' },
+      });
+      expect(row(builtIn)).toMatchObject({
+        statusRef: { id: 'TODO', name: 'To Do' },
+        priorityRef: { id: 'HIGH', name: 'High' },
+      });
+    });
+
     it('keeps subtasks out of the top level of the view', async () => {
       const scope = await setupScope();
       await addSubtask(scope, 'Hidden child');
@@ -1809,6 +1868,70 @@ describe('Project views and custom fields (e2e)', () => {
 
         // TODO before IN_PROGRESS in the enum's order; inside TODO, Z before A.
         expect(titlesOf(response)).toEqual(['Zulu todo', 'Alpha todo', 'A task', 'Busy']);
+      });
+
+      /*
+       * The List draws a built-in "Done" and the project's own "Done" under one
+       * heading, so the two have to share one place in the order. They did not:
+       * the list has a "Waiting" the enum lacks, and every status after it was
+       * one place out, which cut the group in two and restarted its sort.
+       */
+      it('sorts one status or priority as one, whichever way a row holds it', async () => {
+        const scope = await setupScope();
+        const definitions = async (path: string) => {
+          const response = await request(server())
+            .get(url(`/workspaces/${scope.workspaceId}${path}`))
+            .set('Authorization', auth(scope))
+            .expect(200);
+          const rows = response.body.data as { id: string; name: string }[];
+          return (name: string) => rows.find((row) => row.name === name)?.id as string;
+        };
+        const status = await definitions(`/projects/${scope.projectId}/statuses`);
+        const priority = await definitions('/priorities');
+
+        await createItem(scope, { title: 'B', statusId: 'DONE', priorityId: 'HIGH' });
+        await createItem(scope, {
+          title: 'A',
+          statusId: status('Done'),
+          priorityId: priority('High'),
+        });
+        await createItem(scope, { title: 'D', statusId: 'DONE', priorityId: 'HIGH' });
+        await createItem(scope, {
+          title: 'C',
+          statusId: status('Done'),
+          priorityId: priority('High'),
+        });
+        await createItem(scope, {
+          title: 'Stuck',
+          statusId: status('Blocked'),
+          priorityId: priority('Critical'),
+        });
+        await createItem(scope, { type: 'TICKET', title: 'BB ticket', priorityId: 'HIGH' });
+        await createItem(scope, { type: 'TICKET', title: 'AA ticket', priorityId: 'URGENT' });
+
+        const byTitle = sorts({ field: 'title', direction: 'ASC' });
+        const byStatus = await listItems(scope, {
+          types: 'TASK',
+          groupBy: 'status',
+          sorts: byTitle,
+        }).expect(200);
+        expect(titlesOf(byStatus)).toEqual(['A task', 'Stuck', 'A', 'B', 'C', 'D']);
+
+        // A ticket holds an enum too. Its "Urgent" is on nobody's list, and
+        // stays above its "High".
+        const byPriority = await listItems(scope, { groupBy: 'priority', sorts: byTitle }).expect(
+          200,
+        );
+        expect(titlesOf(byPriority)).toEqual([
+          'A task',
+          'A',
+          'B',
+          'BB ticket',
+          'C',
+          'D',
+          'AA ticket',
+          'Stuck',
+        ]);
       });
 
       it('orders people by name on both kinds', async () => {

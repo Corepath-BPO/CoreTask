@@ -60,6 +60,24 @@ It is a seam, not a destination:
   list would present choices the API refuses and render a badge with no colour
   for the current value.
 
+### A task's status and priority by name
+
+A project names its own statuses and a workspace its own priorities, so what a
+task is shown and offered comes from those, never from the built-in list:
+
+- `rowStatusRef` / `rowPriorityRef` give the name and colour, off `row.workItem`
+  or, on a subtask row, off the row itself. `StateBadge` and
+  `PriorityStateBadge` draw them;
+- `stateChoices` gives a picker its list from the field metadata, plus the value
+  the task holds when the list does not offer it: one archived while the task
+  itself was deleted, or another project's on a task linked in.
+
+The List's cells, its bulk bar, the task panel and the Board card's priority all
+go through these. The panel reads and saves both on the work-item routes, in the
+project it is opened in. My Tasks, Home and the Calendar still show the built-in
+values, because `GET /tasks` carries nothing else, and so does the panel on a
+task in no project.
+
 `toWorkItemUpdate` does the same in the other direction: the cells emit
 `{ status, priority, assigneeId }` and the endpoint takes
 `{ statusId, priorityId, assigneeIds }`. Until it existed, every inline edit

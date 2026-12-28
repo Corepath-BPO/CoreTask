@@ -1,7 +1,7 @@
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
 import { TaskPriority, TaskStatus } from '@coretask/contracts';
-import type { ProjectFieldMetadata, Task } from '@coretask/types';
+import type { ProjectFieldMetadata, ProjectWorkItem, Task } from '@coretask/types';
 import { describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders, screen, setupUser } from '@/test/test-utils';
@@ -77,6 +77,43 @@ describe('TaskCard', () => {
   it('hides the priority badge when there is none', () => {
     renderCard({ priority: TaskPriority.NONE });
     expect(screen.queryByText('None')).not.toBeInTheDocument();
+  });
+
+  /* A board card has the work item behind it, which knows the priority's own name. */
+  const onBoard = (item: Pick<ProjectWorkItem, 'type' | 'priority'>): Partial<Task> =>
+    ({ workItem: { details: { kind: item.type }, ...item } }) as Partial<Task>;
+
+  it('names a priority as the workspace does', () => {
+    renderCard({
+      priority: TaskPriority.CRITICAL,
+      ...onBoard({
+        type: 'TASK',
+        priority: { id: 'pr-urgent', name: 'Urgent', colorToken: 'rose' },
+      }),
+    });
+
+    expect(screen.getByText('Urgent')).toBeInTheDocument();
+    expect(screen.queryByText('Critical')).not.toBeInTheDocument();
+  });
+
+  it('shows no badge for a task whose priority is “None”', () => {
+    renderCard({
+      priority: TaskPriority.NONE,
+      description: 'So the line the badge sits on is there',
+      ...onBoard({ type: 'TASK', priority: { id: 'pr-none', name: 'None', colorToken: 'gray' } }),
+    });
+
+    expect(screen.getByLabelText('Has a description')).toBeInTheDocument();
+    expect(screen.queryByText('None')).not.toBeInTheDocument();
+  });
+
+  it('leaves a ticket’s priority as it was', () => {
+    renderCard({
+      priority: 'URGENT' as TaskPriority,
+      ...onBoard({ type: 'TICKET', priority: { id: 'URGENT', name: 'Urgent', colorToken: 'red' } }),
+    });
+
+    expect(screen.getByText('Urgent')).not.toHaveAttribute('title');
   });
 
   it('shows subtask progress only when there are subtasks', () => {

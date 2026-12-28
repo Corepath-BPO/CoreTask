@@ -65,11 +65,17 @@ import { FollowersService } from '../followers/followers.service';
 import { taskLink, taskRef } from '../followers/item-ref';
 import { assertAssignable } from '../project-access/assignable';
 import { ProjectAccessService } from '../project-access/project-access.service';
+import {
+  taskPriorityRef,
+  taskStateInclude,
+  taskStatusRef,
+} from '../work-items/lib/work-item.mapper';
 
 import type { CreateTaskDto, MoveTaskDto, TaskListQueryDto, UpdateTaskDto } from './dto/task.dto';
 import { linkedProjectIds, taskSiblingsIn } from './task-projects';
 import { ancestorsOf, descendantIds } from './task-tree';
 import { spawnNextOccurrence } from './task-recurrence';
+import { priorityColumns } from './task-priority';
 import { statusColumns } from './task-status';
 import {
   taskDetailInclude,
@@ -277,7 +283,7 @@ export class TasksService {
       where: ticket
         ? { parentTicketId: ticket.id, workspaceId, archivedAt: null }
         : { parentTaskId, workspaceId, archivedAt: null },
-      include: taskInclude,
+      include: { ...taskInclude, ...taskStateInclude },
       // The same tail the view uses, so an expanded row is ordered the way its
       // siblings are and two equal positions never swap between reads.
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
@@ -293,6 +299,10 @@ export class TasksService {
       projectId,
       subtasks.map((task) => ({
         ...toTaskDto(task, completed.get(task.id) ?? 0),
+        // As the rows above them carry it, so a status or priority of the
+        // project's own reads by its name here too.
+        statusRef: taskStatusRef(task),
+        priorityRef: taskPriorityRef(task),
         customFieldValues: customFieldValues.get(task.id) ?? [],
       })),
     );
@@ -601,7 +611,6 @@ export class TasksService {
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
     if (dto.description !== undefined) data.description = normalizeRichText(dto.description);
-    if (dto.priority !== undefined) data.priority = dto.priority;
     if (dto.estimatedMinutes !== undefined) data.estimatedMinutes = dto.estimatedMinutes;
     if (dto.recurrence !== undefined) {
       if (dto.recurrence === null) {
@@ -668,6 +677,19 @@ export class TasksService {
       if (statusDefinitionId !== undefined) {
         data.statusDefinition = statusDefinitionId
           ? { connect: { id: statusDefinitionId } }
+          : { disconnect: true };
+      }
+    }
+    if (dto.priority !== undefined) {
+      const { priorityDefinitionId, ...columns } = await priorityColumns(
+        this.prisma,
+        existing,
+        dto.priority,
+      );
+      Object.assign(data, columns);
+      if (priorityDefinitionId !== undefined) {
+        data.priorityDefinition = priorityDefinitionId
+          ? { connect: { id: priorityDefinitionId } }
           : { disconnect: true };
       }
     }

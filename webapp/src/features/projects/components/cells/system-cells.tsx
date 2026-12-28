@@ -1,9 +1,9 @@
 import {
-  TASK_PRIORITIES,
-  TASK_STATUSES,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TaskStatus,
+  type TicketPriority,
+  type TicketStatus,
 } from '@coretask/contracts';
 import type { ProjectFieldMetadata, Task } from '@coretask/types';
 import {
@@ -17,13 +17,20 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  TaskPriorityBadge,
-  TaskStatusBadge,
-  TicketPriorityBadge,
-  TicketStatusBadge,
-} from '@/components/data-display/status-badge';
+import { TicketPriorityBadge, TicketStatusBadge } from '@/components/data-display/status-badge';
 import { APPROVAL_TONE, kindOf, TaskKind } from '@/features/tasks/lib/task-kinds';
+import {
+  NoPriority,
+  PriorityStateBadge,
+  StateBadge,
+} from '@/features/work-items/components/state-badge';
+import {
+  priorityOptions,
+  stateChoices,
+  statusOptions,
+  taskPriorityRef,
+  taskStatusRef,
+} from '@/features/work-items/lib/state-choices';
 import { isTicketRow } from '@/features/work-items/lib/work-item-row';
 import { PersonAvatar } from '@/components/data-display/person-avatar';
 import { Input } from '@/components/ui/input';
@@ -302,20 +309,21 @@ export function AssigneeCell({ task, metadata, canEdit, onSave }: CellProps) {
   );
 }
 
-/** Status and priority share a shape: a fixed set rendered as a badge. */
-function EnumCell({
+/** Status and priority share a shape: one of a list, rendered as a badge. */
+function ChoiceCell({
   task,
   canEdit,
   onSave,
   field,
-  values,
+  options,
   current,
-  render,
+  children,
 }: CellProps & {
   field: 'status' | 'priority';
-  values: readonly string[];
+  options: { value: string; label: React.ReactNode }[];
   current: string;
-  render: (value: string) => React.ReactNode;
+  /** What the cell shows at rest. */
+  children: React.ReactNode;
 }) {
   const editor = useCellEditor(current, (value) => onSave({ [field]: value }));
 
@@ -334,9 +342,9 @@ function EnumCell({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {values.map((value) => (
-            <SelectItem key={value} value={value}>
-              {render(value)}
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
             </SelectItem>
           ))}
         </SelectContent>
@@ -346,7 +354,7 @@ function EnumCell({
 
   return (
     <CellButton onOpen={editor.open} disabled={!canEdit} ariaLabel={`${field} for "${task.title}"`}>
-      {render(current)}
+      {children}
     </CellButton>
   );
 }
@@ -354,49 +362,82 @@ function EnumCell({
 /*
  * Two vocabularies, chosen by what the row actually is.
  *
- * A ticket's statuses are OPEN, TRIAGED, RESOLVED, CLOSED — not a task's
- * BACKLOG, TODO, DONE. Offering a task's list on a ticket would present choices
- * the API refuses, and render its current status as a badge that has no colour
- * for it. Reading the row's type is what keeps the shared grid from flattening
- * a real difference.
+ * A ticket's statuses are OPEN, TRIAGED, RESOLVED, CLOSED, fixed for everyone;
+ * a task's are whatever the project calls them. Offering a task's list on a
+ * ticket would present choices the API refuses, and render its current status
+ * as a badge that has no colour for it. Reading the row's type is what keeps
+ * the shared grid from flattening a real difference.
  */
 export function StatusCell(props: CellProps) {
-  const ticket = isTicketRow(props.task);
+  const { task, metadata } = props;
+
+  if (isTicketRow(task)) {
+    // A row says `Task` of what it holds; a ticket's value is a ticket's.
+    const badge = (status: string) => <TicketStatusBadge status={status as TicketStatus} />;
+    return (
+      <ChoiceCell
+        {...props}
+        field="status"
+        options={TICKET_STATUSES.map((value) => ({ value, label: badge(value) }))}
+        current={task.status}
+      >
+        {badge(task.status)}
+      </ChoiceCell>
+    );
+  }
+
+  const status = taskStatusRef(task);
+  const { options, value } = stateChoices(statusOptions(metadata), status);
 
   return (
-    <EnumCell
+    <ChoiceCell
       {...props}
       field="status"
-      values={ticket ? TICKET_STATUSES : TASK_STATUSES}
-      current={props.task.status}
-      render={(value) =>
-        ticket ? (
-          <TicketStatusBadge status={value as never} />
-        ) : (
-          <TaskStatusBadge status={value as never} />
-        )
-      }
-    />
+      options={options.map((option) => ({
+        value: option.id,
+        label: <StateBadge state={option} />,
+      }))}
+      current={value}
+    >
+      <StateBadge state={status} />
+    </ChoiceCell>
   );
 }
 
 export function PriorityCell(props: CellProps) {
-  const ticket = isTicketRow(props.task);
+  const { task, metadata } = props;
+
+  if (isTicketRow(task)) {
+    const badge = (priority: string) => (
+      <TicketPriorityBadge priority={priority as TicketPriority} />
+    );
+    return (
+      <ChoiceCell
+        {...props}
+        field="priority"
+        options={TICKET_PRIORITIES.map((value) => ({ value, label: badge(value) }))}
+        current={task.priority}
+      >
+        {badge(task.priority)}
+      </ChoiceCell>
+    );
+  }
+
+  const priority = taskPriorityRef(task);
+  const { options, value } = stateChoices(priorityOptions(metadata), priority);
 
   return (
-    <EnumCell
+    <ChoiceCell
       {...props}
       field="priority"
-      values={ticket ? TICKET_PRIORITIES : TASK_PRIORITIES}
-      current={props.task.priority}
-      render={(value) =>
-        ticket ? (
-          <TicketPriorityBadge priority={value as never} />
-        ) : (
-          <TaskPriorityBadge priority={value as never} />
-        )
-      }
-    />
+      options={options.map((option) => ({
+        value: option.id,
+        label: <PriorityStateBadge state={option} none={<NoPriority />} />,
+      }))}
+      current={value}
+    >
+      <PriorityStateBadge state={priority} />
+    </ChoiceCell>
   );
 }
 

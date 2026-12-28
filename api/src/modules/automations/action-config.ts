@@ -1,5 +1,3 @@
-import { TaskPriority } from '@prisma/client';
-
 /**
  * What an action's settings are called, and how to read them.
  *
@@ -14,7 +12,7 @@ import { TaskPriority } from '@prisma/client';
  * legacy enum name, because a workspace with no definitions of its own is
  * offered the enums. `statusDefinitionId` would therefore be a lie for half the
  * values it held, and a name that is wrong half the time is worse than a short
- * one. `statusColumns` reads either.
+ * one. `statusColumns` and `priorityColumns` read either.
  */
 export const LEGACY_ACTION_KEYS: Readonly<Record<string, string>> = {
   status: 'statusDefinitionId',
@@ -43,17 +41,4 @@ export function readActionId(
   }
 
   return null;
-}
-
-/**
- * Which column a chosen priority belongs in: an enum name or a definition's
- * uuid, and each is refused by the other's column.
- */
-export function priorityData(priorityId: string): {
-  priority?: TaskPriority;
-  priorityDefinitionId?: string;
-} {
-  if (priorityId in TaskPriority) return { priority: priorityId as TaskPriority };
-
-  return { priorityDefinitionId: priorityId };
 }

@@ -1,5 +1,10 @@
 import { WorkItemType } from '@coretask/contracts';
-import type { ProjectWorkItem, Task, TaskCustomFieldValue } from '@coretask/types';
+import type {
+  ProjectWorkItem,
+  Task,
+  TaskCustomFieldValue,
+  WorkItemStateRef,
+} from '@coretask/types';
 
 /**
  * A work item in the shape the List already renders, plus what it is.
@@ -42,6 +47,19 @@ export function rowPriorityId(row: Task): string | null {
   return (row as WorkItemRow).workItem?.priority?.id ?? null;
 }
 
+/**
+ * The status by the project's own name and colour, or null on a row that
+ * carries only the built-in value: a task read outside a project. A subtask in
+ * the List has no work item behind it, so its row carries the same thing itself.
+ */
+export function rowStatusRef(row: Task): WorkItemStateRef | null {
+  return (row as WorkItemRow).workItem?.status ?? row.statusRef ?? null;
+}
+
+export function rowPriorityRef(row: Task): WorkItemStateRef | null {
+  return (row as WorkItemRow).workItem?.priority ?? row.priorityRef ?? null;
+}
+
 export function toWorkItemRow(item: ProjectWorkItem): WorkItemRow {
   return {
     workItem: item,
@@ -61,10 +79,10 @@ export function toWorkItemRow(item: ProjectWorkItem): WorkItemRow {
      * The raw enum from either kind, never the resolved state's id.
      *
      * The resolved `status` is for display: for a task with a definition its id
-     * is a uuid, and the grid's badges render a fixed set of enum values — so
-     * using it printed `019fce6b-…` in the status column. Both kinds carry their
-     * raw value for exactly this, and a cell that wants the richer version reads
-     * `workItem.status`.
+     * is a uuid, and what reads this wants one of a fixed set — is it done, how
+     * does a ticket's badge look. Both kinds carry their raw value for exactly
+     * this. What a task's status is called is `rowStatusRef`, not this: several
+     * of a project's statuses can stand for one built-in value.
      */
     status: item.details.rawStatus as Task['status'],
     priority: item.details.rawPriority as Task['priority'],
