@@ -83,9 +83,11 @@ export class AdminService {
         where: { userId: { in: userIds } },
         _max: { createdAt: true },
       }),
+      // Not the deleted ones, which `handOverOpenWork` leaves out of its numbers
+      // too: the hand-over dialog shows this count. Tickets are never archived.
       this.prisma.task.groupBy({
         by: ['assigneeId'],
-        where: { ...open, status: { notIn: [...CLOSED_TASK_STATUSES] } },
+        where: { ...open, archivedAt: null, status: { notIn: [...CLOSED_TASK_STATUSES] } },
         _count: { _all: true },
       }),
       this.prisma.ticket.groupBy({
