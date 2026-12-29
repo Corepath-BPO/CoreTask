@@ -35,12 +35,7 @@ describe('sortSubtasksByDue', () => {
       subtask('morning', { date: '2026-12-30', at: '2026-12-30T01:30:00.000Z' }),
       subtask('day-before', { date: '2026-12-29' }),
     ];
-    expect(ids(sortSubtasksByDue(rows))).toEqual([
-      'day-before',
-      'morning',
-      'afternoon',
-      'all-day',
-    ]);
+    expect(ids(sortSubtasksByDue(rows))).toEqual(['day-before', 'morning', 'afternoon', 'all-day']);
   });
 
   it('puts the ones with no due date last, in their stored order', () => {
@@ -78,7 +73,10 @@ describe('sortSubtasksByDue', () => {
   });
 
   it('returns a copy and leaves the list it was given alone', () => {
-    const rows = [subtask('late', { date: '2027-01-01' }), subtask('early', { date: '2026-01-01' })];
+    const rows = [
+      subtask('late', { date: '2027-01-01' }),
+      subtask('early', { date: '2026-01-01' }),
+    ];
     const sorted = sortSubtasksByDue(rows);
     expect(ids(rows)).toEqual(['late', 'early']);
     expect(sorted).not.toBe(rows);
