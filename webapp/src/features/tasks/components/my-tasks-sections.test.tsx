@@ -13,6 +13,8 @@ const update = vi.fn();
 
 let asked: string[] = [];
 let subtasks: Task[] = [];
+/** A parent's own subtasks, where a test needs them to differ by parent. */
+let subtasksOf: Record<string, Task[]> = {};
 let rules = { dueToday: false, dueThisWeek: false };
 
 vi.mock('../hooks/use-my-task-placements', () => ({
@@ -24,7 +26,11 @@ vi.mock('../hooks/use-tasks', () => ({
   useUpdateTask: () => ({ mutate: update, isPending: false }),
   useTaskSubtasks: (_workspaceId: string, taskId: string, enabled: boolean) => {
     if (enabled) asked.push(taskId);
-    return { data: enabled ? subtasks : undefined, isLoading: false, isError: false };
+    return {
+      data: enabled ? (subtasksOf[taskId] ?? subtasks) : undefined,
+      isLoading: false,
+      isError: false,
+    };
   },
 }));
 vi.mock('@/features/projects/hooks/use-projects', () => ({
@@ -85,6 +91,7 @@ beforeEach(() => {
   update.mockReset();
   asked = [];
   subtasks = [];
+  subtasksOf = {};
   rules = { dueToday: false, dueThisWeek: false };
 });
 
@@ -254,6 +261,80 @@ describe('MyTasksSections', () => {
 
     await user.click(arrow);
     expect(screen.queryByText('Check')).not.toBeInTheDocument();
+  });
+
+  it('lists open subtasks by due date, then finished ones by due date, at every depth', async () => {
+    const user = setupUser();
+    const day = (date: string) => `${date}T00:00:00.000Z`;
+    // Stored order (position), which is neither open-first nor due date order.
+    subtasksOf = {
+      't-6': [
+        task('s-1', 'Done early', { position: 0, status: 'DONE', dueDate: day('2026-01-05') }),
+        task('s-2', 'Open undated', { position: 1 }),
+        task('s-3', 'Open late', { position: 2, dueDate: day('2026-01-20') }),
+        task('s-4', 'Done late', { position: 3, status: 'DONE', dueDate: day('2026-01-25') }),
+        task('s-5', 'Open early', { position: 4, dueDate: day('2026-01-03'), subtaskCount: 5 }),
+        task('s-6', 'Done undated', { position: 5, status: 'CANCELLED' }),
+      ],
+      // A subtask of a subtask.
+      's-5': [
+        task('n-1', 'Child undated', { position: 0 }),
+        task('n-2', 'Child done later', {
+          position: 1,
+          status: 'DONE',
+          dueDate: day('2026-01-02'),
+        }),
+        task('n-3', 'Child all day', { position: 2, dueDate: day('2026-01-04') }),
+        task('n-4', 'Child at nine', {
+          position: 3,
+          dueDate: day('2026-01-04'),
+          dueAt: '2026-01-04T09:00:00.000Z',
+        }),
+        task('n-5', 'Child done sooner', {
+          position: 4,
+          status: 'DONE',
+          dueDate: day('2025-12-30'),
+        }),
+      ],
+    };
+    renderSections('list', [task('t-6', 'Open the branch', { subtaskCount: 6 })]);
+    const titles = () =>
+      within(screen.getByRole('rowgroup', { name: 'Recently assigned' }))
+        .getAllByRole('rowheader')
+        .map((header) => header.querySelector('button[title]')?.getAttribute('title'))
+        // Only the subtasks: not the section's heading or its top-level rows.
+        .filter((title) => title && !['Leak under the sink', 'Open the branch'].includes(title));
+
+    await user.click(screen.getByRole('button', { name: 'Subtasks of "Open the branch"' }));
+    expect(titles()).toEqual(['Open early', 'Open late', 'Open undated']);
+
+    await user.click(screen.getByRole('button', { name: 'Show 3 completed' }));
+    expect(titles()).toEqual([
+      'Open early',
+      'Open late',
+      'Open undated',
+      'Done early',
+      'Done late',
+      'Done undated',
+    ]);
+
+    await user.click(screen.getByRole('button', { name: 'Subtasks of "Open early"' }));
+    await user.click(screen.getByRole('button', { name: 'Show 2 completed' }));
+    expect(titles()).toEqual([
+      'Open early',
+      // Its own subtasks, under it: open by due date (a time before all day),
+      // then finished by due date.
+      'Child at nine',
+      'Child all day',
+      'Child undated',
+      'Child done sooner',
+      'Child done later',
+      'Open late',
+      'Open undated',
+      'Done early',
+      'Done late',
+      'Done undated',
+    ]);
   });
 
   it('leaves a task due today where it is while the Do today rule is off', () => {
