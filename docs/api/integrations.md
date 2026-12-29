@@ -105,7 +105,8 @@ PATCH /api/v1/workspaces/{workspaceId}/tasks/{subtaskId}
 { "status": "DONE" }
 ```
 
-The list comes back in board order with each subtask's `status`, and the
+The list comes back in board order (the app shows subtasks by due date, but
+this route does not) with each subtask's `status`, and the
 parent's own `subtaskCount` / `completedSubtaskCount` keep the tally. (The
 task detail carries `subtasks` too, if you are fetching the parent anyway.)
 

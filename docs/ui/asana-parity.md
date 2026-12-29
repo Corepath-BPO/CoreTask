@@ -283,6 +283,16 @@ show them. They are tasks, in the ticket's project and in no section, so they
 are not cards of their own; each says "Subtask of KEY · title" with a link
 back, and they move with the ticket when it changes project.
 
+**Subtask order** (differs from Asana, which keeps a hand-made order): wherever
+a task's or ticket's subtasks are listed — the pane, an expanded List row, My
+Tasks at any depth — they show by due date. Earliest day first, so overdue ones
+lead; on one day, those with a time by that time, then the all-day ones (the
+calendar's order for a day); no due date last. Anything level keeps the stored
+order (position, then id). My Tasks still puts open subtasks before finished
+ones and sorts inside each. It is display only: the stored position, the API
+(`GET …/tasks/{id}/subtasks` stays in board order), Asana sync, recurrence,
+templates, export and rules' subtask lists are unchanged.
+
 ## Home
 
 Home is customizable per person and workspace: **Customize** lists the
@@ -334,7 +344,8 @@ runs inside the same scope as every task list.
   are the same sections; the filtered list stays as "All tasks". Every row is a
   task or subtask assigned to the reader. The list is Asana's table: Name, Due
   date (changed in place), Collaborators (the reader left out), Projects and
-  Task visibility. A row's arrow opens its subtasks, whoever has them. On a
+  Task visibility. A row's arrow opens its subtasks, whoever has them, by due date
+  (see Subtask order). On a
   phone the due date sits under the name instead of in its own column.
 - Inbox has **Archive** and **Bookmarks** beside All / Unread / Mentions, with
   "Archive all".
