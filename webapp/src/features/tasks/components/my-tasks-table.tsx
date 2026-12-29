@@ -26,6 +26,7 @@ import { cn, formatDueDay, isOverdue } from '@/lib/utils';
 import { useCurrentUser } from '@/stores/auth.store';
 
 import { useTaskSubtasks } from '../hooks/use-tasks';
+import { sortSubtasksByDue } from '../lib/subtask-order';
 import { useTaskRowMenu } from '../lib/task-row-menu-context';
 
 import { MoveToSectionMenu, ParentNote } from './my-tasks-parts';
@@ -275,8 +276,10 @@ function TaskRows({
     isError,
   } = useTaskSubtasks(context.workspaceId, task.id, expanded);
 
-  const open = (subtasks ?? []).filter((subtask) => !isFinished(subtask));
-  const finished = (subtasks ?? []).filter(isFinished);
+  // Open ones before finished ones, as before, and by due date inside each.
+  const ordered = sortSubtasksByDue(subtasks ?? []);
+  const open = ordered.filter((subtask) => !isFinished(subtask));
+  const finished = ordered.filter(isFinished);
   const below = depth + 1;
   const rowsOf = (tasks: Task[]) =>
     tasks.map((subtask) => (

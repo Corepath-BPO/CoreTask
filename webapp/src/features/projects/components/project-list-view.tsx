@@ -42,6 +42,7 @@ import { useManualRules, useRunRule } from '@/features/automations/hooks/use-aut
 import { useTaskRowMenu } from '@/features/tasks/lib/task-row-menu-context';
 import { useMoveTaskToSection } from '@/features/tasks/hooks/use-tasks';
 import { resolveTaskDrop, type TaskGroups } from '@/features/tasks/lib/resolve-task-drop';
+import { sortSubtasksByDue } from '@/features/tasks/lib/subtask-order';
 import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 import { useStableCallback } from '@/lib/hooks/use-stable-callback';
 import { SHORTCUT_PRIORITY, useShortcutActions } from '@/lib/shortcuts/shortcut-registry';
@@ -1369,6 +1370,8 @@ const TaskRows = memo(function TaskRows({
     isLoading,
     isError,
   } = useSubtasks(shared.workspaceId, shared.projectId, task.id, expanded);
+  // By due date, earliest first; the route itself keeps the stored order.
+  const orderedSubtasks = useMemo(() => sortSubtasksByDue(subtasks ?? []), [subtasks]);
 
   /*
    * The row menu's "Add subtask", Asana's way: the row opens, and its add line
@@ -1428,7 +1431,7 @@ const TaskRows = memo(function TaskRows({
       )}
 
       {expanded &&
-        subtasks?.map((subtask) => (
+        orderedSubtasks.map((subtask) => (
           <Row key={subtask.id} {...shared} task={subtask as TaskRow} depth={1} />
         ))}
 
