@@ -265,3 +265,77 @@ describe('the task panel’s status and priority', () => {
     await waitFor(() => expect(sent()).toEqual([[itemUrl(), { statusId: 'RESOLVED' }]]));
   });
 });
+
+describe('the task panel’s subtasks', () => {
+  beforeEach(() => queryClient.clear());
+
+  const sub = (
+    id: string,
+    position: number,
+    dueDate: string | null,
+    dueAt: string | null = null,
+  ) => ({
+    id,
+    title: id,
+    status: 'TODO',
+    position,
+    dueDate: dueDate && `${dueDate}T00:00:00.000Z`,
+    dueAt,
+    subtaskCount: 0,
+    completedSubtaskCount: 0,
+    assignee: null,
+  });
+  const listed = () =>
+    screen
+      .getAllByRole('button', { name: /^Mark ".*" complete$/ })
+      .map((button) => button.getAttribute('aria-label')!.replace(/^Mark "(.*)" complete$/, '$1'));
+
+  it('are listed by due date, with the undated last, and re-order when one changes', async () => {
+    const subtasks = [
+      sub('No date', 0, null),
+      sub('Next week', 1, '2027-01-05'),
+      sub('Same day, all day', 2, '2026-12-30'),
+      sub('Overdue', 3, '2026-12-20'),
+      sub('Same day, 9am', 4, '2026-12-30', '2026-12-30T01:00:00.000Z'),
+    ];
+    serve({
+      task: detail({ subtasks, subtaskCount: 5 } as unknown as Partial<TaskDetail>),
+      item: workItem(statuses[0]!, priorities[0]!),
+    });
+    renderPanel(HOME);
+
+    await waitFor(() =>
+      expect(listed()).toEqual([
+        'Overdue',
+        'Same day, 9am',
+        'Same day, all day',
+        'Next week',
+        'No date',
+      ]),
+    );
+
+    // "Overdue" moves to next month; "No date" gets one: the list follows.
+    const changed = subtasks.map((row) =>
+      row.id === 'Overdue'
+        ? sub('Overdue', 3, '2027-02-01')
+        : row.id === 'No date'
+          ? sub('No date', 0, '2026-12-29')
+          : row,
+    );
+    serve({
+      task: detail({ subtasks: changed, subtaskCount: 5 } as unknown as Partial<TaskDetail>),
+      item: workItem(statuses[0]!, priorities[0]!),
+    });
+    await queryClient.invalidateQueries();
+
+    await waitFor(() =>
+      expect(listed()).toEqual([
+        'No date',
+        'Same day, 9am',
+        'Same day, all day',
+        'Next week',
+        'Overdue',
+      ]),
+    );
+  });
+});

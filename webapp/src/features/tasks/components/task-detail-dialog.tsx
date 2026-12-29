@@ -157,6 +157,7 @@ import { MarkDuplicateDialog } from './mark-duplicate-dialog';
 import { completeLabel, kindOf } from '../lib/task-kinds';
 import { duplicateTaskPayload } from '../lib/duplicate-task';
 import { takeSubtaskInput } from '../lib/subtask-intent';
+import { sortSubtasksByDue } from '../lib/subtask-order';
 import { taskLink } from '../lib/task-link';
 
 import { ApprovalDecision } from './approval-decision';
@@ -1268,7 +1269,9 @@ function TaskDetailBody({
         </div>
 
         <ul>
-          {task.subtasks.map((subtask) => {
+          {/* By due date, earliest first (`sortSubtasksByDue`); the API keeps
+              the stored order for everything else that reads it. */}
+          {sortSubtasksByDue(task.subtasks).map((subtask) => {
             const done = subtask.status === TaskStatus.DONE;
             return (
               <li
